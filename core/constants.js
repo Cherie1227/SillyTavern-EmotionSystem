@@ -13,6 +13,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     padHalfLifeMinutes: 180,
     aftershockMultiplier: 0.5,
     independentApiEnabled: false,
+    apiProfiles: [],
+    activeApiProfileId: '',
     apiEndpoint: '',
     apiModel: '',
     apiKey: '',

@@ -1,7 +1,7 @@
 <div id="emotion-system-floating-panel" class="emotion-system-floating" role="dialog" aria-modal="false" aria-labelledby="emotion-system-floating-title" hidden>
     <header id="emotion-system-drag-handle" class="emotion-system-floating-header">
         <div>
-            <span class="emotion-system-eyebrow">长线情绪系统 · v0.1.2</span>
+            <span class="emotion-system-eyebrow">长线情绪系统 · v0.1.3</span>
             <h2 id="emotion-system-floating-title">角色情绪面板</h2>
         </div>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭情绪面板" title="关闭">×</button>
@@ -10,6 +10,7 @@
         <div class="emotion-system-tabs" role="tablist" aria-label="情绪面板页签">
             <button class="emotion-system-tab is-active" data-emotion-tab="panel" role="tab" aria-selected="true" type="button">情绪状态</button>
             <button class="emotion-system-tab" data-emotion-tab="injection" role="tab" aria-selected="false" type="button">注入预览</button>
+            <button class="emotion-system-tab" data-emotion-tab="settings" role="tab" aria-selected="false" type="button">判定设置</button>
         </div>
         <div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div>
 
@@ -106,6 +107,134 @@
                     <summary>角色与情绪取舍明细</summary>
                     <div id="emotion-system-injection-details" class="emotion-system-injection-details"></div>
                 </details>
+            </section>
+        </section>
+
+        <section id="emotion-system-settings-page" class="emotion-system-page" data-emotion-page="settings" hidden>
+            <section class="emotion-system-card emotion-system-config-section">
+                <div class="emotion-system-card-heading"><h4>判定与正文注入</h4><span>全局配置</span></div>
+                <label class="checkbox_label" for="emotion-system-enabled">
+                    <input id="emotion-system-enabled" data-setting="enabled" type="checkbox" />
+                    <span>启用正文后的自动情绪判定</span>
+                </label>
+                <label class="checkbox_label" for="emotion-system-injection-enabled">
+                    <input id="emotion-system-injection-enabled" data-setting="injectionEnabled" type="checkbox" />
+                    <span>把当前情绪状态注入下一轮正文</span>
+                </label>
+                <label class="checkbox_label" for="emotion-system-track-npcs">
+                    <input id="emotion-system-track-npcs" data-setting="trackNarrativeNpcs" type="checkbox" />
+                    <span>追踪正文中有名字或稳定称谓的 NPC</span>
+                </label>
+                <div class="emotion-system-warning">自动判定和状态注入是两个独立开关。每条角色正文的自动判定会增加一次请求；注入只描述状态，不指定行为或台词。</div>
+                <div class="emotion-system-form-grid">
+                    <label for="emotion-system-history">判定读取的最近消息数
+                        <input id="emotion-system-history" data-setting="historyLength" type="number" min="4" max="40" step="1" />
+                    </label>
+                    <label for="emotion-system-half-life">PAD 剧情时间半衰期（分钟）
+                        <input id="emotion-system-half-life" data-setting="padHalfLifeMinutes" type="number" min="1" max="10080" step="1" />
+                    </label>
+                    <label for="emotion-system-depth">注入深度
+                        <input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" />
+                    </label>
+                    <label for="emotion-system-max-chars">注入字符上限
+                        <input id="emotion-system-max-chars" data-setting="maxInjectionChars" type="number" min="500" max="8000" step="100" />
+                    </label>
+                    <label for="emotion-system-max-characters">自动筛选角色上限
+                        <input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" />
+                    </label>
+                    <label for="emotion-system-max-emotions">每角色情绪条数上限
+                        <input id="emotion-system-max-emotions" data-setting="maxInjectedEmotions" type="number" min="1" max="26" step="1" />
+                    </label>
+                </div>
+            </section>
+
+            <section class="emotion-system-card emotion-system-config-section">
+                <div class="emotion-system-card-heading"><h4>独立判定 API</h4><span>OpenAI 兼容接口</span></div>
+                <label class="checkbox_label" for="emotion-system-independent-enabled">
+                    <input id="emotion-system-independent-enabled" data-setting="independentApiEnabled" type="checkbox" />
+                    <span>情绪判定使用独立 API，而非酒馆当前模型</span>
+                </label>
+                <div id="emotion-system-api-fields" class="emotion-system-api-fields" hidden>
+                    <div class="emotion-system-profile-toolbar">
+                        <label for="emotion-system-api-profile">当前 API 方案
+                            <select id="emotion-system-api-profile"></select>
+                        </label>
+                        <div class="emotion-system-inline-buttons">
+                            <button id="emotion-system-api-profile-new" class="menu_button" type="button">新建</button>
+                            <button id="emotion-system-api-profile-save" class="menu_button" type="button">保存方案</button>
+                            <button id="emotion-system-api-profile-delete" class="menu_button danger_button" type="button">删除</button>
+                        </div>
+                    </div>
+                    <label for="emotion-system-api-profile-name">方案名称
+                        <input id="emotion-system-api-profile-name" type="text" maxlength="100" placeholder="例如：快速判定" autocomplete="off" />
+                    </label>
+                    <label for="emotion-system-api-endpoint">API 地址
+                        <input id="emotion-system-api-endpoint" type="url" placeholder="https://api.example.com/v1" autocomplete="off" />
+                    </label>
+                    <div class="emotion-system-form-grid">
+                        <label for="emotion-system-api-model">模型名称（可直接填写）
+                            <input id="emotion-system-api-model" type="text" placeholder="your-model" autocomplete="off" />
+                        </label>
+                        <label for="emotion-system-api-timeout">超时（毫秒）
+                            <input id="emotion-system-api-timeout" type="number" min="1000" max="300000" step="1000" />
+                        </label>
+                    </div>
+                    <div class="emotion-system-model-tools">
+                        <button id="emotion-system-fetch-models" class="menu_button" type="button">从当前方案拉取模型</button>
+                        <label for="emotion-system-model-search">搜索已拉取的模型
+                            <input id="emotion-system-model-search" type="search" placeholder="输入名称的一部分" autocomplete="off" />
+                        </label>
+                    </div>
+                    <div id="emotion-system-model-results" class="emotion-system-model-results" aria-label="模型搜索结果"></div>
+                    <div id="emotion-system-model-status" class="emotion-system-api-status" role="status">模型列表按首字母及自然数字顺序排列；拉取失败不影响手填。</div>
+                    <label for="emotion-system-api-key">当前方案的 API Key
+                        <input id="emotion-system-api-key" type="password" placeholder="留空可连接无需密钥的本机服务" autocomplete="new-password" spellcheck="false" />
+                    </label>
+                    <label class="checkbox_label" for="emotion-system-remember-key">
+                        <input id="emotion-system-remember-key" type="checkbox" />
+                        <span>保存当前方案的 API Key 到酒馆扩展配置</span>
+                    </label>
+                    <div class="emotion-system-warning">各方案的地址、模型、超时和密钥保存偏好相互独立。不勾选保存时，密钥仅保留在本次运行中；勾选后按酒馆扩展配置保存，并非加密保险库。独立服务会收到近期正文、相关角色卡、用户人设、已激活世界书条目与当前情绪状态，且必须允许浏览器跨域请求。</div>
+                    <div class="emotion-system-inline-buttons">
+                        <button id="emotion-system-test-api" class="menu_button" type="button">测试当前方案连接</button>
+                    </div>
+                    <div id="emotion-system-api-status" class="emotion-system-api-status" role="status"></div>
+                </div>
+            </section>
+
+            <section class="emotion-system-card emotion-system-config-section">
+                <div class="emotion-system-card-heading"><h4>测试日志导出</h4><span>不包含 API Key</span></div>
+                <p class="emotion-system-card-note">导出最近正文、对应情绪结算、已保存的逐楼注入和当前状态。0.1.3 之前的旧楼层没有历史注入记录，会明确标为无法回溯。</p>
+                <div class="emotion-system-form-grid">
+                    <label for="emotion-system-log-count">导出范围
+                        <select id="emotion-system-log-count">
+                            <option value="5">最近 5 楼</option>
+                            <option value="10" selected>最近 10 楼</option>
+                            <option value="20">最近 20 楼</option>
+                        </select>
+                    </label>
+                    <label for="emotion-system-log-format">文件格式
+                        <select id="emotion-system-log-format">
+                            <option value="txt" selected>TXT（便于阅读）</option>
+                            <option value="json">JSON（完整数据）</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="emotion-system-inline-buttons">
+                    <button id="emotion-system-export-log" class="menu_button" type="button">导出测试日志</button>
+                </div>
+                <div id="emotion-system-log-status" class="emotion-system-api-status" role="status"></div>
+            </section>
+
+            <section class="emotion-system-card emotion-system-config-section">
+                <h4>当前聊天操作</h4>
+                <div class="emotion-system-buttons">
+                    <button id="emotion-system-analyze" class="menu_button" type="button">分析最近正文</button>
+                    <button id="emotion-system-view" class="menu_button" type="button">原始 JSON</button>
+                    <button id="emotion-system-undo" class="menu_button" type="button">撤销最近结算</button>
+                    <button id="emotion-system-reset" class="menu_button danger_button" type="button">重置当前聊天</button>
+                </div>
+                <pre id="emotion-system-state" class="emotion-system-state" hidden></pre>
             </section>
         </section>
     </div>

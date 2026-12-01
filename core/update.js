@@ -230,6 +230,7 @@ export function restoreLatestSnapshot(currentState) {
     next.snapshots = next.snapshots.slice(0, -1);
     next.processedTurns = next.processedTurns.filter((id) => id !== snapshot.turnId);
     next.eventLog = next.eventLog.filter((entry) => entry.turnId !== snapshot.turnId);
+    next.injectionLog = next.injectionLog.filter((entry) => entry.turnId !== snapshot.turnId);
     next.revision += 1;
     return { state: next, restored: true, restoredTurnId: snapshot.turnId };
 }

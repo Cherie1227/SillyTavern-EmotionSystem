@@ -1,4 +1,6 @@
 import { buildPanelModel } from '../core/panel.js';
+import { filterModelIds } from '../core/api.js';
+import { ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
 
 function byId(id) {
     return document.getElementById(id);
@@ -60,6 +62,8 @@ export function createEmotionPanelController({
     onUndo,
     onReset,
     onTestApi,
+    onFetchModels,
+    onExportLog,
     getInjectionPreview,
     onInjectionPreferencesChange,
     onCreateNpc,
@@ -67,7 +71,11 @@ export function createEmotionPanelController({
     let selectedCharacterId = '';
     let showAll = false;
     let bound = false;
-    let runtimeApiKey = String(getSettings().apiKey || '');
+    let currentTab = 'panel';
+    let activeProfileId = '';
+    let availableModels = [];
+    let modelsProfileId = '';
+    const runtimeApiKeys = new Map();
 
     function root() {
         return byId('emotion-system-floating-panel');
@@ -76,6 +84,8 @@ export function createEmotionPanelController({
     function switchTab(name) {
         const panel = root();
         if (!panel) return;
+        if (bound && currentTab === 'settings' && name !== 'settings') saveCurrentApiForm();
+        currentTab = name;
         panel.querySelectorAll('[data-emotion-tab]').forEach((button) => {
             const active = button.dataset.emotionTab === name;
             button.classList.toggle('is-active', active);
@@ -85,7 +95,10 @@ export function createEmotionPanelController({
             page.hidden = page.dataset.emotionPage !== name;
         });
         if (name === 'injection') renderInjectionPreview();
-        else render();
+        else if (name === 'settings') {
+            updateApiVisibility();
+            renderModelResults();
+        } else render();
     }
 
     function renderEvents(events) {
@@ -289,6 +302,173 @@ export function createEmotionPanelController({
         }
     }
 
+    function prepareApiProfiles() {
+        const settings = ensureApiProfiles(getSettings());
+        for (const profile of settings.apiProfiles) {
+            if (!runtimeApiKeys.has(profile.id)) runtimeApiKeys.set(profile.id, String(profile.apiKey || ''));
+        }
+        if (!settings.apiProfiles.some((profile) => profile.id === activeProfileId)) {
+            activeProfileId = settings.activeApiProfileId;
+        }
+        settings.activeApiProfileId = activeProfileId;
+        return settings;
+    }
+
+    function selectedApiProfile(settings = prepareApiProfiles()) {
+        return settings.apiProfiles.find((profile) => profile.id === activeProfileId) || settings.apiProfiles[0];
+    }
+
+    function renderProfileOptions(settings) {
+        const select = byId('emotion-system-api-profile');
+        if (!select) return;
+        select.replaceChildren();
+        for (const profile of settings.apiProfiles) {
+            const option = make('option', '', profile.name);
+            option.value = profile.id;
+            select.append(option);
+        }
+        select.value = activeProfileId;
+    }
+
+    function loadActiveApiForm({ resetModels = false } = {}) {
+        const settings = prepareApiProfiles();
+        const profile = selectedApiProfile(settings);
+        if (!profile) return;
+        renderProfileOptions(settings);
+        const values = {
+            'emotion-system-api-profile-name': profile.name,
+            'emotion-system-api-endpoint': profile.endpoint,
+            'emotion-system-api-model': profile.model,
+            'emotion-system-api-timeout': profile.timeoutMs,
+            'emotion-system-api-key': runtimeApiKeys.get(profile.id) ?? profile.apiKey,
+        };
+        for (const [id, value] of Object.entries(values)) {
+            const input = byId(id);
+            if (input) input.value = value;
+        }
+        const remember = byId('emotion-system-remember-key');
+        if (remember) remember.checked = profile.rememberApiKey;
+        if (resetModels) {
+            availableModels = [];
+            modelsProfileId = '';
+            const search = byId('emotion-system-model-search');
+            if (search) search.value = '';
+            text('emotion-system-model-status', '模型列表按首字母及自然数字顺序排列；拉取失败不影响手填。');
+            byId('emotion-system-model-results')?.replaceChildren();
+        }
+    }
+
+    function saveCurrentApiForm({ persist = true } = {}) {
+        if (!byId('emotion-system-api-profile-name')) return null;
+        const settings = prepareApiProfiles();
+        const profile = selectedApiProfile(settings);
+        if (!profile) return null;
+        const runtimeKey = String(byId('emotion-system-api-key')?.value || '');
+        const rememberApiKey = Boolean(byId('emotion-system-remember-key')?.checked);
+        runtimeApiKeys.set(profile.id, runtimeKey);
+        Object.assign(profile, {
+            name: String(byId('emotion-system-api-profile-name')?.value || '').trim() || '未命名方案',
+            endpoint: String(byId('emotion-system-api-endpoint')?.value || '').trim(),
+            model: String(byId('emotion-system-api-model')?.value || '').trim(),
+            timeoutMs: Number(byId('emotion-system-api-timeout')?.value) || 60000,
+            rememberApiKey,
+            apiKey: rememberApiKey ? runtimeKey : '',
+        });
+        settings.activeApiProfileId = profile.id;
+        ensureApiProfiles(settings);
+        const normalized = selectedApiProfile(settings);
+        syncLegacyApiSettings(settings, normalized, runtimeApiKeys.get(normalized.id));
+        renderProfileOptions(settings);
+        if (persist) saveSettings();
+        return getActiveApiProfile(settings, runtimeApiKeys.get(normalized.id));
+    }
+
+    function selectApiProfile(profileId) {
+        saveCurrentApiForm();
+        const settings = prepareApiProfiles();
+        if (!settings.apiProfiles.some((profile) => profile.id === profileId)) return;
+        activeProfileId = profileId;
+        settings.activeApiProfileId = profileId;
+        const profile = selectedApiProfile(settings);
+        syncLegacyApiSettings(settings, profile, runtimeApiKeys.get(profile.id));
+        saveSettings();
+        loadActiveApiForm({ resetModels: true });
+    }
+
+    function createApiProfile() {
+        saveCurrentApiForm();
+        const settings = prepareApiProfiles();
+        const baseId = `profile-${Date.now().toString(36)}`;
+        let id = baseId;
+        let suffix = 2;
+        while (settings.apiProfiles.some((profile) => profile.id === id)) id = `${baseId}-${suffix++}`;
+        settings.apiProfiles.push({
+            id,
+            name: `方案 ${settings.apiProfiles.length + 1}`,
+            endpoint: '',
+            model: '',
+            apiKey: '',
+            rememberApiKey: false,
+            timeoutMs: 60000,
+        });
+        activeProfileId = id;
+        settings.activeApiProfileId = id;
+        runtimeApiKeys.set(id, '');
+        ensureApiProfiles(settings);
+        syncLegacyApiSettings(settings, selectedApiProfile(settings), '');
+        saveSettings();
+        loadActiveApiForm({ resetModels: true });
+        text('emotion-system-api-status', '已新建空白方案，请填写地址和模型后保存。');
+    }
+
+    function deleteApiProfile() {
+        const settings = prepareApiProfiles();
+        if (settings.apiProfiles.length <= 1) {
+            text('emotion-system-api-status', '至少需要保留一套 API 方案。');
+            return;
+        }
+        const profile = selectedApiProfile(settings);
+        if (!globalThis.confirm(`确定删除 API 方案“${profile.name}”吗？此操作不会影响其他方案。`)) return;
+        saveCurrentApiForm({ persist: false });
+        settings.apiProfiles = settings.apiProfiles.filter((item) => item.id !== profile.id);
+        runtimeApiKeys.delete(profile.id);
+        activeProfileId = settings.apiProfiles[0].id;
+        settings.activeApiProfileId = activeProfileId;
+        ensureApiProfiles(settings);
+        syncLegacyApiSettings(settings, selectedApiProfile(settings), runtimeApiKeys.get(activeProfileId));
+        saveSettings();
+        loadActiveApiForm({ resetModels: true });
+        text('emotion-system-api-status', '方案已删除。');
+    }
+
+    function renderModelResults() {
+        const container = byId('emotion-system-model-results');
+        if (!container) return;
+        container.replaceChildren();
+        if (!availableModels.length) return;
+        const query = byId('emotion-system-model-search')?.value || '';
+        const filtered = filterModelIds(availableModels, query);
+        for (const model of filtered.slice(0, 100)) {
+            const button = make('button', 'emotion-system-model-option', model);
+            button.type = 'button';
+            button.title = `使用模型 ${model}`;
+            button.addEventListener('click', () => {
+                const input = byId('emotion-system-api-model');
+                if (input) input.value = model;
+                saveCurrentApiForm();
+                text('emotion-system-model-status', `已选择模型：${model}`);
+            });
+            container.append(button);
+        }
+        if (!filtered.length) container.append(make('div', 'emotion-system-empty', '没有匹配模型，可修改搜索或继续手填模型名称。'));
+        const profileName = prepareApiProfiles().apiProfiles.find((profile) => profile.id === modelsProfileId)?.name || '当前方案';
+        const status = byId('emotion-system-model-status');
+        if (status) {
+            status.className = 'emotion-system-api-status is-success';
+            status.textContent = `“${profileName}”共 ${availableModels.length} 个模型，匹配 ${filtered.length} 个${filtered.length > 100 ? '；仅显示前 100 个，请继续搜索' : ''}。`;
+        }
+    }
+
     function updateApiVisibility() {
         const fields = byId('emotion-system-api-fields');
         if (fields) fields.hidden = !getSettings().independentApiEnabled;
@@ -332,9 +512,11 @@ export function createEmotionPanelController({
         panel.hidden = false;
         render();
         renderInjectionPreview();
+        renderModelResults();
     }
 
     function close() {
+        if (bound) saveCurrentApiForm();
         const panel = root();
         if (panel) panel.hidden = true;
     }
@@ -345,35 +527,43 @@ export function createEmotionPanelController({
         root()?.querySelectorAll('[data-emotion-tab]').forEach((button) => {
             button.addEventListener('click', () => switchTab(button.dataset.emotionTab));
         });
-        document.querySelectorAll('.emotion-system-settings [data-setting]').forEach((element) => {
+        root()?.querySelectorAll('[data-setting]').forEach((element) => {
             const key = element.dataset.setting;
             const settings = getSettings();
             if (element.type === 'checkbox') element.checked = Boolean(settings[key]);
             else element.value = settings[key];
             element.addEventListener('change', () => {
-                settings[key] = element.type === 'checkbox' ? element.checked : Number(element.value);
-                if (['apiEndpoint', 'apiModel'].includes(key)) settings[key] = element.value.trim();
+                settings[key] = element.type === 'checkbox'
+                    ? element.checked
+                    : element.type === 'number' ? Number(element.value) : element.value;
                 saveSettings();
                 if (key === 'independentApiEnabled') updateApiVisibility();
             });
         });
 
-        const keyInput = byId('emotion-system-api-key');
-        if (keyInput) {
-            keyInput.value = runtimeApiKey;
-            keyInput.addEventListener('input', () => {
-                runtimeApiKey = keyInput.value;
-                if (getSettings().rememberApiKey) {
-                    getSettings().apiKey = runtimeApiKey;
-                    saveSettings();
-                }
-            });
-        }
-        byId('emotion-system-remember-key')?.addEventListener('change', (event) => {
-            const settings = getSettings();
-            settings.apiKey = event.target.checked ? runtimeApiKey : '';
-            saveSettings();
+        loadActiveApiForm({ resetModels: true });
+        byId('emotion-system-api-profile')?.addEventListener('change', (event) => selectApiProfile(event.target.value));
+        byId('emotion-system-api-profile-new')?.addEventListener('click', createApiProfile);
+        byId('emotion-system-api-profile-delete')?.addEventListener('click', deleteApiProfile);
+        byId('emotion-system-api-profile-save')?.addEventListener('click', () => {
+            const profile = saveCurrentApiForm();
+            if (!profile) return;
+            loadActiveApiForm();
+            text('emotion-system-api-status', `方案“${profile.name}”已保存。`);
         });
+        for (const id of [
+            'emotion-system-api-profile-name', 'emotion-system-api-endpoint',
+            'emotion-system-api-model', 'emotion-system-api-timeout',
+        ]) {
+            byId(id)?.addEventListener('change', () => saveCurrentApiForm());
+        }
+        const keyInput = byId('emotion-system-api-key');
+        keyInput?.addEventListener('input', () => {
+            if (activeProfileId) runtimeApiKeys.set(activeProfileId, keyInput.value);
+        });
+        keyInput?.addEventListener('change', () => saveCurrentApiForm());
+        byId('emotion-system-remember-key')?.addEventListener('change', () => saveCurrentApiForm());
+        byId('emotion-system-model-search')?.addEventListener('input', renderModelResults);
         byId('emotion-system-emotion-filter')?.addEventListener('change', (event) => {
             showAll = event.target.value === 'all';
             render();
@@ -428,12 +618,13 @@ export function createEmotionPanelController({
             if (!viewer.hidden) viewer.textContent = JSON.stringify(getChatState(), null, 2);
         });
         byId('emotion-system-test-api')?.addEventListener('click', async (event) => {
+            saveCurrentApiForm();
             const button = event.currentTarget;
             const status = byId('emotion-system-api-status');
             button.disabled = true;
             if (status) {
                 status.className = 'emotion-system-api-status';
-                status.textContent = '正在发送最小连接测试请求……';
+                status.textContent = '正在使用当前方案发送最小连接测试请求……';
             }
             try {
                 const result = await onTestApi();
@@ -450,6 +641,71 @@ export function createEmotionPanelController({
                 button.disabled = false;
             }
         });
+        byId('emotion-system-fetch-models')?.addEventListener('click', async (event) => {
+            saveCurrentApiForm();
+            const requestedProfileId = activeProfileId;
+            const button = event.currentTarget;
+            const status = byId('emotion-system-model-status');
+            button.disabled = true;
+            if (status) {
+                status.className = 'emotion-system-api-status';
+                status.textContent = '正在从当前方案拉取模型列表……';
+            }
+            try {
+                const models = await onFetchModels();
+                if (requestedProfileId !== activeProfileId) return;
+                availableModels = models;
+                modelsProfileId = requestedProfileId;
+                const search = byId('emotion-system-model-search');
+                if (search) search.value = '';
+                renderModelResults();
+            } catch (error) {
+                if (status) {
+                    status.className = 'emotion-system-api-status is-error';
+                    status.textContent = `${error.message} 仍可手动填写模型名称。`;
+                }
+            } finally {
+                button.disabled = false;
+            }
+        });
+        byId('emotion-system-export-log')?.addEventListener('click', async (event) => {
+            saveCurrentApiForm();
+            const button = event.currentTarget;
+            const status = byId('emotion-system-log-status');
+            button.disabled = true;
+            if (status) {
+                status.className = 'emotion-system-api-status';
+                status.textContent = '正在整理最近楼层与结算记录……';
+            }
+            let downloadUrl = '';
+            try {
+                const result = await onExportLog(
+                    Number(byId('emotion-system-log-count')?.value || 10),
+                    byId('emotion-system-log-format')?.value || 'txt',
+                );
+                const blob = new Blob([result.content], { type: result.mimeType });
+                downloadUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = downloadUrl;
+                link.download = result.filename;
+                link.hidden = true;
+                document.body.append(link);
+                link.click();
+                link.remove();
+                if (status) {
+                    status.className = 'emotion-system-api-status is-success';
+                    status.textContent = `已生成 ${result.filename}；文件不包含 API Key。`;
+                }
+            } catch (error) {
+                if (status) {
+                    status.className = 'emotion-system-api-status is-error';
+                    status.textContent = `导出失败：${error.message}`;
+                }
+            } finally {
+                if (downloadUrl) setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                button.disabled = false;
+            }
+        });
         bindDragging();
         updateApiVisibility();
         render();
@@ -463,7 +719,11 @@ export function createEmotionPanelController({
         render,
         renderInjectionPreview,
         switchTab,
-        getApiKey: () => runtimeApiKey,
+        getActiveApiProfile: () => {
+            const settings = prepareApiProfiles();
+            const profile = selectedApiProfile(settings);
+            return getActiveApiProfile(settings, runtimeApiKeys.get(profile.id));
+        },
         resetSelection: () => { selectedCharacterId = ''; },
     };
 }

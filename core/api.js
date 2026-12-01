@@ -15,8 +15,10 @@ export function normalizeChatCompletionsUrl(value) {
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && localHost)) {
         throw new Error('远程 API 必须使用 HTTPS；HTTP 仅允许本机服务。');
     }
-    if (url.pathname.endsWith('/chat/completions')) return url.toString();
-    return `${url.toString().replace(/\/+$/, '')}/chat/completions`;
+    if (!url.pathname.endsWith('/chat/completions')) {
+        url.pathname = `${url.pathname.replace(/\/+$/, '')}/chat/completions`;
+    }
+    return url.toString();
 }
 
 function responseText(payload, raw) {
@@ -111,4 +113,53 @@ export async function testIndependentConnection(options) {
         model: String(payload.model || options.model || ''),
         content,
     };
+}
+
+export function normalizeModelsUrl(endpoint) {
+    const url = new URL(normalizeChatCompletionsUrl(endpoint));
+    url.pathname = url.pathname.replace(/\/chat\/completions$/, '/models');
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+}
+
+export function sortModelIds(models) {
+    return [...new Set((Array.isArray(models) ? models : [])
+        .map((model) => String(typeof model === 'object' ? model?.id || '' : model || '').trim())
+        .filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }));
+}
+
+export function filterModelIds(models, query) {
+    const keyword = String(query || '').trim().toLocaleLowerCase();
+    const sorted = sortModelIds(models);
+    if (!keyword) return sorted;
+    return sorted.filter((model) => model.toLocaleLowerCase().includes(keyword));
+}
+
+export async function fetchIndependentModels({ endpoint, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 60000 } = {}) {
+    assertFetch(fetchImpl);
+    const headers = { Accept: 'application/json' };
+    if (String(apiKey || '').trim()) headers.Authorization = `Bearer ${String(apiKey).trim()}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || 60000));
+    try {
+        const response = await fetchImpl(normalizeModelsUrl(endpoint), { method: 'GET', headers, signal: controller.signal });
+        const raw = await response.text();
+        let payload = null;
+        if (raw) {
+            try { payload = JSON.parse(raw); } catch { /* Handled below. */ }
+        }
+        if (!response.ok) throw new Error(`模型列表请求失败（HTTP ${response.status}）：${responseText(payload, raw)}`);
+        const source = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.models) ? payload.models : null;
+        if (!source) throw new Error('模型列表响应中没有 data 或 models 数组。');
+        const models = sortModelIds(source);
+        if (!models.length) throw new Error('服务返回了空的模型列表。');
+        return models;
+    } catch (error) {
+        if (error?.name === 'AbortError') throw new Error('模型列表请求超时，请检查地址、网络或服务。');
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
 }

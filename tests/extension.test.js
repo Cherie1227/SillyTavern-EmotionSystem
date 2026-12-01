@@ -70,8 +70,13 @@ test('酒馆事件完成判定、聊天保存与下一轮注入闭环', async ()
     assert.equal(saves, 1);
     assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.sadness.value, 30);
     assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].stress, 30);
+    const injectionLog = context.chatMetadata[STORAGE_KEY].injectionLog;
+    assert.equal(injectionLog.length, 1);
+    assert.equal(injectionLog[0].turnId, turnId);
+    assert.match(injectionLog[0].text, /悲伤 30/);
     handlers.get('GENERATION_AFTER_COMMANDS')();
     const latestInjection = injections.at(-1);
+    assert.equal(injectionLog[0].text, latestInjection[1]);
     assert.match(latestInjection[1], /悲伤 30/);
     assert.match(latestInjection[1], /压力 30/);
     assert.doesNotMatch(latestInjection[1], /摔门|哭泣/);

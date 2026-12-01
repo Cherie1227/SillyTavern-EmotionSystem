@@ -44,7 +44,7 @@
 
 .emotion-system-tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 6px;
     padding: 4px;
     border: 1px solid var(--es-border);
@@ -578,16 +578,87 @@
 }
 
 .emotion-system-floating textarea,
-.emotion-system-floating input[type='text'] {
+.emotion-system-floating input[type='text'],
+.emotion-system-floating input[type='number'],
+.emotion-system-floating input[type='url'],
+.emotion-system-floating input[type='password'],
+.emotion-system-floating input[type='search'],
+.emotion-system-floating select {
     width: 100%;
     min-width: 0;
     margin-top: 5px;
     padding: 8px;
-    resize: vertical;
     border: 1px solid var(--es-border);
     border-radius: 6px;
     background: rgb(0 0 0 / 16%);
     color: inherit;
+}
+
+.emotion-system-floating textarea {
+    resize: vertical;
+}
+
+.emotion-system-config-section select {
+    max-width: none;
+}
+
+.emotion-system-profile-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+}
+
+.emotion-system-profile-toolbar .emotion-system-inline-buttons {
+    justify-content: flex-end;
+    padding-bottom: 1px;
+}
+
+.emotion-system-model-tools {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+}
+
+.emotion-system-model-tools > label {
+    flex: 1 1 auto;
+}
+
+.emotion-system-model-tools > .menu_button {
+    flex: 0 0 auto;
+    margin: 0 0 1px;
+}
+
+.emotion-system-model-results {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.emotion-system-model-results:empty {
+    display: none;
+}
+
+.emotion-system-model-option {
+    padding: 7px 9px;
+    border: 1px solid var(--es-border);
+    border-radius: 5px;
+    background: rgb(0 0 0 / 12%);
+    color: inherit;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+
+.emotion-system-model-option:hover,
+.emotion-system-model-option:focus-visible {
+    border-color: var(--es-accent);
+}
+
+.emotion-system-floating .danger_button {
+    color: var(--crimson, #c85a5a);
 }
 
 .emotion-system-npc-create > label {
@@ -708,7 +779,17 @@
         padding: 9px;
     }
 
-    .emotion-system-injection-characters {
+    .emotion-system-injection-characters,
+    .emotion-system-profile-toolbar {
         grid-template-columns: 1fr;
+    }
+
+    .emotion-system-model-tools {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .emotion-system-profile-toolbar .emotion-system-inline-buttons {
+        justify-content: flex-start;
     }
 }

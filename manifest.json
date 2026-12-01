@@ -8,7 +8,7 @@
   "css": "style.css",
   "author": "Emotion System Contributors",
   "homePage": "https://github.com/Cherie1227/SillyTavern-EmotionSystem",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "auto_update": true,
   "hooks": {
     "activate": "onActivate"

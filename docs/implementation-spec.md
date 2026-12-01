@@ -1,6 +1,6 @@
 # SillyTavern 长线情绪系统：初版技术规格
 
-版本：0.1.2 开发基线
+版本：0.1.3 开发基线
 
 ## 1. 初版目标
 
@@ -16,7 +16,7 @@
 → 下次 GENERATION_AFTER_COMMANDS 刷新简短注入
 ```
 
-初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。0.1.2 增加可拖动悬浮面板、正文／手动 NPC、分角色注入预览、当前人设与已激活世界书资料输入，但不改变主模型只接收状态语义的注入边界。
+初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。0.1.3 将全部设置与操作迁入悬浮面板，加入多套 API 方案、模型拉取搜索和测试日志导出，并保持主模型只接收状态语义的注入边界。
 
 ## 2. 暂不进入初版
 
@@ -30,7 +30,10 @@
 
 ```text
 extensionSettings.emotion_system_v1
-└─ 全局配置，不保存聊天状态；API Key 仅在用户主动选择后保存
+├─ 全局配置，不保存聊天状态
+├─ apiProfiles: ApiProfile[]
+└─ activeApiProfileId: string
+   API Key 仅在对应方案主动选择后保存；否则只存在运行时 Map
 
 chatMetadata.emotion_system_v1
 ├─ schemaVersion
@@ -39,8 +42,11 @@ chatMetadata.emotion_system_v1
 ├─ processedTurns: string[]
 ├─ snapshots: Snapshot[]
 ├─ eventLog: EmotionEvent[]
+├─ injectionLog: InjectionRecord[]
 └─ injection: { mode: auto | custom, characterIds: string[] }
 ```
+
+`ApiProfile` 分别保存 `id`、`name`、`endpoint`、`model`、`apiKey`、`rememberApiKey` 和 `timeoutMs`。旧版单 API 字段首次读取时迁移为 `default／默认方案`，并同步保留旧字段以兼容既有入口。运行时密钥以方案 ID 隔离，切换方案不会互相覆盖。
 
 角色卡 `characterId` 优先使用头像文件名等酒馆稳定标识。NPC 使用 `npc:规范名称`；规范名称进行 NFKC、首尾清理、连续空白合并，英文小写。显示名只用于阅读和判定，不作为角色卡唯一键。NPC 与手动档案、注入选择均按聊天隔离。
 
@@ -227,10 +233,10 @@ Q < 100：value = max(floor, 60 - 0.6Q)
 6. 更新 PAD、stress、fatigue；
 7. 对普通情绪执行 S、R 和未解决余留规则；
 8. 对达到 100 的 release 型情绪设置 `pendingRelease`；
-9. 记录事件、快照和已处理 ID，保存聊天元数据；
-10. 下一次生成前重新构建注入。
+9. 记录事件、快照和已处理 ID，用更新后状态构建一次注入计划并保存对应 `injectionLog`，再保存聊天元数据；
+10. 下一次生成前按同一计划规则重新构建并注册注入。
 
-Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动重建全部历史，提供当前聊天重置和手动重判入口。
+Swipe／重生成优先恢复最近一次快照，同时删除该 `turnId` 的逐楼注入；普通消息编辑暂不自动重建全部历史，提供当前聊天重置和手动重判入口。
 
 ## 8. 注入规则
 
@@ -239,7 +245,8 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - `enabled` 只控制自动判定，`injectionEnabled` 独立控制状态注入；手动分析不依赖自动判定开关；
 - 自动模式默认最多 3 名相关角色，每名最多 4 条持续情绪；临界释放、最近发言和高强度角色优先；
 - 手动模式按当前聊天保存勾选 ID 和顺序，不应用自动角色上限；每角色条数和总字符限制仍生效；
-- `buildInjectionPlan()` 同时产出实际文本、完整文本、截断标记、纳入项和排除原因；悬浮面板与 `setExtensionPrompt` 共用同一个计划；
+- `buildInjectionPlan()` 同时产出实际文本、完整文本、截断标记、纳入项和排除原因；悬浮面板、逐楼日志与 `setExtensionPrompt` 共用同一个计划；
+- `injectionLog` 保存 `turnId`、现实创建时间、启用状态、实际文本、截断与角色取舍，最多 100 条；旧版本聊天没有记录时不得伪造历史；
 - 只解释数值语义与当前状态，不给行为或台词命令；
 - 不注入完整目录、完整公式、人物卡、用户人设、世界书或完整记忆；
 - 没有活跃情绪、显著 PAD、压力或疲劳时不注入。
@@ -260,10 +267,13 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - `manifest.json`：`display_name`、`js`、`css`、`version`、`auto_update: true`；
 - 使用 GitHub 公开仓库 URL 安装与更新；
 - 通过 `getContext()` 使用 `chatMetadata`、`saveMetadata`、`generateRaw`、`setExtensionPrompt`、事件系统；
-- 在 `APP_READY` 渲染 `settings.html` 与 `panel.html`；魔法棒 `#extensionsMenu` 打开可拖动、可关闭的页内悬浮面板，设置页保留备用入口；
+- 在 `APP_READY` 渲染 `settings.html` 与 `panel.html`；魔法棒 `#extensionsMenu` 打开可拖动、可关闭的页内悬浮面板，设置页只保留备用入口；
+- 判定、注入、NPC、API、原始 JSON、撤销、重置和日志导出均位于悬浮面板；
 - 默认 `enabled: false`、`injectionEnabled: true`、`trackNarrativeNpcs: true`；只有主动启用自动判定才进行后台模型调用；
 - 独立 API 使用浏览器 `fetch` 请求 OpenAI 兼容 `/chat/completions`，远程服务必须支持 HTTPS 与 CORS；
-- API Key 默认仅保留在运行时，只有用户主动勾选后才保存到 `extensionSettings`，不宣称加密存储；
+- 每套方案可请求对应 `/models`，接受 `data` 或 `models` 数组，模型去重后使用英文 locale、自然数字和忽略大小写排序，搜索为大小写不敏感的子串匹配；
+- API Key 默认仅保留在以方案 ID 为键的运行时 `Map`，只有对当前方案主动勾选后才保存到 `extensionSettings`，不宣称加密存储；
+- 测试日志支持最近 5／10／20 条有效消息及 TXT／JSON；配置使用白名单导出，移除 API 地址用户凭据、查询和 hash，不导出 API Key；
 - 核心状态机、面板视图模型和 API 适配层使用纯 ESM JavaScript，可用 Node 内置测试器独立验证。
 
 ## 10. 初版验收
@@ -288,9 +298,10 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - 判定 JSON 的代码块清洗与异常拒绝；
 - 面板角色隔离、26 条目录、临界标记与结算前后变化；
 - 独立 API 地址补全、密钥请求头、错误处理和完整模拟结算；
+- 多方案迁移、方案隔离、密钥保存偏好和旧字段兼容；
+- 模型地址、GET 请求头、自然排序、搜索、空列表和错误处理；
+- 注入历史持久化与 Swipe 清理，最近 N 楼 TXT／JSON 及密钥和 URL 敏感信息脱敏；
 - API Key 不进入普通字段自动持久化流程；
-- 悬浮面板模板、魔法棒入口、唯一 ID 和设置字段注册。
+- 悬浮面板全部功能、魔法棒入口、唯一 ID 和设置字段注册。
 
-当前自动与模拟测试共 48 项。酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。
-
-酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。
+当前自动与模拟测试共 62 项。酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。

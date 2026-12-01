@@ -4,10 +4,12 @@ import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
 import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
 import { buildInjectionPlan } from './core/injection.js';
 import { buildJudgeMessages, createTurnId } from './core/prompt.js';
-import { requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
+import { fetchIndependentModels, requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
 import { createEmotionPanelController } from './ui/panel.js';
 import { discoverCandidates } from './core/candidates.js';
 import { normalizeWorldInfoEntries, readUserPersona } from './core/profiles.js';
+import { ensureApiProfiles, getActiveApiProfile } from './core/api-profiles.js';
+import { buildTestLog } from './core/log-export.js';
 
 const EXTENSION_FOLDER = 'SillyTavern-EmotionSystem';
 const PROMPT_ID = STORAGE_KEY;
@@ -34,9 +36,9 @@ function getSettings() {
     const store = context.extensionSettings;
     if (!store[STORAGE_KEY]) store[STORAGE_KEY] = clone(DEFAULT_SETTINGS);
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-        if (!Object.hasOwn(store[STORAGE_KEY], key)) store[STORAGE_KEY][key] = value;
+        if (!Object.hasOwn(store[STORAGE_KEY], key)) store[STORAGE_KEY][key] = clone(value);
     }
-    return store[STORAGE_KEY];
+    return ensureApiProfiles(store[STORAGE_KEY]);
 }
 
 function getChatState() {
@@ -125,22 +127,23 @@ function promptStates(state, candidates) {
     }));
 }
 
-function relevantCharacterIds() {
+function relevantCharacterIds(state = getChatState(), candidates = getCandidates()) {
     const index = latestCharacterMessageIndex();
     const name = index >= 0 ? context.chat[index]?.name : '';
-    return knownCharacters(getChatState(), getCandidates())
+    return knownCharacters(state, candidates)
         .filter((candidate) => candidate.characterName === name)
         .map((candidate) => candidate.characterId);
 }
 
-function getInjectionPreview() {
+function getInjectionPreview(rawState = getChatState()) {
     const settings = getSettings();
-    const plan = buildInjectionPlan(getChatState(), {
+    const candidates = getCandidates();
+    const plan = buildInjectionPlan(rawState, {
         maxCharacters: settings.maxInjectedCharacters,
         maxEmotions: settings.maxInjectedEmotions,
         maxChars: settings.maxInjectionChars,
-        relevantCharacterIds: relevantCharacterIds(),
-        availableCharacters: getCandidates(),
+        relevantCharacterIds: relevantCharacterIds(rawState, candidates),
+        availableCharacters: candidates,
     });
     return { ...plan, enabled: settings.injectionEnabled };
 }
@@ -189,12 +192,17 @@ async function createManualNpc({ name, profile }) {
     return character;
 }
 
+function currentApiProfile(settings) {
+    return panelController?.getActiveApiProfile?.() || getActiveApiProfile(settings);
+}
+
 function independentApiOptions(settings) {
+    const profile = currentApiProfile(settings);
     return {
-        endpoint: settings.apiEndpoint,
-        model: settings.apiModel,
-        apiKey: panelController?.getApiKey() || settings.apiKey,
-        timeoutMs: settings.apiTimeoutMs,
+        endpoint: profile.endpoint,
+        model: profile.model,
+        apiKey: profile.apiKey,
+        timeoutMs: profile.timeoutMs,
         fetchImpl: globalThis.fetch?.bind(globalThis),
     };
 }
@@ -217,6 +225,24 @@ async function testApiConnection() {
     const result = await testIndependentConnection(independentApiOptions(getSettings()));
     notify(`独立 API 连接成功：${result.model || '模型已响应'}`, 'success');
     return result;
+}
+
+async function fetchApiModels() {
+    return fetchIndependentModels(independentApiOptions(getSettings()));
+}
+
+function exportTestLog(recentCount, format) {
+    const settings = getSettings();
+    return buildTestLog({
+        chat: context.chat,
+        state: getChatState(),
+        settings,
+        activeApiProfile: currentApiProfile(settings),
+        injectionPreview: getInjectionPreview(),
+        extensionVersion: '0.1.3',
+        recentCount,
+        format,
+    });
 }
 
 async function analyzeLatestMessage(manual = false) {
@@ -273,6 +299,21 @@ async function analyzeLatestMessage(manual = false) {
             padHalfLifeMinutes: settings.padHalfLifeMinutes,
             aftershockMultiplier: settings.aftershockMultiplier,
         });
+        const injection = getInjectionPreview(result.state);
+        result.state.injectionLog = [
+            ...(result.state.injectionLog || []).filter((entry) => entry.turnId !== turnId),
+            {
+                turnId,
+                createdAt: new Date().toISOString(),
+                enabled: injection.enabled,
+                text: injection.text,
+                truncated: injection.truncated,
+                fullLength: injection.fullLength,
+                maxChars: injection.maxChars,
+                includedCharacters: injection.includedCharacters,
+                excludedCharacters: injection.excludedCharacters,
+            },
+        ].slice(-100);
         await saveChatState(result.state);
         refreshInjection();
         const count = result.appliedCharacterIds?.length || 0;
@@ -358,6 +399,8 @@ async function initializeUi() {
             onUndo: () => void restoreSnapshot(),
             onReset: () => void resetChat(),
             onTestApi: testApiConnection,
+            onFetchModels: fetchApiModels,
+            onExportLog: exportTestLog,
             onInjectionPreferencesChange: updateInjectionPreferences,
             onCreateNpc: createManualNpc,
         });

@@ -54,6 +54,7 @@ export function createChatState() {
         processedTurns: [],
         snapshots: [],
         eventLog: [],
+        injectionLog: [],
         injection: { mode: 'auto', characterIds: [] },
     };
 }
@@ -105,6 +106,7 @@ export function ensureChatState(raw) {
     base.processedTurns = stringArray(raw.processedTurns, 100);
     base.snapshots = Array.isArray(raw.snapshots) ? clone(raw.snapshots).slice(-10) : [];
     base.eventLog = Array.isArray(raw.eventLog) ? clone(raw.eventLog).slice(-100) : [];
+    base.injectionLog = Array.isArray(raw.injectionLog) ? clone(raw.injectionLog).slice(-100) : [];
     base.injection = {
         mode: raw.injection?.mode === 'custom' ? 'custom' : 'auto',
         characterIds: stringArray(raw.injection?.characterIds, 100).map((id) => id.slice(0, 200)),
