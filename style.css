@@ -1,30 +1,430 @@
+.emotion-system-settings {
+    --es-border: var(--SmartThemeBorderColor, rgb(255 255 255 / 12%));
+    --es-muted: var(--SmartThemeQuoteColor, rgb(255 255 255 / 62%));
+    --es-panel: var(--black30a, rgb(0 0 0 / 18%));
+    --es-accent: var(--SmartThemeCheckboxColor, #9b8cff);
+    --es-positive: #68b99a;
+    --es-relation: #d5aa68;
+    --es-negative: #d87e8f;
+    color: var(--SmartThemeBodyColor, inherit);
+}
+
 .emotion-system-settings .inline-drawer-content {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
 }
 
-.emotion-system-settings input[type="number"] {
-    width: 100%;
+.emotion-system-settings * {
+    box-sizing: border-box;
+}
+
+.emotion-system-settings button,
+.emotion-system-settings input,
+.emotion-system-settings select {
+    font: inherit;
+}
+
+.emotion-system-version,
+.emotion-system-eyebrow,
+.emotion-system-card-heading > span,
+.emotion-system-card-heading > div > span,
+.emotion-system-panel-heading p,
+.emotion-system-card-note,
+.emotion-system-scale,
+.emotion-system-emotion-cause,
+.emotion-system-event-meta {
+    color: var(--es-muted);
 }
 
 .emotion-system-version {
-    opacity: 0.65;
     font-size: 0.85em;
     font-weight: normal;
 }
 
-.emotion-system-warning {
-    opacity: 0.75;
-    font-size: 0.9em;
+.emotion-system-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 4px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: var(--es-panel);
+}
+
+.emotion-system-tab {
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 6px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+
+.emotion-system-tab.is-active {
+    background: var(--es-accent);
+    color: var(--SmartThemeWhiteColor, #fff);
+}
+
+.emotion-system-page {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.emotion-system-page[hidden],
+.emotion-system-settings [hidden] {
+    display: none !important;
+}
+
+.emotion-system-status,
+.emotion-system-api-status {
+    min-height: 1.5em;
+    font-size: 0.88em;
     line-height: 1.45;
+    color: var(--es-muted);
+}
+
+.emotion-system-status {
+    padding: 7px 10px;
+    border-left: 3px solid var(--es-accent);
+    background: var(--es-panel);
+}
+
+.emotion-system-api-status.is-error {
+    color: var(--crimson, #d87e8f);
+}
+
+.emotion-system-api-status.is-success {
+    color: var(--es-positive);
+}
+
+.emotion-system-panel-heading,
+.emotion-system-character-heading,
+.emotion-system-card-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.emotion-system-panel-heading h3,
+.emotion-system-character-heading h3,
+.emotion-system-card h4 {
+    margin: 0;
+}
+
+.emotion-system-panel-heading p {
+    margin: 4px 0 0;
+    font-size: 0.88em;
+}
+
+.emotion-system-eyebrow {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.75em;
+    letter-spacing: 0.08em;
+}
+
+.emotion-system-inline-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.emotion-system-inline-buttons .menu_button {
+    margin: 0;
+    white-space: nowrap;
+}
+
+.emotion-system-character-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 3px;
+}
+
+.emotion-system-character-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: max-content;
+    padding: 7px 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 999px;
+    color: inherit;
+    background: var(--es-panel);
+    cursor: pointer;
+}
+
+.emotion-system-character-tab.is-active {
+    border-color: var(--es-accent);
+    box-shadow: inset 0 0 0 1px var(--es-accent);
+}
+
+.emotion-system-character-tab small {
+    color: var(--es-muted);
+}
+
+.emotion-system-empty {
+    padding: 22px 14px;
+    border: 1px dashed var(--es-border);
+    border-radius: 8px;
+    color: var(--es-muted);
+    line-height: 1.6;
+    text-align: center;
+}
+
+.emotion-system-badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+}
+
+.emotion-system-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border: 1px solid var(--es-border);
+    border-radius: 999px;
+    color: var(--es-muted);
+    font-size: 0.75em;
+}
+
+.emotion-system-badge.is-critical {
+    border-color: var(--es-negative);
+    color: var(--es-negative);
+}
+
+.emotion-system-badge.is-aftershock {
+    border-color: var(--es-relation);
+    color: var(--es-relation);
+}
+
+.emotion-system-instant-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.emotion-system-card {
+    padding: 12px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: var(--es-panel);
+}
+
+.emotion-system-card-heading {
+    margin-bottom: 10px;
+}
+
+.emotion-system-card-heading > span,
+.emotion-system-card-heading > div > span {
+    font-size: 0.8em;
+}
+
+.emotion-system-card-note {
+    margin: 10px 0 0;
+    font-size: 0.78em;
+    line-height: 1.5;
+}
+
+.emotion-system-meter + .emotion-system-meter {
+    margin-top: 10px;
+}
+
+.emotion-system-meter-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+    font-size: 0.86em;
+}
+
+.emotion-system-meter-value {
+    font-variant-numeric: tabular-nums;
+    color: var(--es-muted);
+}
+
+.emotion-system-meter-track {
+    position: relative;
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgb(127 127 127 / 18%);
+}
+
+.emotion-system-meter-track.is-pad {
+    overflow: visible;
+}
+
+.emotion-system-meter-track.is-pad::after {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    left: 50%;
+    width: 1px;
+    background: var(--es-muted);
+    content: '';
+}
+
+.emotion-system-meter-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: inherit;
+    background: var(--es-accent);
+}
+
+.emotion-system-meter-fill.is-positive {
+    background: var(--es-positive);
+}
+
+.emotion-system-meter-fill.is-negative {
+    background: var(--es-negative);
+}
+
+.emotion-system-meter-fill.is-relation {
+    background: var(--es-relation);
+}
+
+.emotion-system-emotion-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 520px;
+    overflow-y: auto;
+    padding-right: 3px;
+}
+
+.emotion-system-scale {
+    margin: -3px 0 10px;
+    font-size: 0.75em;
+    line-height: 1.5;
+}
+
+.emotion-system-emotion-item {
+    padding: 9px 10px;
+    border-radius: 6px;
+    background: rgb(127 127 127 / 7%);
+}
+
+.emotion-system-emotion-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.emotion-system-emotion-title strong {
+    margin-right: auto;
+}
+
+.emotion-system-emotion-number {
+    font-variant-numeric: tabular-nums;
+}
+
+.emotion-system-emotion-weight {
+    color: var(--es-muted);
+    font-size: 0.8em;
+}
+
+.emotion-system-emotion-cause {
+    margin: 6px 0 0;
+    font-size: 0.78em;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-filter,
+.emotion-system-card select {
+    max-width: 130px;
+}
+
+.emotion-system-events-card summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.emotion-system-event-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.emotion-system-event {
+    padding-top: 8px;
+    border-top: 1px solid var(--es-border);
+}
+
+.emotion-system-event-meta {
+    margin-bottom: 5px;
+    font-size: 0.75em;
+}
+
+.emotion-system-event-change {
+    margin: 3px 0;
+    font-size: 0.82em;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-event-change small {
+    display: block;
+    color: var(--es-muted);
+}
+
+.emotion-system-config-section {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.emotion-system-form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.emotion-system-config-section label:not(.checkbox_label),
+.emotion-system-api-fields label:not(.checkbox_label) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--es-muted);
+    font-size: 0.84em;
+}
+
+.emotion-system-settings input[type='number'],
+.emotion-system-settings input[type='text'],
+.emotion-system-settings input[type='url'],
+.emotion-system-settings input[type='password'] {
+    width: 100%;
+    min-width: 0;
+}
+
+.emotion-system-api-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding-top: 4px;
+}
+
+.emotion-system-warning {
+    color: var(--es-muted);
+    font-size: 0.8em;
+    line-height: 1.55;
 }
 
 .emotion-system-buttons {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-top: 6px;
 }
 
 .emotion-system-buttons .menu_button {
@@ -36,20 +436,34 @@
     color: var(--crimson, #c85a5a);
 }
 
-.emotion-system-status {
-    min-height: 1.5em;
-    opacity: 0.8;
-    font-size: 0.9em;
-    line-height: 1.45;
-}
-
 .emotion-system-state {
     max-height: 420px;
     overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
+    margin: 4px 0 0;
     padding: 10px;
     border-radius: 6px;
-    background: var(--black30a, rgb(0 0 0 / 20%));
-    font-size: 0.82em;
+    background: rgb(0 0 0 / 20%);
+    font-size: 0.78em;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+@media (max-width: 700px) {
+    .emotion-system-instant-grid,
+    .emotion-system-form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .emotion-system-panel-heading {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .emotion-system-inline-buttons {
+        width: 100%;
+    }
+
+    .emotion-system-inline-buttons .menu_button {
+        flex: 1;
+    }
 }

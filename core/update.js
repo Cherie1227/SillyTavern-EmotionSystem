@@ -88,6 +88,7 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             : createCharacterState(update.characterId, update.characterName);
         character.characterName = update.characterName || character.characterName;
         const before = JSON.stringify(character);
+        const changes = [];
         const pendingAtStart = new Set(
             Object.values(character.emotions)
                 .filter((emotion) => emotion.pendingRelease)
@@ -101,7 +102,19 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             character.pad = decayPad(character.pad, minutes, options.padHalfLifeMinutes);
             for (const emotion of Object.values(character.emotions)) {
                 if (!emotion.pendingRelease) {
+                    const beforeDecay = emotion.value;
                     emotion.value = decayEmotion(emotion.value, minutes, emotion.unresolvedFloor);
+                    if (beforeDecay !== emotion.value) {
+                        changes.push({
+                            emotionId: emotion.id,
+                            label: emotion.label,
+                            type: 'decay',
+                            before: beforeDecay,
+                            after: emotion.value,
+                            delta: round(emotion.value - beforeDecay),
+                            cause: `剧情时间推进 ${minutes} 分钟`,
+                        });
+                    }
                 }
             }
         }
@@ -111,6 +124,7 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             const definition = EMOTION_BY_ID[release.emotionId];
             if (!definition) continue;
             const emotion = character.emotions[release.emotionId] || createEmotionState(definition);
+            const beforeRelease = emotion.value;
             const settled = settleRelease(release.Q, release.importantUnresolved);
             emotion.value = settled.value;
             emotion.unresolvedFloor = settled.floor;
@@ -119,6 +133,16 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             emotion.lastEventId = update.eventId;
             if (release.note) emotion.cause = release.note;
             character.emotions[release.emotionId] = emotion;
+            changes.push({
+                emotionId: release.emotionId,
+                label: definition.label,
+                type: 'release',
+                before: beforeRelease,
+                after: emotion.value,
+                delta: round(emotion.value - beforeRelease),
+                cause: release.note || '处理临界释放',
+                Q: release.Q,
+            });
         }
 
         for (const axis of ['P', 'A', 'D']) {
@@ -149,6 +173,19 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
                 emotion.aftershock = false;
             }
             character.emotions[emotionUpdate.emotionId] = emotion;
+            if (emotionUpdate.S || emotionUpdate.R || previousValue !== emotion.value) {
+                changes.push({
+                    emotionId: emotionUpdate.emotionId,
+                    label: definition.label,
+                    type: 'emotion',
+                    before: previousValue,
+                    after: emotion.value,
+                    delta: round(emotion.value - previousValue),
+                    cause: emotionUpdate.cause,
+                    S: emotionUpdate.S,
+                    R: emotionUpdate.R,
+                });
+            }
         }
 
         character.processedEvents.push(update.eventId);
@@ -167,6 +204,7 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             storyTimeAdvanceMinutes: minutes,
             emotionIds: (update.emotionUpdates || []).map((item) => item.emotionId),
             releaseIds: (update.releaseUpdates || []).map((item) => item.emotionId),
+            changes,
             padDelta: clone(update.padDelta),
             stressDelta: update.stressDelta,
             fatigueDelta: update.fatigueDelta,

@@ -10,6 +10,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
     maxInjectionChars: 3500,
     padHalfLifeMinutes: 180,
     aftershockMultiplier: 0.5,
+    independentApiEnabled: false,
+    apiEndpoint: '',
+    apiModel: '',
+    apiKey: '',
+    rememberApiKey: false,
+    apiTimeoutMs: 60000,
     debugMode: false,
 });
 

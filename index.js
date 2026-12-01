@@ -4,6 +4,8 @@ import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
 import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, parseAppraisalJson } from './core/schema.js';
 import { buildInjection } from './core/injection.js';
 import { buildJudgeMessages, createTurnId } from './core/prompt.js';
+import { requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
+import { createEmotionPanelController } from './ui/panel.js';
 
 const EXTENSION_FOLDER = 'SillyTavern-EmotionSystem';
 const PROMPT_ID = STORAGE_KEY;
@@ -11,6 +13,7 @@ let context;
 let initialized = false;
 let uiInitialized = false;
 let processing = false;
+let panelController;
 
 function notify(message, type = 'info') {
     globalThis.toastr?.[type]?.(message, '长线情绪系统');
@@ -19,6 +22,7 @@ function notify(message, type = 'info') {
 function setStatus(message) {
     const element = document.getElementById('emotion-system-status');
     if (element) element.textContent = message;
+    panelController?.render();
 }
 
 function getSettings() {
@@ -137,6 +141,36 @@ function refreshInjection() {
     context.setExtensionPrompt(PROMPT_ID, prompt, position, settings.injectionDepth, false, role);
 }
 
+function independentApiOptions(settings) {
+    return {
+        endpoint: settings.apiEndpoint,
+        model: settings.apiModel,
+        apiKey: panelController?.getApiKey() || settings.apiKey,
+        timeoutMs: settings.apiTimeoutMs,
+        fetchImpl: globalThis.fetch?.bind(globalThis),
+    };
+}
+
+async function requestAppraisal(prompt, settings) {
+    if (settings.independentApiEnabled) {
+        return requestIndependentAppraisal({
+            ...independentApiOptions(settings),
+            messages: prompt,
+            jsonSchema: EMOTION_APPRAISAL_SCHEMA,
+        });
+    }
+    if (typeof context.generateRaw !== 'function') {
+        throw new Error('当前酒馆版本不支持 generateRaw；也可以改用独立判定 API。');
+    }
+    return context.generateRaw({ prompt, jsonSchema: EMOTION_APPRAISAL_SCHEMA });
+}
+
+async function testApiConnection() {
+    const result = await testIndependentConnection(independentApiOptions(getSettings()));
+    notify(`独立 API 连接成功：${result.model || '模型已响应'}`, 'success');
+    return result;
+}
+
 async function analyzeLatestMessage(manual = false) {
     const settings = getSettings();
     if (processing) {
@@ -161,9 +195,6 @@ async function analyzeLatestMessage(manual = false) {
         if (manual) notify('没有找到可判定的角色。', 'warning');
         return;
     }
-    if (typeof context.generateRaw !== 'function') {
-        throw new Error('当前酒馆版本不支持 generateRaw 后台判定。');
-    }
 
     processing = true;
     setStatus(`正在判定 ${message.name || '角色'} 的最新正文……`);
@@ -174,10 +205,7 @@ async function analyzeLatestMessage(manual = false) {
             candidates,
             currentStates: promptStates(state, candidates),
         });
-        const raw = await context.generateRaw({
-            prompt,
-            jsonSchema: EMOTION_APPRAISAL_SCHEMA,
-        });
+        const raw = await requestAppraisal(prompt, settings);
         const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
             allowedCharacterIds: candidates.map((candidate) => candidate.characterId),
         });
@@ -220,39 +248,28 @@ async function resetChat() {
     notify('当前聊天状态已重置。', 'success');
 }
 
-function updateStateViewer() {
-    const viewer = document.getElementById('emotion-system-state');
-    if (!viewer) return;
-    viewer.hidden = !viewer.hidden;
-    if (!viewer.hidden) viewer.textContent = JSON.stringify(getChatState(), null, 2);
-}
-
-function bindSettingsUi() {
-    const settings = getSettings();
-    document.querySelectorAll('.emotion-system-settings [data-setting]').forEach((element) => {
-        const key = element.dataset.setting;
-        if (element.type === 'checkbox') element.checked = Boolean(settings[key]);
-        else element.value = settings[key];
-        element.addEventListener('change', () => {
-            settings[key] = element.type === 'checkbox' ? element.checked : Number(element.value);
-            context.saveSettingsDebounced();
-            refreshInjection();
-            setStatus(settings.enabled ? '自动判定已启用。' : '自动判定已关闭；仍可使用手动分析。');
-        });
-    });
-    document.getElementById('emotion-system-analyze')?.addEventListener('click', () => void analyzeLatestMessage(true));
-    document.getElementById('emotion-system-view')?.addEventListener('click', updateStateViewer);
-    document.getElementById('emotion-system-undo')?.addEventListener('click', () => void restoreSnapshot());
-    document.getElementById('emotion-system-reset')?.addEventListener('click', () => void resetChat());
-}
-
 async function initializeUi() {
     if (uiInitialized) return;
     uiInitialized = true;
     try {
         const html = await context.renderExtensionTemplateAsync(`third-party/${EXTENSION_FOLDER}`, 'settings', {});
-        document.getElementById('extensions_settings2')?.insertAdjacentHTML('beforeend', html);
-        bindSettingsUi();
+        const container = document.getElementById('extensions_settings2');
+        if (!container) throw new Error('找不到酒馆扩展设置容器。');
+        container.insertAdjacentHTML('beforeend', html);
+        panelController = createEmotionPanelController({
+            getChatState,
+            getSettings,
+            saveSettings: () => {
+                context.saveSettingsDebounced();
+                refreshInjection();
+                setStatus(getSettings().enabled ? '自动判定已启用。' : '自动判定已关闭；仍可使用手动分析。');
+            },
+            onAnalyze: () => void analyzeLatestMessage(true),
+            onUndo: () => void restoreSnapshot(),
+            onReset: () => void resetChat(),
+            onTestApi: testApiConnection,
+        });
+        panelController.bind();
         setStatus(getSettings().enabled ? '自动判定已启用。' : '尚未启用自动判定。');
     } catch (error) {
         console.error('[EmotionSystem] Failed to initialize settings UI:', error);
@@ -261,6 +278,12 @@ async function initializeUi() {
 
 function onMessageSwiped() {
     void restoreSnapshot().catch((error) => console.error('[EmotionSystem] Snapshot restore failed:', error));
+}
+
+function onChatChanged() {
+    panelController?.resetSelection();
+    refreshInjection();
+    panelController?.render();
 }
 
 export function onActivate() {
@@ -272,7 +295,7 @@ export function onActivate() {
     eventSource.on(event_types.APP_READY, initializeUi);
     eventSource.on(event_types.MESSAGE_RECEIVED, () => void analyzeLatestMessage(false));
     eventSource.on(event_types.GENERATION_AFTER_COMMANDS, refreshInjection);
-    eventSource.on(event_types.CHAT_CHANGED, refreshInjection);
+    eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.on(event_types.MESSAGE_SWIPED, onMessageSwiped);
     refreshInjection();
     console.log('[EmotionSystem] Extension activated.');

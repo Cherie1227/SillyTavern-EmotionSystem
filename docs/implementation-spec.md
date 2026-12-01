@@ -1,6 +1,6 @@
 # SillyTavern 长线情绪系统：初版技术规格
 
-版本：0.1.0 开发基线
+版本：0.1.1 开发基线
 
 ## 1. 初版目标
 
@@ -9,28 +9,28 @@
 ```text
 正文 MESSAGE_RECEIVED
 → 读取最近正文、人物卡与当前状态
-→ generateRaw 独立后台判定
+→ generateRaw 或独立 OpenAI 兼容 API 判定
 → JSON Schema + 本地校验
 → 更新当前聊天的角色状态
 → saveMetadata 持久化
 → 下次 GENERATION_AFTER_COMMANDS 刷新简短注入
 ```
 
-初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。
+初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。0.1.1 增加可视化状态面板与独立判定 API，但不改变主模型注入边界。
 
 ## 2. 暂不进入初版
 
 - Anima 实际检索重排，仅预留事件情绪标签；
 - OCEAN／MBTI 基线、KNN、完整反思代理；
 - 昼夜系统、主动行为调度；
-- 复杂面板与长篇行为指导；
+- 长篇行为指导、原生 Claude／Gemini／Responses API 适配；
 - 现实离线时间衰减。
 
 ## 3. 状态归属
 
 ```text
 extensionSettings.emotion_system_v1
-└─ 全局配置，不保存 API 密钥和聊天状态
+└─ 全局配置，不保存聊天状态；API Key 仅在用户主动选择后保存
 
 chatMetadata.emotion_system_v1
 ├─ schemaVersion
@@ -250,8 +250,9 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - 使用 GitHub 公开仓库 URL 安装与更新；
 - 通过 `getContext()` 使用 `chatMetadata`、`saveMetadata`、`generateRaw`、`setExtensionPrompt`、事件系统；
 - 默认 `enabled: false`，用户主动启用后才进行后台模型调用；
-- 不保存 API 密钥，不直接请求带密钥的外部接口；
-- 核心状态机使用纯 ESM JavaScript，可用 Node 内置测试器独立验证。
+- 独立 API 使用浏览器 `fetch` 请求 OpenAI 兼容 `/chat/completions`，远程服务必须支持 HTTPS 与 CORS；
+- API Key 默认仅保留在运行时，只有用户主动勾选后才保存到 `extensionSettings`，不宣称加密存储；
+- 核心状态机、面板视图模型和 API 适配层使用纯 ESM JavaScript，可用 Node 内置测试器独立验证。
 
 ## 10. 初版验收
 
@@ -268,6 +269,9 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - state 型 100 不爆发；
 - stress、fatigue 不自动映射为情绪；
 - 注入不包含行为命令，数量与长度受限；
-- 判定 JSON 的代码块清洗与异常拒绝。
+- 判定 JSON 的代码块清洗与异常拒绝；
+- 面板角色隔离、26 条目录、临界标记与结算前后变化；
+- 独立 API 地址补全、密钥请求头、错误处理和完整模拟结算；
+- API Key 不进入普通字段自动持久化流程。
 
 酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。
