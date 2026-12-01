@@ -1,11 +1,13 @@
 import { DEFAULT_SETTINGS, STORAGE_KEY } from './core/constants.js';
-import { clone, createChatState, ensureChatState } from './core/state.js';
+import { clone, createCharacterState, createChatState, ensureChatState } from './core/state.js';
 import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
-import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, parseAppraisalJson } from './core/schema.js';
-import { buildInjection } from './core/injection.js';
+import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
+import { buildInjectionPlan } from './core/injection.js';
 import { buildJudgeMessages, createTurnId } from './core/prompt.js';
 import { requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
 import { createEmotionPanelController } from './ui/panel.js';
+import { discoverCandidates } from './core/candidates.js';
+import { normalizeWorldInfoEntries, readUserPersona } from './core/profiles.js';
 
 const EXTENSION_FOLDER = 'SillyTavern-EmotionSystem';
 const PROMPT_ID = STORAGE_KEY;
@@ -14,14 +16,17 @@ let initialized = false;
 let uiInitialized = false;
 let processing = false;
 let panelController;
+let activatedWorldInfoEntries = [];
 
 function notify(message, type = 'info') {
     globalThis.toastr?.[type]?.(message, '长线情绪系统');
 }
 
 function setStatus(message) {
-    const element = document.getElementById('emotion-system-status');
-    if (element) element.textContent = message;
+    for (const id of ['emotion-system-status', 'emotion-system-panel-status']) {
+        const element = document.getElementById(id);
+        if (element) element.textContent = message;
+    }
     panelController?.render();
 }
 
@@ -57,39 +62,15 @@ function latestCharacterMessageIndex() {
     return -1;
 }
 
-function characterProfile(character) {
-    const data = character.data || {};
-    return [
-        data.description || character.description,
-        data.personality || character.personality,
-        data.scenario || character.scenario,
-        data.mes_example || character.mes_example,
-    ].filter(Boolean).join('\n\n').slice(0, 14000);
-}
-
 function getCandidates() {
-    const candidates = new Map();
-    const add = (character) => {
-        if (!character) return;
-        const characterId = String(character.avatar || character.name || '');
-        if (!characterId || candidates.has(characterId)) return;
-        candidates.set(characterId, {
-            characterId,
-            characterName: String(character.name || characterId),
-            profile: characterProfile(character),
-        });
-    };
-
-    if (context.groupId !== null && context.groupId !== undefined) {
-        const group = context.groups?.find((item) => String(item.id) === String(context.groupId));
-        for (const member of group?.members || []) {
-            add(context.characters?.find((character) => String(character.avatar) === String(member)));
-        }
-    }
-    if (!candidates.size && context.characterId !== null && context.characterId !== undefined) {
-        add(context.characters?.[context.characterId]);
-    }
-    return [...candidates.values()];
+    return discoverCandidates({
+        characters: context.characters,
+        characterId: context.characterId,
+        groups: context.groups,
+        groupId: context.groupId,
+        chat: context.chat,
+        historyLength: getSettings().historyLength,
+    });
 }
 
 function recentMessages(limit) {
@@ -103,10 +84,38 @@ function recentMessages(limit) {
         }));
 }
 
+function getUserPersona() {
+    return readUserPersona({
+        name: context.name1,
+        powerUserSettings: context.powerUserSettings,
+        chatMetadata: context.chatMetadata,
+    });
+}
+
+function excludedCharacterNames() {
+    const names = [context.name1, getUserPersona().name];
+    for (const message of context.chat || []) {
+        if (message?.is_user && message.name) names.push(message.name);
+    }
+    return [...new Set(names.map(normalizeCharacterName).filter(Boolean))];
+}
+
+function knownCharacters(state, candidates) {
+    return [
+        ...candidates.map((candidate) => ({ ...candidate, characterKind: 'card' })),
+        ...Object.values(state.characters).filter((character) => character.characterKind === 'npc'),
+    ];
+}
+
 function promptStates(state, candidates) {
-    return Object.fromEntries(candidates.map(({ characterId }) => {
+    const known = knownCharacters(state, candidates);
+    return Object.fromEntries(known.map(({ characterId }) => {
         const character = state.characters[characterId];
         return [characterId, character ? {
+            characterName: character.characterName,
+            characterKind: character.characterKind,
+            profile: character.profile,
+            profileSource: character.profileSource,
             pad: character.pad,
             stress: character.stress,
             fatigue: character.fatigue,
@@ -119,26 +128,65 @@ function promptStates(state, candidates) {
 function relevantCharacterIds() {
     const index = latestCharacterMessageIndex();
     const name = index >= 0 ? context.chat[index]?.name : '';
-    return getCandidates()
+    return knownCharacters(getChatState(), getCandidates())
         .filter((candidate) => candidate.characterName === name)
         .map((candidate) => candidate.characterId);
+}
+
+function getInjectionPreview() {
+    const settings = getSettings();
+    const plan = buildInjectionPlan(getChatState(), {
+        maxCharacters: settings.maxInjectedCharacters,
+        maxEmotions: settings.maxInjectedEmotions,
+        maxChars: settings.maxInjectionChars,
+        relevantCharacterIds: relevantCharacterIds(),
+        availableCharacters: getCandidates(),
+    });
+    return { ...plan, enabled: settings.injectionEnabled };
 }
 
 function refreshInjection() {
     if (!context?.setExtensionPrompt) return;
     const settings = getSettings();
-    let prompt = '';
-    if (settings.enabled) {
-        prompt = buildInjection(getChatState(), {
-            maxCharacters: settings.maxInjectedCharacters,
-            maxEmotions: settings.maxInjectedEmotions,
-            maxChars: settings.maxInjectionChars,
-            relevantCharacterIds: relevantCharacterIds(),
-        });
-    }
+    const preview = getInjectionPreview();
     const position = context.extension_prompt_types?.IN_CHAT ?? 1;
     const role = context.extension_prompt_roles?.SYSTEM ?? 0;
-    context.setExtensionPrompt(PROMPT_ID, prompt, position, settings.injectionDepth, false, role);
+    context.setExtensionPrompt(PROMPT_ID, preview.enabled ? preview.text : '', position, settings.injectionDepth, false, role);
+    panelController?.renderInjectionPreview(preview);
+}
+
+async function updateInjectionPreferences(preferences) {
+    const state = getChatState();
+    state.injection = {
+        mode: preferences.mode === 'custom' ? 'custom' : 'auto',
+        characterIds: [...new Set(preferences.characterIds || [])],
+    };
+    state.revision += 1;
+    await saveChatState(state);
+    refreshInjection();
+}
+
+async function createManualNpc({ name, profile }) {
+    const characterName = normalizeCharacterName(name);
+    if (!characterName) throw new Error('请填写 NPC 的稳定名称或称谓。');
+    const nameKey = characterName.toLocaleLowerCase('en-US');
+    if (excludedCharacterNames().some((item) => item.toLocaleLowerCase('en-US') === nameKey)) {
+        throw new Error('不能把当前玩家人设建立为 NPC。');
+    }
+    const card = (context.characters || []).find((candidate) => normalizeCharacterName(candidate?.name).toLocaleLowerCase('en-US') === nameKey);
+    if (card) throw new Error(`已有同名角色卡“${card.name}”，请直接使用角色卡状态。`);
+    const state = getChatState();
+    const characterId = npcCharacterId(characterName);
+    const character = state.characters[characterId] || createCharacterState(characterId, characterName, 'npc');
+    character.characterName = characterName;
+    character.profile = String(profile || '').trim().slice(0, 14000);
+    character.profileSource = 'manual';
+    state.characters[characterId] = character;
+    state.revision += 1;
+    await saveChatState(state);
+    refreshInjection();
+    setStatus(`已保存 NPC“${characterName}”的当前聊天档案。`);
+    return character;
 }
 
 function independentApiOptions(settings) {
@@ -191,23 +239,34 @@ async function analyzeLatestMessage(manual = false) {
         return;
     }
     const candidates = getCandidates();
-    if (!candidates.length) {
-        if (manual) notify('没有找到可判定的角色。', 'warning');
+    const known = knownCharacters(state, candidates);
+    if (!known.length && !settings.trackNarrativeNpcs) {
+        if (manual) notify('没有找到角色卡或已建档 NPC；也可以启用正文 NPC 追踪。', 'warning');
         return;
     }
 
     processing = true;
     setStatus(`正在判定 ${message.name || '角色'} 的最新正文……`);
     try {
+        const userPersona = getUserPersona();
         const prompt = buildJudgeMessages({
             turnId,
             recentMessages: recentMessages(settings.historyLength),
             candidates,
             currentStates: promptStates(state, candidates),
+            trackNarrativeNpcs: settings.trackNarrativeNpcs,
+            excludedCharacterNames: excludedCharacterNames(),
+            maxNewNpcs: 4,
+            userPersona,
+            activatedWorldInfoEntries,
         });
         const raw = await requestAppraisal(prompt, settings);
         const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
-            allowedCharacterIds: candidates.map((candidate) => candidate.characterId),
+            allowedCharacterIds: known.map((candidate) => candidate.characterId),
+            knownCharacters: known,
+            allowNarrativeNpcs: settings.trackNarrativeNpcs,
+            excludedCharacterNames: excludedCharacterNames(),
+            maxNewNpcs: 4,
         });
         if (appraisal.turnId !== turnId) throw new Error('判定结果 turnId 不一致，已放弃本次结算。');
         const result = applyAppraisal(state, appraisal, {
@@ -248,29 +307,65 @@ async function resetChat() {
     notify('当前聊天状态已重置。', 'success');
 }
 
+function installWandEntry() {
+    const menu = document.getElementById('extensionsMenu');
+    if (!menu) {
+        console.warn('[EmotionSystem] #extensionsMenu not found; use the settings button to open the panel.');
+        return;
+    }
+    if (document.getElementById('emotion-system-wand-button')) return;
+    menu.insertAdjacentHTML('beforeend', `
+        <div id="emotion-system-wand-entry" class="extension_container">
+            <div id="emotion-system-wand-button" class="list-group-item flex-container flexGap5" role="button" tabindex="0">
+                <i class="fa-solid fa-heart-pulse"></i>
+                <span>长线情绪面板</span>
+            </div>
+        </div>`);
+    const button = document.getElementById('emotion-system-wand-button');
+    const open = (event) => {
+        event.preventDefault();
+        panelController?.open();
+    };
+    button?.addEventListener('click', open);
+    button?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') open(event);
+    });
+}
+
 async function initializeUi() {
     if (uiInitialized) return;
     uiInitialized = true;
     try {
-        const html = await context.renderExtensionTemplateAsync(`third-party/${EXTENSION_FOLDER}`, 'settings', {});
+        const [settingsHtml, panelHtml] = await Promise.all([
+            context.renderExtensionTemplateAsync(`third-party/${EXTENSION_FOLDER}`, 'settings', {}),
+            context.renderExtensionTemplateAsync(`third-party/${EXTENSION_FOLDER}`, 'panel', {}),
+        ]);
         const container = document.getElementById('extensions_settings2');
         if (!container) throw new Error('找不到酒馆扩展设置容器。');
-        container.insertAdjacentHTML('beforeend', html);
+        container.insertAdjacentHTML('beforeend', settingsHtml);
+        document.body.insertAdjacentHTML('beforeend', panelHtml);
         panelController = createEmotionPanelController({
             getChatState,
             getSettings,
+            getInjectionPreview,
             saveSettings: () => {
                 context.saveSettingsDebounced();
                 refreshInjection();
-                setStatus(getSettings().enabled ? '自动判定已启用。' : '自动判定已关闭；仍可使用手动分析。');
+                const settings = getSettings();
+                setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定已关闭，可手动分析'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
             },
             onAnalyze: () => void analyzeLatestMessage(true),
             onUndo: () => void restoreSnapshot(),
             onReset: () => void resetChat(),
             onTestApi: testApiConnection,
+            onInjectionPreferencesChange: updateInjectionPreferences,
+            onCreateNpc: createManualNpc,
         });
         panelController.bind();
-        setStatus(getSettings().enabled ? '自动判定已启用。' : '尚未启用自动判定。');
+        installWandEntry();
+        const settings = getSettings();
+        setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定默认关闭'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
+        refreshInjection();
     } catch (error) {
         console.error('[EmotionSystem] Failed to initialize settings UI:', error);
     }
@@ -280,7 +375,13 @@ function onMessageSwiped() {
     void restoreSnapshot().catch((error) => console.error('[EmotionSystem] Snapshot restore failed:', error));
 }
 
+function onGenerationAfterCommands() {
+    activatedWorldInfoEntries = [];
+    refreshInjection();
+}
+
 function onChatChanged() {
+    activatedWorldInfoEntries = [];
     panelController?.resetSelection();
     refreshInjection();
     panelController?.render();
@@ -294,7 +395,10 @@ export function onActivate() {
     const { eventSource, event_types } = context;
     eventSource.on(event_types.APP_READY, initializeUi);
     eventSource.on(event_types.MESSAGE_RECEIVED, () => void analyzeLatestMessage(false));
-    eventSource.on(event_types.GENERATION_AFTER_COMMANDS, refreshInjection);
+    eventSource.on(event_types.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
+    eventSource.on(event_types.WORLD_INFO_ACTIVATED, (entries) => {
+        activatedWorldInfoEntries = normalizeWorldInfoEntries(entries);
+    });
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.on(event_types.MESSAGE_SWIPED, onMessageSwiped);
     refreshInjection();

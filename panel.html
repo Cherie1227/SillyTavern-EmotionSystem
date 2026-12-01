@@ -1,0 +1,112 @@
+<div id="emotion-system-floating-panel" class="emotion-system-floating" role="dialog" aria-modal="false" aria-labelledby="emotion-system-floating-title" hidden>
+    <header id="emotion-system-drag-handle" class="emotion-system-floating-header">
+        <div>
+            <span class="emotion-system-eyebrow">长线情绪系统 · v0.1.2</span>
+            <h2 id="emotion-system-floating-title">角色情绪面板</h2>
+        </div>
+        <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭情绪面板" title="关闭">×</button>
+    </header>
+    <div class="emotion-system-floating-body">
+        <div class="emotion-system-tabs" role="tablist" aria-label="情绪面板页签">
+            <button class="emotion-system-tab is-active" data-emotion-tab="panel" role="tab" aria-selected="true" type="button">情绪状态</button>
+            <button class="emotion-system-tab" data-emotion-tab="injection" role="tab" aria-selected="false" type="button">注入预览</button>
+        </div>
+        <div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div>
+
+        <section id="emotion-system-panel-page" class="emotion-system-page" data-emotion-page="panel">
+            <div class="emotion-system-panel-heading">
+                <div>
+                    <h3>角色状态</h3>
+                    <p id="emotion-system-panel-summary">还没有情绪记录。</p>
+                </div>
+                <div class="emotion-system-inline-buttons">
+                    <button id="emotion-system-panel-refresh" class="menu_button" type="button">刷新</button>
+                    <button id="emotion-system-panel-analyze" class="menu_button" type="button">分析最近正文</button>
+                </div>
+            </div>
+            <details id="emotion-system-npc-create" class="emotion-system-card emotion-system-npc-create">
+                <summary>手动建档 NPC</summary>
+                <p class="emotion-system-card-note">适用于角色卡和世界书未覆盖的 NPC。档案只保存在当前聊天；已有同名角色卡时不会重复创建。</p>
+                <label for="emotion-system-npc-name">稳定名称或称谓
+                    <input id="emotion-system-npc-name" type="text" maxlength="80" placeholder="例如：酒馆老板" />
+                </label>
+                <label for="emotion-system-npc-profile">人物档案（可留空）
+                    <textarea id="emotion-system-npc-profile" rows="4" maxlength="14000" placeholder="只填写已知事实、关系和人物设定，不写当前情绪数值。"></textarea>
+                </label>
+                <div class="emotion-system-inline-buttons">
+                    <button id="emotion-system-npc-save" class="menu_button" type="button">保存 NPC 档案</button>
+                </div>
+                <div id="emotion-system-npc-status" class="emotion-system-api-status" role="status"></div>
+            </details>
+            <div id="emotion-system-character-tabs" class="emotion-system-character-tabs" role="tablist" aria-label="角色"></div>
+            <div id="emotion-system-character-empty" class="emotion-system-empty">
+                还没有情绪记录。可手动分析最近正文、启用自动判定，或先手动建档 NPC。
+            </div>
+
+            <div id="emotion-system-character-content" hidden>
+                <div class="emotion-system-character-heading">
+                    <div>
+                        <span id="emotion-system-character-kind" class="emotion-system-eyebrow">角色卡</span>
+                        <h3 id="emotion-system-character-name"></h3>
+                    </div>
+                    <div id="emotion-system-character-badges" class="emotion-system-badges"></div>
+                </div>
+                <details id="emotion-system-character-profile-section" class="emotion-system-card" hidden>
+                    <summary>NPC 档案</summary>
+                    <pre id="emotion-system-character-profile" class="emotion-system-profile"></pre>
+                </details>
+
+                <div class="emotion-system-instant-grid">
+                    <section class="emotion-system-card">
+                        <div class="emotion-system-card-heading"><h4>即时心理 · PAD</h4><span>−1 至 +1</span></div>
+                        <div id="emotion-system-pad-list"></div>
+                    </section>
+                    <section class="emotion-system-card">
+                        <div class="emotion-system-card-heading"><h4>当前负荷</h4><span>0 至 100</span></div>
+                        <div id="emotion-system-load-list"></div>
+                        <p class="emotion-system-card-note">压力是心理负荷，疲劳是生理状态；二者不会被自动换算成焦虑。</p>
+                    </section>
+                </div>
+
+                <section class="emotion-system-card emotion-system-emotions-card">
+                    <div class="emotion-system-card-heading">
+                        <div><h4>持续情绪</h4><span id="emotion-system-emotion-count"></span></div>
+                        <select id="emotion-system-emotion-filter" aria-label="情绪显示范围">
+                            <option value="active">仅已激活</option>
+                            <option value="all">全部 26 条</option>
+                        </select>
+                    </div>
+                    <div class="emotion-system-scale">微弱 1–10 · 背景 11–30 · 明确 31–60 · 强烈 61–80 · 接近临界 81–99 · 临界 100</div>
+                    <div id="emotion-system-emotion-list" class="emotion-system-emotion-list"></div>
+                </section>
+
+                <details class="emotion-system-card emotion-system-events-card">
+                    <summary>最近变化与原因</summary>
+                    <p class="emotion-system-card-note">“现实结算”只表示插件处理时间；“剧情推进”来自正文，用于状态衰减。本系统不建立绝对剧情时钟。</p>
+                    <div id="emotion-system-event-list" class="emotion-system-event-list"></div>
+                </details>
+            </div>
+        </section>
+
+        <section id="emotion-system-injection-page" class="emotion-system-page" data-emotion-page="injection" hidden>
+            <section class="emotion-system-card emotion-system-config-section">
+                <div class="emotion-system-card-heading"><h4>注入范围</h4><span>按当前聊天保存</span></div>
+                <div class="emotion-system-mode-picker" role="radiogroup" aria-label="注入范围模式">
+                    <label><input type="radio" name="emotion-system-injection-mode" value="auto" data-injection-mode /> 自动筛选</label>
+                    <label><input type="radio" name="emotion-system-injection-mode" value="custom" data-injection-mode /> 手动选择</label>
+                </div>
+                <p class="emotion-system-card-note">自动模式优先最近发言、待释放和高强度角色。手动模式按勾选顺序注入，不受自动角色上限影响，仍受每角色条数与总字符限制。</p>
+                <div id="emotion-system-injection-characters" class="emotion-system-injection-characters"></div>
+            </section>
+            <section class="emotion-system-card emotion-system-config-section">
+                <div class="emotion-system-card-heading"><h4>实际提示文本</h4><span id="emotion-system-injection-count">0 字符</span></div>
+                <div id="emotion-system-injection-status" class="emotion-system-api-status" role="status"></div>
+                <pre id="emotion-system-injection-text" class="emotion-system-injection-text">当前没有可注入的状态。</pre>
+                <details>
+                    <summary>角色与情绪取舍明细</summary>
+                    <div id="emotion-system-injection-details" class="emotion-system-injection-details"></div>
+                </details>
+            </section>
+        </section>
+    </div>
+</div>

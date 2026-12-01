@@ -3,6 +3,8 @@ export const SCHEMA_VERSION = 1;
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
+    injectionEnabled: true,
+    trackNarrativeNpcs: true,
     historyLength: 12,
     injectionDepth: 2,
     maxInjectedCharacters: 3,

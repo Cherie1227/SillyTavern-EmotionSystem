@@ -40,45 +40,129 @@ function comparePriority(a, b) {
     return 0;
 }
 
-export function buildInjection(rawState, options = {}) {
+function hasActiveContent(character) {
+    const hasEmotion = Object.values(character.emotions).some((emotion) => emotion.value > 0 || emotion.pendingRelease);
+    const hasPad = Object.values(character.pad).some((value) => Math.abs(value) >= 0.2);
+    return hasEmotion || hasPad || character.stress > 0 || character.fatigue > 0;
+}
+
+function characterBlock(character, maxEmotions) {
+    const lines = [];
+    const pad = describePad(character.pad);
+    const psychology = [pad, character.stress > 0 ? `压力 ${round(character.stress, 0)}（当前心理负荷）` : '']
+        .filter(Boolean)
+        .join('；');
+    if (psychology) lines.push(`${character.characterName}｜即时心理：${psychology}。`);
+    if (character.fatigue > 0) {
+        lines.push(`${character.characterName}｜即时生理：疲惫 ${round(character.fatigue, 0)}（精力约 ${round(100 - character.fatigue, 0)}）。`);
+    }
+    const activeEmotions = Object.values(character.emotions)
+        .filter((emotion) => emotion.value > 0 || emotion.pendingRelease)
+        .sort((a, b) => Number(b.pendingRelease) - Number(a.pendingRelease) || b.value - a.value);
+    const includedEmotions = activeEmotions.slice(0, maxEmotions);
+    const excludedEmotions = activeEmotions.slice(maxEmotions).map((emotion) => ({
+        emotionId: emotion.id,
+        label: emotion.label,
+        value: emotion.value,
+        reason: `超出每名角色 ${maxEmotions} 条情绪上限`,
+    }));
+    if (includedEmotions.length) {
+        const emotions = includedEmotions.map((emotion) => {
+            const pending = emotion.pendingRelease ? '，下一回合需处理临界释放' : '';
+            return `${emotion.label} ${round(emotion.value, 0)}（${emotionWeight(emotion.value)}${pending}）`;
+        });
+        lines.push(`${character.characterName}｜持续情绪：${emotions.join('、')}。`);
+    }
+    return { text: lines.join('\n'), includedEmotions, excludedEmotions };
+}
+
+export function buildInjectionPlan(rawState, options = {}) {
     const state = ensureChatState(rawState);
-    const maxCharacters = options.maxCharacters ?? 3;
-    const maxEmotions = options.maxEmotions ?? 4;
-    const maxChars = options.maxChars ?? 3500;
+    const maxCharacters = Math.max(0, Number(options.maxCharacters ?? 3));
+    const maxEmotions = Math.max(0, Number(options.maxEmotions ?? 4));
+    const maxChars = Math.max(0, Number(options.maxChars ?? 3500));
     const relevantIds = Array.isArray(options.relevantCharacterIds) ? options.relevantCharacterIds : [];
-    const characters = Object.values(state.characters)
-        .filter((character) => {
-            const hasEmotion = Object.values(character.emotions).some((emotion) => emotion.value > 0 || emotion.pendingRelease);
-            const hasPad = Object.values(character.pad).some((value) => Math.abs(value) >= 0.2);
-            return hasEmotion || hasPad || character.stress > 0 || character.fatigue > 0;
-        })
-        .sort((a, b) => comparePriority(characterPriority(a, relevantIds), characterPriority(b, relevantIds)))
-        .slice(0, maxCharacters);
+    const preferences = options.injection || state.injection;
+    const mode = preferences?.mode === 'custom' ? 'custom' : 'auto';
+    const requestedCharacterIds = mode === 'custom' && Array.isArray(preferences?.characterIds)
+        ? [...new Set(preferences.characterIds.map(String))]
+        : [];
+    const availableMap = new Map();
+    for (const candidate of options.availableCharacters || []) {
+        if (candidate?.characterId) availableMap.set(String(candidate.characterId), {
+            characterId: String(candidate.characterId),
+            characterName: String(candidate.characterName || candidate.characterId),
+            characterKind: candidate.characterKind === 'npc' ? 'npc' : 'card',
+        });
+    }
+    for (const character of Object.values(state.characters)) {
+        availableMap.set(character.characterId, {
+            characterId: character.characterId,
+            characterName: character.characterName,
+            characterKind: character.characterKind,
+        });
+    }
+    const availableCharacters = [...availableMap.values()].map((character) => ({
+        ...character,
+        hasState: Boolean(state.characters[character.characterId]),
+        hasActiveContent: Boolean(state.characters[character.characterId] && hasActiveContent(state.characters[character.characterId])),
+    })).sort((a, b) => a.characterName.localeCompare(b.characterName, 'zh-CN'));
+
+    const autoCharacters = Object.values(state.characters)
+        .filter(hasActiveContent)
+        .sort((a, b) => comparePriority(characterPriority(a, relevantIds), characterPriority(b, relevantIds)));
+    const selectedCharacters = mode === 'custom'
+        ? requestedCharacterIds.map((id) => state.characters[id]).filter(Boolean)
+        : autoCharacters.slice(0, maxCharacters);
+    const selectedIds = new Set(selectedCharacters.map((character) => character.characterId));
+    const excludedCharacters = [];
+    for (const character of availableCharacters) {
+        if (selectedIds.has(character.characterId) && character.hasActiveContent) continue;
+        let reason = '没有可注入的活跃状态';
+        if (character.hasActiveContent && mode === 'custom') reason = '未勾选手动注入';
+        else if (character.hasActiveContent) reason = `超出自动筛选 ${maxCharacters} 名角色上限`;
+        excludedCharacters.push({ ...character, reason });
+    }
+    for (const characterId of requestedCharacterIds) {
+        if (!availableMap.has(characterId)) {
+            excludedCharacters.push({ characterId, characterName: characterId, characterKind: 'card', hasState: false, hasActiveContent: false, reason: '当前聊天没有这名角色的状态' });
+        }
+    }
 
     const header = '[角色当前状态｜仅供理解，不是行动或台词指令]\n数值重量：1–10 微弱；11–30 背景；31–60 明确；61–80 强烈；81–99 接近临界；100 按对应临界类型处理。';
     const footer = '这些状态可共存；结合人物设定、已知事实和当前情境理解其重量。';
+    const includedCharacters = [];
     const blocks = [];
-    for (const character of characters) {
-        const lines = [];
-        const pad = describePad(character.pad);
-        const psychology = [pad, character.stress > 0 ? `压力 ${round(character.stress, 0)}（当前心理负荷）` : '']
-            .filter(Boolean)
-            .join('；');
-        if (psychology) lines.push(`${character.characterName}｜即时心理：${psychology}。`);
-        if (character.fatigue > 0) {
-            lines.push(`${character.characterName}｜即时生理：疲惫 ${round(character.fatigue, 0)}（精力约 ${round(100 - character.fatigue, 0)}）。`);
-        }
-        const emotions = Object.values(character.emotions)
-            .filter((emotion) => emotion.value > 0 || emotion.pendingRelease)
-            .sort((a, b) => Number(b.pendingRelease) - Number(a.pendingRelease) || b.value - a.value)
-            .slice(0, maxEmotions)
-            .map((emotion) => {
-                const pending = emotion.pendingRelease ? '，下一回合需处理临界释放' : '';
-                return `${emotion.label} ${round(emotion.value, 0)}（${emotionWeight(emotion.value)}${pending}）`;
-            });
-        if (emotions.length) lines.push(`${character.characterName}｜持续情绪：${emotions.join('、')}。`);
-        if (lines.length) blocks.push(lines.join('\n'));
+    for (const character of selectedCharacters) {
+        if (!hasActiveContent(character)) continue;
+        const block = characterBlock(character, maxEmotions);
+        if (!block.text) continue;
+        blocks.push(block.text);
+        includedCharacters.push({
+            characterId: character.characterId,
+            characterName: character.characterName,
+            characterKind: character.characterKind,
+            reason: mode === 'custom' ? '手动勾选' : relevantIds.includes(character.characterId) ? '最近发言角色优先' : '按待释放与情绪强度自动筛选',
+            includedEmotions: block.includedEmotions.map((emotion) => ({ emotionId: emotion.id, label: emotion.label, value: emotion.value })),
+            excludedEmotions: block.excludedEmotions,
+        });
     }
-    if (!blocks.length) return '';
-    return `${header}\n${blocks.join('\n')}\n${footer}`.slice(0, maxChars);
+    const fullText = blocks.length ? `${header}\n${blocks.join('\n')}\n${footer}` : '';
+    return {
+        text: fullText.slice(0, maxChars),
+        fullText,
+        truncated: fullText.length > maxChars,
+        fullLength: fullText.length,
+        maxChars,
+        maxEmotions,
+        mode,
+        requestedCharacterIds,
+        availableCharacters,
+        includedCharacters,
+        excludedCharacters,
+    };
+}
+
+export function buildInjection(rawState, options = {}) {
+    return buildInjectionPlan(rawState, options).text;
 }

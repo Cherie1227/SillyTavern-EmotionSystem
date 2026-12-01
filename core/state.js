@@ -30,10 +30,13 @@ export function createEmotionState(definition) {
     };
 }
 
-export function createCharacterState(characterId, characterName = characterId) {
+export function createCharacterState(characterId, characterName = characterId, characterKind = 'card') {
     return {
         characterId,
         characterName,
+        characterKind: characterKind === 'npc' ? 'npc' : 'card',
+        profile: '',
+        profileSource: '',
         pad: { P: 0, A: 0, D: 0 },
         stress: 0,
         fatigue: 0,
@@ -51,6 +54,7 @@ export function createChatState() {
         processedTurns: [],
         snapshots: [],
         eventLog: [],
+        injection: { mode: 'auto', characterIds: [] },
     };
 }
 
@@ -61,7 +65,10 @@ function stringArray(value, limit) {
 
 export function ensureCharacterState(raw, fallbackId = '') {
     const characterId = String(raw?.characterId || fallbackId || 'unknown');
-    const base = createCharacterState(characterId, String(raw?.characterName || characterId));
+    const characterKind = raw?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
+    const base = createCharacterState(characterId, String(raw?.characterName || characterId), characterKind);
+    base.profile = String(raw?.profile || '').slice(0, 14000);
+    base.profileSource = ['manual', 'narrative'].includes(raw?.profileSource) ? raw.profileSource : '';
     base.pad = {
         P: clamp(raw?.pad?.P ?? 0, -1, 1),
         A: clamp(raw?.pad?.A ?? 0, -1, 1),
@@ -98,6 +105,10 @@ export function ensureChatState(raw) {
     base.processedTurns = stringArray(raw.processedTurns, 100);
     base.snapshots = Array.isArray(raw.snapshots) ? clone(raw.snapshots).slice(-10) : [];
     base.eventLog = Array.isArray(raw.eventLog) ? clone(raw.eventLog).slice(-100) : [];
+    base.injection = {
+        mode: raw.injection?.mode === 'custom' ? 'custom' : 'auto',
+        characterIds: stringArray(raw.injection?.characterIds, 100).map((id) => id.slice(0, 200)),
+    };
     if (raw.characters && typeof raw.characters === 'object') {
         for (const [id, character] of Object.entries(raw.characters)) {
             base.characters[id] = ensureCharacterState(character, id);

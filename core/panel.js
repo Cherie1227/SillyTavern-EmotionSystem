@@ -12,6 +12,7 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
             return {
                 characterId: character.characterId,
                 characterName: character.characterName,
+                characterKind: character.characterKind,
                 activeCount: storedEmotions.filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length,
                 peak: Math.max(0, ...storedEmotions.map((emotion) => emotion.value)),
                 pendingRelease: storedEmotions.some((emotion) => emotion.pendingRelease),
@@ -72,6 +73,9 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
         selected: {
             characterId: character.characterId,
             characterName: character.characterName,
+            characterKind: character.characterKind,
+            profile: character.profile,
+            profileSource: character.profileSource,
             lastChangedTurn: character.lastChangedTurn,
             pad: ['P', 'A', 'D'].map((axis) => ({
                 axis,

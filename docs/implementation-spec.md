@@ -1,6 +1,6 @@
 # SillyTavern 长线情绪系统：初版技术规格
 
-版本：0.1.1 开发基线
+版本：0.1.2 开发基线
 
 ## 1. 初版目标
 
@@ -16,7 +16,7 @@
 → 下次 GENERATION_AFTER_COMMANDS 刷新简短注入
 ```
 
-初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。0.1.1 增加可视化状态面板与独立判定 API，但不改变主模型注入边界。
+初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。0.1.2 增加可拖动悬浮面板、正文／手动 NPC、分角色注入预览、当前人设与已激活世界书资料输入，但不改变主模型只接收状态语义的注入边界。
 
 ## 2. 暂不进入初版
 
@@ -24,7 +24,7 @@
 - OCEAN／MBTI 基线、KNN、完整反思代理；
 - 昼夜系统、主动行为调度；
 - 长篇行为指导、原生 Claude／Gemini／Responses API 适配；
-- 现实离线时间衰减。
+- 现实离线时间衰减与绝对剧情时钟。
 
 ## 3. 状态归属
 
@@ -38,17 +38,21 @@ chatMetadata.emotion_system_v1
 ├─ characters: Record<characterId, CharacterState>
 ├─ processedTurns: string[]
 ├─ snapshots: Snapshot[]
-└─ eventLog: EmotionEvent[]
+├─ eventLog: EmotionEvent[]
+└─ injection: { mode: auto | custom, characterIds: string[] }
 ```
 
-`characterId` 优先使用角色头像文件名等酒馆稳定标识；显示名只用于阅读和判定，不作为唯一键。
+角色卡 `characterId` 优先使用头像文件名等酒馆稳定标识。NPC 使用 `npc:规范名称`；规范名称进行 NFKC、首尾清理、连续空白合并，英文小写。显示名只用于阅读和判定，不作为角色卡唯一键。NPC 与手动档案、注入选择均按聊天隔离。
 
 ### CharacterState
 
 ```json
 {
-  "characterId": "character-avatar.png",
+  "characterId": "character-avatar.png 或 npc:规范名称",
   "characterName": "角色名",
+  "characterKind": "card 或 npc",
+  "profile": "NPC 可选档案，角色卡资料运行时读取",
+  "profileSource": "manual、narrative 或空字符串",
   "pad": {"P": 0, "A": 0, "D": 0},
   "stress": 0,
   "fatigue": 0,
@@ -110,6 +114,7 @@ chatMetadata.emotion_system_v1
 {
   "characterId": "稳定角色 ID",
   "characterName": "角色名",
+  "characterKind": "card 或 npc",
   "eventId": "该角色的根事件 ID",
   "appraisal": {
     "goalCongruence": "对目标与欲望的影响",
@@ -160,7 +165,11 @@ chatMetadata.emotion_system_v1
 - PAD 与 S／R 来自同一次评价，互不再次换算；S 是激活／增强强度，R 是消解／削弱强度，正面状态同样允许被削弱；
 - 未明确推进剧情时间时，`storyTimeAdvanceMinutes = 0`；
 - 一句积极措辞不能自动清除负面线；
-- `stressDelta` 不等于焦虑增量，`fatigueDelta` 不由 PAD 反推。
+- `stressDelta` 不等于焦虑增量，`fatigueDelta` 不由 PAD 反推；
+- 判定输入包含候选角色卡、NPC 已有档案、当前用户人设和本轮 `WORLD_INFO_ACTIVATED` 条目；档案只作背景事实，正文才决定本轮变化；
+- 世界书最多采用 20 条、16000 字符，不遍历整本世界书；当前人设描述优先使用酒馆同步的 `powerUserSettings.persona_description`；
+- 新 NPC 仅限正文实际参与者、具有明确名字或稳定称谓，每轮最多 4 名；玩家名排除、同名角色卡优先、NPC ID 与规范名称必须一致；
+- 本地校验允许白名单之外的新 NPC，但拒绝其他未登记角色 ID；已有 NPC 可跨轮更新，重复归并后的角色更新仍被拒绝。
 
 ## 6. 数值规则
 
@@ -227,11 +236,13 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 
 - 使用 `setExtensionPrompt`，默认 `IN_CHAT`、depth 2、system role；
 - 在 `GENERATION_AFTER_COMMANDS` 和聊天切换时刷新；
-- 默认最多 3 名相关角色，每名最多 4 条持续情绪；
-- 临界释放、最近变化、当前场景相关线优先；
+- `enabled` 只控制自动判定，`injectionEnabled` 独立控制状态注入；手动分析不依赖自动判定开关；
+- 自动模式默认最多 3 名相关角色，每名最多 4 条持续情绪；临界释放、最近发言和高强度角色优先；
+- 手动模式按当前聊天保存勾选 ID 和顺序，不应用自动角色上限；每角色条数和总字符限制仍生效；
+- `buildInjectionPlan()` 同时产出实际文本、完整文本、截断标记、纳入项和排除原因；悬浮面板与 `setExtensionPrompt` 共用同一个计划；
 - 只解释数值语义与当前状态，不给行为或台词命令；
-- 不注入完整目录、完整公式或完整记忆；
-- 压力与疲劳为 0 且本轮未变化时不注入。
+- 不注入完整目录、完整公式、人物卡、用户人设、世界书或完整记忆；
+- 没有活跃情绪、显著 PAD、压力或疲劳时不注入。
 
 示例：
 
@@ -249,7 +260,8 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - `manifest.json`：`display_name`、`js`、`css`、`version`、`auto_update: true`；
 - 使用 GitHub 公开仓库 URL 安装与更新；
 - 通过 `getContext()` 使用 `chatMetadata`、`saveMetadata`、`generateRaw`、`setExtensionPrompt`、事件系统；
-- 默认 `enabled: false`，用户主动启用后才进行后台模型调用；
+- 在 `APP_READY` 渲染 `settings.html` 与 `panel.html`；魔法棒 `#extensionsMenu` 打开可拖动、可关闭的页内悬浮面板，设置页保留备用入口；
+- 默认 `enabled: false`、`injectionEnabled: true`、`trackNarrativeNpcs: true`；只有主动启用自动判定才进行后台模型调用；
 - 独立 API 使用浏览器 `fetch` 请求 OpenAI 兼容 `/chat/completions`，远程服务必须支持 HTTPS 与 CORS；
 - API Key 默认仅保留在运行时，只有用户主动勾选后才保存到 `extensionSettings`，不宣称加密存储；
 - 核心状态机、面板视图模型和 API 适配层使用纯 ESM JavaScript，可用 Node 内置测试器独立验证。
@@ -269,9 +281,16 @@ Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动
 - state 型 100 不爆发；
 - stress、fatigue 不自动映射为情绪；
 - 注入不包含行为命令，数量与长度受限；
+- 手动角色顺序、未勾选排除、情绪排除和截断预览；
+- 自动判定关闭时独立状态注入仍工作；
+- NPC 创建、跨轮累计、档案保留、玩家排除、同名角色卡优先及非法 ID 拒绝；
+- 当前人设读取与已激活世界书条目的数量和长度边界；
 - 判定 JSON 的代码块清洗与异常拒绝；
 - 面板角色隔离、26 条目录、临界标记与结算前后变化；
 - 独立 API 地址补全、密钥请求头、错误处理和完整模拟结算；
-- API Key 不进入普通字段自动持久化流程。
+- API Key 不进入普通字段自动持久化流程；
+- 悬浮面板模板、魔法棒入口、唯一 ID 和设置字段注册。
+
+当前自动与模拟测试共 48 项。酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。
 
 酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。

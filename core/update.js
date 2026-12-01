@@ -85,8 +85,10 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
         const previous = next.characters[update.characterId];
         const character = previous
             ? ensureChatState({ characters: { [update.characterId]: previous } }).characters[update.characterId]
-            : createCharacterState(update.characterId, update.characterName);
+            : createCharacterState(update.characterId, update.characterName, update.characterKind);
         character.characterName = update.characterName || character.characterName;
+        character.characterKind = update.characterKind === 'npc' ? 'npc' : 'card';
+        if (!previous && character.characterKind === 'npc') character.profileSource = 'narrative';
         const before = JSON.stringify(character);
         const changes = [];
         const pendingAtStart = new Set(

@@ -51,6 +51,7 @@ const characterUpdateSchema = {
     properties: {
         characterId: { type: 'string' },
         characterName: { type: 'string' },
+        characterKind: { type: 'string', enum: ['card', 'npc'] },
         eventId: { type: 'string' },
         appraisal: appraisalSchema,
         padDelta: padSchema,
@@ -62,6 +63,7 @@ const characterUpdateSchema = {
     required: [
         'characterId',
         'characterName',
+        'characterKind',
         'eventId',
         'appraisal',
         'padDelta',
@@ -141,6 +143,40 @@ function normalizeReleaseUpdate(update) {
     };
 }
 
+export function normalizeCharacterName(value) {
+    return text(value, '', 80).normalize('NFKC').trim().replace(/\s+/gu, ' ');
+}
+
+export function npcCharacterId(value) {
+    return `npc:${normalizeCharacterName(value).toLocaleLowerCase('en-US')}`;
+}
+
+function knownCharacterMaps(options, allowed) {
+    const fallback = [...(allowed || [])].map((characterId) => ({
+        characterId,
+        characterName: characterId,
+        characterKind: characterId.startsWith('npc:') ? 'npc' : 'card',
+    }));
+    const known = options.knownCharacters || fallback;
+    const byId = new Map();
+    const cardsByName = new Map();
+    for (const character of known) {
+        if (!character?.characterId) continue;
+        const entry = {
+            characterId: String(character.characterId),
+            characterName: String(character.characterName || character.characterId),
+            characterKind: character.characterKind === 'npc' || String(character.characterId).startsWith('npc:') ? 'npc' : 'card',
+        };
+        byId.set(entry.characterId, entry);
+        if (entry.characterKind !== 'card') continue;
+        const key = normalizeCharacterName(entry.characterName).toLocaleLowerCase('en-US');
+        const matches = cardsByName.get(key) || [];
+        matches.push(entry);
+        cardsByName.set(key, matches);
+    }
+    return { byId, cardsByName };
+}
+
 export function normalizeAppraisal(input, options = {}) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Error('判定结果必须是 JSON 对象。');
@@ -149,18 +185,55 @@ export function normalizeAppraisal(input, options = {}) {
     if (!turnId) throw new Error('判定结果缺少 turnId。');
     if (!Array.isArray(input.characters)) throw new Error('判定结果缺少 characters 数组。');
     const allowed = options.allowedCharacterIds ? new Set(options.allowedCharacterIds) : null;
+    const { byId, cardsByName } = knownCharacterMaps(options, allowed);
+    const excludedNames = new Set((options.excludedCharacterNames || [])
+        .map((name) => normalizeCharacterName(name).toLocaleLowerCase('en-US'))
+        .filter(Boolean));
+    const maxNewNpcs = Math.max(0, Number(options.maxNewNpcs ?? 4));
+    let newNpcCount = 0;
     const seen = new Set();
     const characters = input.characters.map((character) => {
-        const characterId = text(character?.characterId, '', 200);
+        let characterId = text(character?.characterId, '', 200);
+        let characterName = normalizeCharacterName(character?.characterName) || characterId;
+        let characterKind = character?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
+        let isNewNpc = false;
         const eventId = text(character?.eventId, '', 200);
         if (!characterId || !eventId) throw new Error('角色更新缺少 characterId 或 eventId。');
-        if (allowed && !allowed.has(characterId)) throw new Error(`判定返回了候选范围外的角色：${characterId}`);
+
+        const known = byId.get(characterId);
+        if (known) {
+            characterKind = known.characterKind;
+            characterName = known.characterName;
+        } else if (characterKind === 'npc') {
+            if (!options.allowNarrativeNpcs) throw new Error(`判定返回了候选范围外的角色：${characterId}`);
+            const normalizedName = normalizeCharacterName(characterName);
+            if (!normalizedName || npcCharacterId(normalizedName) !== characterId) {
+                throw new Error(`NPC ID 与规范名称不一致：${characterId}`);
+            }
+            const nameKey = normalizedName.toLocaleLowerCase('en-US');
+            if (excludedNames.has(nameKey)) throw new Error(`不能为玩家或排除姓名建立 NPC：${normalizedName}`);
+            const matchingCards = cardsByName.get(nameKey) || [];
+            if (matchingCards.length === 1) {
+                characterId = matchingCards[0].characterId;
+                characterName = matchingCards[0].characterName;
+                characterKind = 'card';
+            } else if (matchingCards.length > 1) {
+                throw new Error(`存在多个同名角色卡，无法安全归并 NPC：${normalizedName}`);
+            } else {
+                newNpcCount += 1;
+                if (newNpcCount > maxNewNpcs) throw new Error(`本轮新 NPC 超过 ${maxNewNpcs} 名上限。`);
+                characterName = normalizedName;
+                isNewNpc = true;
+            }
+        }
+        if (allowed && !allowed.has(characterId) && !isNewNpc) throw new Error(`判定返回了候选范围外的角色：${characterId}`);
         if (seen.has(characterId)) throw new Error(`判定重复返回角色：${characterId}`);
         seen.add(characterId);
         const appraisal = Object.fromEntries(APPRAISAL_FIELDS.map((field) => [field, text(character?.appraisal?.[field])]));
         return {
             characterId,
-            characterName: text(character.characterName, characterId, 200),
+            characterName,
+            characterKind,
             eventId,
             appraisal,
             padDelta: {
