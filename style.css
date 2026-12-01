@@ -1,0 +1,55 @@
+.emotion-system-settings .inline-drawer-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.emotion-system-settings input[type="number"] {
+    width: 100%;
+}
+
+.emotion-system-version {
+    opacity: 0.65;
+    font-size: 0.85em;
+    font-weight: normal;
+}
+
+.emotion-system-warning {
+    opacity: 0.75;
+    font-size: 0.9em;
+    line-height: 1.45;
+}
+
+.emotion-system-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.emotion-system-buttons .menu_button {
+    flex: 1 1 42%;
+    margin: 0;
+}
+
+.emotion-system-buttons .danger_button {
+    color: var(--crimson, #c85a5a);
+}
+
+.emotion-system-status {
+    min-height: 1.5em;
+    opacity: 0.8;
+    font-size: 0.9em;
+    line-height: 1.45;
+}
+
+.emotion-system-state {
+    max-height: 420px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: 10px;
+    border-radius: 6px;
+    background: var(--black30a, rgb(0 0 0 / 20%));
+    font-size: 0.82em;
+}

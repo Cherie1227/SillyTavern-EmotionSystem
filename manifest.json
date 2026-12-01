@@ -1,0 +1,16 @@
+{
+  "display_name": "长线情绪系统",
+  "loading_order": 80,
+  "requires": [],
+  "optional": [],
+  "dependencies": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Emotion System Contributors",
+  "homePage": "https://github.com/Cherie1227/SillyTavern-EmotionSystem",
+  "version": "0.1.0",
+  "auto_update": true,
+  "hooks": {
+    "activate": "onActivate"
+  }
+}

@@ -1,0 +1,273 @@
+# SillyTavern 长线情绪系统：初版技术规格
+
+版本：0.1.0 开发基线
+
+## 1. 初版目标
+
+实现一个可在线安装、在线更新的 SillyTavern UI 扩展，完成以下最小闭环：
+
+```text
+正文 MESSAGE_RECEIVED
+→ 读取最近正文、人物卡与当前状态
+→ generateRaw 独立后台判定
+→ JSON Schema + 本地校验
+→ 更新当前聊天的角色状态
+→ saveMetadata 持久化
+→ 下次 GENERATION_AFTER_COMMANDS 刷新简短注入
+```
+
+初版直接支持每聊天、多角色状态，但不给所有人物卡角色每轮逐一调用模型。只有判定模型认定实际受到本轮事件影响的角色才进入更新列表。
+
+## 2. 暂不进入初版
+
+- Anima 实际检索重排，仅预留事件情绪标签；
+- OCEAN／MBTI 基线、KNN、完整反思代理；
+- 昼夜系统、主动行为调度；
+- 复杂面板与长篇行为指导；
+- 现实离线时间衰减。
+
+## 3. 状态归属
+
+```text
+extensionSettings.emotion_system_v1
+└─ 全局配置，不保存 API 密钥和聊天状态
+
+chatMetadata.emotion_system_v1
+├─ schemaVersion
+├─ revision
+├─ characters: Record<characterId, CharacterState>
+├─ processedTurns: string[]
+├─ snapshots: Snapshot[]
+└─ eventLog: EmotionEvent[]
+```
+
+`characterId` 优先使用角色头像文件名等酒馆稳定标识；显示名只用于阅读和判定，不作为唯一键。
+
+### CharacterState
+
+```json
+{
+  "characterId": "character-avatar.png",
+  "characterName": "角色名",
+  "pad": {"P": 0, "A": 0, "D": 0},
+  "stress": 0,
+  "fatigue": 0,
+  "emotions": {},
+  "processedEvents": [],
+  "lastChangedTurn": null
+}
+```
+
+### EmotionState
+
+```json
+{
+  "id": "jealousy",
+  "label": "嫉妒",
+  "value": 0,
+  "criticalType": "release",
+  "rootId": "",
+  "cause": "",
+  "unresolvedFloor": 0,
+  "pendingRelease": false,
+  "aftershock": false,
+  "lastEventId": ""
+}
+```
+
+`fatigue` 是唯一保存的生理量；界面精力只按 `energy = 100 - fatigue` 派生。`stress` 是当前心理负荷，不是焦虑情绪，也不触发情绪爆发。
+
+## 4. 26 条情绪及临界类型
+
+| 分组 | 情绪 ID | 中文标签 | 临界类型 |
+|---|---|---|---|
+| 愉悦与修复 | joy、security、contentment、gratitude | 喜悦、安心、满足、感激 | 均为 state |
+| 关系与趋近 | attachment、trust、anticipation、desire、curiosity | 眷恋、信任、期待、渴望、好奇 | desire 为 release，其余为 state |
+| 威胁、防御与排斥 | fear、anxiety、vigilance、anger、disgust、contempt | 恐惧、焦虑、戒备、愤怒、厌恶、轻蔑 | 均为 release |
+| 失落与自我评价 | sadness、hurt、disappointment、loneliness、helplessness、guilt、shame、regret | 悲伤、委屈、失望、孤独、无助、愧疚、羞耻、后悔 | 均为 release |
+| 社会比较与复合 | jealousy、envy、resentment | 嫉妒、羡慕、怨恨 | 均为 release |
+
+`release = 100`：设置 `pendingRelease`，下一次正文必须处理临界释放。未处理前，该线保持 100，不继续普通 S／R 结算。
+
+`state = 100`：只表示该状态达到最高重量，不设置爆发任务。
+
+## 5. 判定模型输出
+
+顶层字段：
+
+```json
+{
+  "turnId": "由扩展生成并回传",
+  "storyTimeAdvanceMinutes": 0,
+  "sceneTransition": false,
+  "characters": []
+}
+```
+
+每个受影响角色：
+
+```json
+{
+  "characterId": "稳定角色 ID",
+  "characterName": "角色名",
+  "eventId": "该角色的根事件 ID",
+  "appraisal": {
+    "goalCongruence": "对目标与欲望的影响",
+    "expectation": "期待符合、违背或不确定",
+    "agency": "责任归因",
+    "norm": "承诺、边界或规范",
+    "demand": "要求、期限与代价",
+    "coping": "资源、掌控与补救能力",
+    "relation": "涉及的关系"
+  },
+  "padDelta": {"P": 0, "A": 0, "D": 0},
+  "stressDelta": 0,
+  "fatigueDelta": 0,
+  "emotionUpdates": [],
+  "releaseUpdates": []
+}
+```
+
+普通情绪变化：
+
+```json
+{
+  "emotionId": "jealousy",
+  "S": 25,
+  "R": 0,
+  "cause": "简短根因",
+  "rootId": "稳定根因 ID",
+  "importantUnresolved": true
+}
+```
+
+临界释放结算：
+
+```json
+{
+  "emotionId": "jealousy",
+  "Q": 25,
+  "importantUnresolved": true,
+  "note": "本轮实际释放及根源解决情况"
+}
+```
+
+约束：
+
+- 判定模型必须扫描完整 26 项目录并复核所有已激活线，但只返回实际变化项；
+- 每个角色分别评价，禁止共享“全场情绪”；
+- 同一根事件没有实质推进时沿用 `eventId`，扩展去重；
+- PAD 与 S／R 来自同一次评价，互不再次换算；S 是激活／增强强度，R 是消解／削弱强度，正面状态同样允许被削弱；
+- 未明确推进剧情时间时，`storyTimeAdvanceMinutes = 0`；
+- 一句积极措辞不能自动清除负面线；
+- `stressDelta` 不等于焦虑增量，`fatigueDelta` 不由 PAD 反推。
+
+## 6. 数值规则
+
+### 6.1 强度区间
+
+| 当前值 | 增长系数 G | 调节系数 H | 被动半衰期种子值 |
+|---|---:|---:|---:|
+| 0–10 | 0.6 | 1.5 | 1 小时 |
+| 11–30 | 0.8 | 1.25 | 3 小时 |
+| 31–60 | 1.0 | 1.0 | 8 小时 |
+| 61–80 | 1.2 | 0.75 | 24 小时 |
+| 81–99 | 1.5 | 0.4 | 72 小时 |
+
+这些半衰期是初版工程种子值，不是心理学常数，后续通过酒馆实测调整。
+
+普通更新：
+
+```text
+afterStimulus = value + S × G(value) × aftershockMultiplier
+afterRepair = afterStimulus - R × H(afterStimulus)
+result = clamp(afterRepair, unresolvedFloor, 100)
+```
+
+余波期 `aftershockMultiplier = 0.5`，其他时候为 1。明确转场或剧情时间推进时清除余波。
+
+### 6.2 剧情时间衰减
+
+在具体事件更新前，对本轮涉及角色按声明的剧情时间衰减：
+
+```text
+E = floor + (E - floor) × 2^(-minutes / halfLife(E))
+PAD = PAD × 2^(-minutes / padHalfLifeMinutes)
+```
+
+`padHalfLifeMinutes` 默认 180，可在设置中调整。`stress` 和 `fatigue` 不做单纯时间自动恢复。
+
+### 6.3 临界释放后
+
+仅处理上一轮已经进入 `pendingRelease` 的情绪：
+
+```text
+Q = 100：value = 0，floor = 0
+Q < 100：value = max(floor, 60 - 0.6Q)
+```
+
+重要且未解决时 `floor = 20`，否则为 0。有余留时进入余波期；`pendingRelease` 清除。若本轮没有对应 `releaseUpdate`，原线保持 100 和待释放状态。
+
+## 7. 每轮更新顺序
+
+1. 检查 `turnId`，已成功处理的正文不重复执行；
+2. 保存更新前快照；
+3. 对每个角色检查 `eventId`，已结算根事件跳过；
+4. 按剧情时间执行 PAD 与情绪衰减，必要时清除余波；
+5. 处理上一轮待释放情绪的 `releaseUpdates`；
+6. 更新 PAD、stress、fatigue；
+7. 对普通情绪执行 S、R 和未解决余留规则；
+8. 对达到 100 的 release 型情绪设置 `pendingRelease`；
+9. 记录事件、快照和已处理 ID，保存聊天元数据；
+10. 下一次生成前重新构建注入。
+
+Swipe／重生成优先恢复最近一次快照；普通消息编辑暂不自动重建全部历史，提供当前聊天重置和手动重判入口。
+
+## 8. 注入规则
+
+- 使用 `setExtensionPrompt`，默认 `IN_CHAT`、depth 2、system role；
+- 在 `GENERATION_AFTER_COMMANDS` 和聊天切换时刷新；
+- 默认最多 3 名相关角色，每名最多 4 条持续情绪；
+- 临界释放、最近变化、当前场景相关线优先；
+- 只解释数值语义与当前状态，不给行为或台词命令；
+- 不注入完整目录、完整公式或完整记忆；
+- 压力与疲劳为 0 且本轮未变化时不注入。
+
+示例：
+
+```text
+[角色当前状态｜仅供理解，不是行动或台词指令]
+数值重量：1–10 微弱；11–30 背景；31–60 明确；61–80 强烈；81–99 接近临界；100 按对应临界类型处理。
+角色 A｜即时心理：偏不愉悦、高激活、略感失控；压力 70（很高）。
+角色 A｜即时生理：疲惫 65（很重，精力约 35）。
+角色 A｜持续情绪：嫉妒 92（接近临界）、委屈 65（强烈）、眷恋 70（强烈）。
+这些状态可共存；结合人物设定、已知事实和当前情境理解其重量。
+```
+
+## 9. SillyTavern 接口与在线更新
+
+- `manifest.json`：`display_name`、`js`、`css`、`version`、`auto_update: true`；
+- 使用 GitHub 公开仓库 URL 安装与更新；
+- 通过 `getContext()` 使用 `chatMetadata`、`saveMetadata`、`generateRaw`、`setExtensionPrompt`、事件系统；
+- 默认 `enabled: false`，用户主动启用后才进行后台模型调用；
+- 不保存 API 密钥，不直接请求带密钥的外部接口；
+- 核心状态机使用纯 ESM JavaScript，可用 Node 内置测试器独立验证。
+
+## 10. 初版验收
+
+至少自动测试：
+
+- 状态初始化与所有数值边界；
+- 低分和高分的非线性增长、修复；
+- 时间衰减只向 floor 回归；
+- 同 turn、同 event 不重复结算；
+- 多角色独立；
+- 正负情绪共存，不做对立抵消；
+- 释放未处理时保持 100；
+- 释放后 Q 特例、余留和余波；
+- state 型 100 不爆发；
+- stress、fatigue 不自动映射为情绪；
+- 注入不包含行为命令，数量与长度受限；
+- 判定 JSON 的代码块清洗与异常拒绝。
+
+酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。

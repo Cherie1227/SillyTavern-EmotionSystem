@@ -1,0 +1,15 @@
+{
+  "name": "sillytavern-emotion-system",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Persistent multi-character emotion state extension for SillyTavern",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check index.js && node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "AGPL-3.0-only"
+}
