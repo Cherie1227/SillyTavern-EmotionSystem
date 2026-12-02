@@ -1,30 +1,32 @@
 <div id="emotion-system-floating-panel" class="emotion-system-floating" role="dialog" aria-modal="false" aria-labelledby="emotion-system-floating-title" hidden>
     <header id="emotion-system-drag-handle" class="emotion-system-floating-header">
         <div class="emotion-system-title-group">
-            <span class="emotion-system-eyebrow">长线情绪与欲望 · v0.4.1</span>
+            <span class="emotion-system-eyebrow">长线情绪与欲望 · v0.4.2</span>
             <h2 id="emotion-system-floating-title">角色状态面板</h2>
         </div>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
     <div class="emotion-system-floating-body">
         <div class="emotion-system-tabs" role="tablist" aria-label="角色状态面板页签">
-            <button id="emotion-system-tab-panel" class="emotion-system-tab is-active" data-emotion-tab="panel" role="tab" aria-selected="true" aria-controls="emotion-system-panel-page" type="button"><span>状态</span><small>情绪与欲望</small></button>
-            <button id="emotion-system-tab-characters" class="emotion-system-tab" data-emotion-tab="characters" role="tab" aria-selected="false" aria-controls="emotion-system-characters-page" tabindex="-1" type="button"><span>角色</span><small>来源与数值</small></button>
-            <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" role="tab" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span>注入</span><small>实际提示</small></button>
-            <button id="emotion-system-tab-settings" class="emotion-system-tab" data-emotion-tab="settings" role="tab" aria-selected="false" aria-controls="emotion-system-settings-page" tabindex="-1" type="button"><span>设置</span><small>流程与 API</small></button>
+            <button id="emotion-system-tab-personality" class="emotion-system-tab is-active" data-emotion-tab="personality" role="tab" aria-selected="true" aria-controls="emotion-system-personality-page" type="button"><span>人格</span></button>
+            <button id="emotion-system-tab-panel" class="emotion-system-tab" data-emotion-tab="panel" role="tab" aria-selected="false" aria-controls="emotion-system-panel-page" tabindex="-1" type="button"><span>情绪</span></button>
+            <button id="emotion-system-tab-desire" class="emotion-system-tab" data-emotion-tab="desire" role="tab" aria-selected="false" aria-controls="emotion-system-desire-page" tabindex="-1" type="button"><span>欲望</span></button>
+            <button id="emotion-system-tab-characters" class="emotion-system-tab" data-emotion-tab="characters" role="tab" aria-selected="false" aria-controls="emotion-system-characters-page" tabindex="-1" type="button"><span>角色管理</span></button>
+            <button id="emotion-system-tab-settings" class="emotion-system-tab" data-emotion-tab="settings" role="tab" aria-selected="false" aria-controls="emotion-system-settings-page" tabindex="-1" type="button"><span>API及相关设置</span></button>
+            <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" role="tab" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span><span class="es-tab-word">输入输出</span><wbr><span class="es-tab-word">及注入配置</span></span></button>
         </div>
         <div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div>
 
-        <section id="emotion-system-panel-page" class="emotion-system-page" data-emotion-page="panel" role="tabpanel" aria-labelledby="emotion-system-tab-panel">
+        <section id="emotion-system-panel-page" class="emotion-system-page" data-emotion-page="panel" role="tabpanel" aria-labelledby="emotion-system-tab-panel" hidden>
             <div class="emotion-system-page-heading">
-                <div><span class="emotion-system-section-index">01 / STATE</span><h3>当前聊天状态</h3><p id="emotion-system-panel-summary">还没有角色记录。</p></div>
+                <div><h3>角色情绪</h3><p id="emotion-system-panel-summary">还没有角色记录。</p></div>
                 <div class="emotion-system-inline-buttons">
                     <button id="emotion-system-panel-refresh" class="menu_button" type="button">刷新</button>
                     <button id="emotion-system-panel-analyze" class="menu_button is-primary" type="button">分析最近正文</button>
                 </div>
             </div>
             <div id="emotion-system-character-tabs" class="emotion-system-character-tabs" role="tablist" aria-label="查看角色状态"></div>
-            <div id="emotion-system-character-empty" class="emotion-system-empty">还没有角色记录。请先在“角色”页同步来源或手动建档，再分析最近正文。</div>
+            <div id="emotion-system-character-empty" class="emotion-system-empty">还没有角色记录。请先在“角色管理”页同步来源或手动建档，再分析最近正文。</div>
 
             <div id="emotion-system-character-content" class="emotion-system-character-content" hidden>
                 <section class="emotion-system-character-hero">
@@ -53,10 +55,6 @@
                     <div class="emotion-system-card-heading"><h4>即时情绪</h4></div>
                     <div id="emotion-system-immediate-list" class="emotion-system-emotion-list"></div>
                 </section>
-                <section id="emotion-system-impulse-card" class="emotion-system-card" hidden>
-                    <div class="emotion-system-card-heading"><h4>当下冲动</h4></div>
-                    <div id="emotion-system-impulse-list" class="emotion-system-emotion-list"></div>
-                </section>
 
                 <section class="emotion-system-card emotion-system-emotions-card">
                     <div class="emotion-system-card-heading">
@@ -72,19 +70,7 @@
                     <div id="emotion-system-legacy-list" class="emotion-system-emotion-list"></div>
                 </details>
 
-                <section class="emotion-system-card emotion-system-desires-card">
-                    <div class="emotion-system-card-heading">
-                        <div><span class="emotion-system-section-index">持续目标</span><h4>欲望</h4><span id="emotion-system-desire-count"></span></div>
-                        <select id="emotion-system-desire-filter" aria-label="欲望显示范围"><option value="active">活跃与潜伏</option><option value="all">包含历史记录</option></select>
-                    </div>
-                    <div class="emotion-system-scale">执着反映目标的重要性，迫切和冲动影响回应时机，受挫记录目标遭遇的阻力。</div>
-                    <div id="emotion-system-desire-list" class="emotion-system-desire-list"></div>
-                </section>
 
-                <details id="emotion-system-intimacy-card" class="emotion-system-card emotion-system-events-card" hidden>
-                    <summary>性欲与吸引</summary>
-                    <div id="emotion-system-intimacy-list" class="emotion-system-desire-list"></div>
-                </details>
 
                 <details class="emotion-system-card emotion-system-events-card">
                     <summary>最近变化与判定原因</summary>
@@ -94,9 +80,72 @@
             </div>
         </section>
 
+        <section id="emotion-system-desire-page" class="emotion-system-page" data-emotion-page="desire" role="tabpanel" aria-labelledby="emotion-system-tab-desire" hidden>
+            <div class="emotion-system-page-heading"><h3>角色欲望</h3>
+                <div class="emotion-system-inline-buttons"><select id="emotion-system-desire-character" aria-label="查看谁的欲望"></select>
+                    <button id="emotion-system-desire-analyze" class="menu_button is-primary" type="button">分析最近正文</button></div>
+            </div>
+            <div id="emotion-system-desire-empty" class="emotion-system-empty">当前聊天还没有角色。请在角色管理页同步来源或建立档案。</div>
+            <div id="emotion-system-desire-content" class="emotion-system-character-content" hidden>
+                <section id="emotion-system-impulse-card" class="emotion-system-card" hidden>
+                    <div class="emotion-system-card-heading"><h4>当下冲动</h4></div>
+                    <div id="emotion-system-impulse-list" class="emotion-system-emotion-list"></div>
+                </section>
+                <section class="emotion-system-card emotion-system-desires-card">
+                    <div class="emotion-system-card-heading">
+                        <div><span class="emotion-system-section-index">持续目标</span><h4>欲望</h4><span id="emotion-system-desire-count"></span></div>
+                        <select id="emotion-system-desire-filter" aria-label="欲望显示范围"><option value="active">活跃与潜伏</option><option value="all">包含历史记录</option></select>
+                    </div>
+                    <div class="emotion-system-scale">执着反映目标的重要性，迫切和冲动影响回应时机，受挫记录目标遭遇的阻力。</div>
+                    <div id="emotion-system-desire-list" class="emotion-system-desire-list"></div>
+                </section>
+                <details id="emotion-system-intimacy-card" class="emotion-system-card emotion-system-events-card" hidden>
+                    <summary>性欲与吸引</summary>
+                    <div id="emotion-system-intimacy-list" class="emotion-system-desire-list"></div>
+                </details>
+                <details class="emotion-system-card emotion-system-events-card">
+                    <summary>欲望变化与判定原因</summary>
+                    <div id="emotion-system-desire-event-list" class="emotion-system-event-list"></div>
+                </details>
+            </div>
+        </section>
+
+        <section id="emotion-system-personality-page" class="emotion-system-page" data-emotion-page="personality" role="tabpanel" aria-labelledby="emotion-system-tab-personality">
+            <div class="emotion-system-page-heading">
+                <h3>人格画像</h3>
+                <div class="emotion-system-inline-buttons">
+                    <select id="emotion-system-personality-character" aria-label="查看谁的人格"></select>
+                    <button id="emotion-system-personality-analyze" class="menu_button" type="button">分析角色资料</button>
+                </div>
+            </div>
+            <p id="emotion-system-personality-status" class="emotion-system-api-status" role="status"></p>
+            <div id="emotion-system-personality-body" hidden>
+                <div id="emotion-system-personality-lenses" class="es-persona-lenses" role="group" aria-label="人格画像的对象">
+                    <button id="emotion-system-personality-user" data-personality-lens="user" aria-pressed="false" type="button">对玩家</button>
+                    <button id="emotion-system-personality-others" data-personality-lens="others" aria-pressed="true" type="button">对外</button>
+                </div>
+                <section class="emotion-system-card">
+                    <div class="emotion-system-card-heading"><div><h4>HEXACO 六维画像</h4><span id="emotion-system-personality-caption"></span></div>
+                        <span class="es-persona-legend"><span><i class="es-persona-open-dot"></i>初始</span><span><i class="es-persona-solid-dot"></i>当前</span></span>
+                    </div>
+                    <div id="emotion-system-personality-chart" class="es-persona-chart" role="group" aria-label="选择人格维度"></div>
+                    <p class="emotion-system-card-note">量程 0–100，各维度取已有依据的侧面均值。选择维度可查看原文。</p>
+                </section>
+                <section class="emotion-system-card">
+                    <div class="emotion-system-card-heading"><h4 id="emotion-system-personality-domain-title">人格侧面</h4></div>
+                    <div id="emotion-system-personality-facets" class="es-persona-facets"></div>
+                </section>
+                <details id="emotion-system-personality-dark" class="emotion-system-card" hidden>
+                    <summary>阴暗倾向与依据</summary>
+                    <div id="emotion-system-personality-dark-list" class="es-persona-facets"></div>
+                </details>
+            </div>
+        </section>
+
+
         <section id="emotion-system-characters-page" class="emotion-system-page" data-emotion-page="characters" role="tabpanel" aria-labelledby="emotion-system-tab-characters" hidden>
             <div class="emotion-system-page-heading">
-                <div><span class="emotion-system-section-index">02 / CHARACTERS</span><h3>统一角色管理</h3><p>角色卡、用户人设、正文 NPC、世界书收录与手动档案共用当前聊天的状态库。</p></div>
+                <div><h3>统一角色管理</h3><p>角色卡、用户人设、正文 NPC、世界书收录与手动档案共用当前聊天的状态库。</p></div>
                 <button id="emotion-system-roster-refresh" class="menu_button" type="button">同步角色来源</button>
             </div>
             <div id="emotion-system-roster-status" class="emotion-system-api-status" role="status">同步后，即使所有数值为零，角色也会保存在当前聊天中。</div>
@@ -121,34 +170,85 @@
                 <summary>手动创建角色档案</summary>
                 <p class="emotion-system-card-note">适用于角色卡和世界书未覆盖的 NPC。档案只保存在当前聊天；已有同名角色时不会重复创建。</p>
                 <label for="emotion-system-npc-name">稳定名称或称谓<input id="emotion-system-npc-name" type="text" maxlength="80" placeholder="例如：酒馆老板" /></label>
-                <label for="emotion-system-npc-profile">人物档案（可留空）<textarea id="emotion-system-npc-profile" rows="4" maxlength="14000" placeholder="只填写已知事实、关系和人物设定，不写当前情绪或欲望数值。"></textarea></label>
+                <label for="emotion-system-npc-profile">人物档案（可留空）<textarea id="emotion-system-npc-profile" rows="4" placeholder="只填写已知事实、关系和人物设定，不写当前情绪或欲望数值。"></textarea></label>
                 <div class="emotion-system-inline-buttons"><button id="emotion-system-npc-save" class="menu_button is-primary" type="button">保存到当前聊天</button></div>
                 <div id="emotion-system-npc-status" class="emotion-system-api-status" role="status"></div>
             </details>
         </section>
 
+
         <section id="emotion-system-injection-page" class="emotion-system-page" data-emotion-page="injection" role="tabpanel" aria-labelledby="emotion-system-tab-injection" hidden>
-            <div class="emotion-system-page-heading"><div><span class="emotion-system-section-index">03 / INJECTION</span><h3>正文注入预览</h3><p>这里展示注册到酒馆的最终提示，而不是判定模型的输入。</p></div></div>
-            <section class="emotion-system-card emotion-system-config-section">
-                <div class="emotion-system-card-heading"><div><h4>注入哪些角色</h4><span>按当前聊天保存</span></div></div>
-                <div class="emotion-system-mode-picker" role="radiogroup" aria-label="注入范围模式">
-                    <label><input type="radio" name="emotion-system-injection-mode" value="auto" data-injection-mode /><span><strong>自动筛选</strong><small>优先最近发言和当前状态较强的角色</small></span></label>
-                    <label><input type="radio" name="emotion-system-injection-mode" value="custom" data-injection-mode /><span><strong>手动选择</strong><small>只注入勾选角色，仍受条数与字符上限约束</small></span></label>
+            <div class="es-persona-lenses" role="group" aria-label="输入输出及注入配置">
+                <button id="emotion-system-io-tab-records" type="button" aria-pressed="true" aria-controls="emotion-system-io-page">输入输出</button>
+                <button id="emotion-system-io-tab-injection" type="button" aria-pressed="false" aria-controls="emotion-system-injection-config">注入配置</button>
+            </div>
+            <section id="emotion-system-io-page" class="es-io-subpage" role="region" aria-labelledby="emotion-system-io-tab-records">
+                <div class="emotion-system-page-heading"><div><h3>输入与输出</h3><p>最近 20 次模型请求仅保存在本次聊天会话中。刷新或切换聊天后清除请求记录。</p></div></div>
+                <label class="es-io-picker" for="emotion-system-io-record">收发记录<select id="emotion-system-io-record"></select></label>
+                <p id="emotion-system-io-status" class="emotion-system-api-status" role="status"></p>
+                <div id="emotion-system-io-detail" hidden>
+                    <section class="emotion-system-card">
+                        <div class="emotion-system-card-heading"><h4 id="emotion-system-io-input-label">请求输入</h4><button class="menu_button" data-io-copy="input" type="button">复制</button></div>
+                        <pre id="emotion-system-io-input" class="es-io-text" tabindex="0" aria-labelledby="emotion-system-io-input-label"></pre>
+                    </section>
+                    <section id="emotion-system-io-output-section" class="emotion-system-card">
+                        <div class="emotion-system-card-heading"><h4 id="emotion-system-io-output-label">模型输出</h4><button class="menu_button" data-io-copy="output" type="button">复制</button></div>
+                        <pre id="emotion-system-io-output" class="es-io-text" tabindex="0" aria-labelledby="emotion-system-io-output-label"></pre>
+                        <details id="emotion-system-io-raw-section"><summary>完整接口响应</summary>
+                            <pre id="emotion-system-io-raw" class="es-io-text" tabindex="0" aria-label="完整接口响应"></pre>
+                        </details>
+                    </section>
+                    <section id="emotion-system-io-error-section" class="emotion-system-card" hidden>
+                        <div class="emotion-system-card-heading"><h4>错误信息</h4></div><pre id="emotion-system-io-error" class="es-io-text" tabindex="0" aria-label="错误信息"></pre>
+                    </section>
                 </div>
-                <div id="emotion-system-injection-characters" class="emotion-system-injection-characters"></div>
+                <p id="emotion-system-io-copy-status" class="emotion-system-api-status" role="status"></p>
+                <section class="emotion-system-card emotion-system-config-section">
+                    <div class="emotion-system-section-heading"><span class="emotion-system-section-index">正文预处理</span><h4>判定读取哪些内容</h4><p>按顺序执行；只把过滤后的最新角色正文作为本轮事件，旧楼仅作背景。</p></div>
+                    <p class="emotion-system-card-note">标签名模式直接填 content，多个标签用逗号分隔；“提取”读取标签内部，“排除”删除整个配对区块。高级正则仍可使用；HTML 注释、脚本和样式始终移除。</p>
+                    <div id="emotion-system-preprocess-rules" class="emotion-system-preprocess-rules"></div>
+                    <div class="emotion-system-inline-buttons"><button id="emotion-system-preprocess-add" class="menu_button" type="button">添加规则</button><button id="emotion-system-preprocess-reset" class="menu_button" type="button">恢复默认规则</button></div>
+                    <div id="emotion-system-preprocess-status" class="emotion-system-api-status" role="status">标签名不需要尖括号；正则支持 /正则/flags 和裸正则。规则失焦后保存，输入时即可试过滤。</div>
+                    <div class="emotion-system-preprocess-preview">
+                        <label for="emotion-system-preprocess-sample">粘贴一段正文试过滤<textarea id="emotion-system-preprocess-sample" rows="5" spellcheck="false" placeholder="例如：<content>保留这段正文<secrets>排除这段秘密</secrets></content>"></textarea></label>
+                        <pre id="emotion-system-preprocess-output" class="emotion-system-preprocess-output">粘贴正文后，这里会立即显示过滤结果。</pre>
+                        <div id="emotion-system-preprocess-preview-status" class="emotion-system-api-status" role="status">仅在本地预览，不调用模型、不保存试过滤正文，也不修改聊天原文。</div>
+                    </div>
+                </section>
             </section>
-            <section class="emotion-system-card emotion-system-config-section emotion-system-prompt-card">
-                <div class="emotion-system-card-heading"><div><h4>实际发送的状态提示</h4><span id="emotion-system-injection-count">0 字符</span></div></div>
-                <div id="emotion-system-injection-status" class="emotion-system-api-status" role="status"></div>
-                <pre id="emotion-system-injection-text" class="emotion-system-injection-text">当前没有可注入的状态。</pre>
-                <details><summary>查看角色、情绪与欲望的取舍明细</summary><div id="emotion-system-injection-details" class="emotion-system-injection-details"></div></details>
+            <section id="emotion-system-injection-config" class="es-io-subpage" role="region" aria-labelledby="emotion-system-io-tab-injection" hidden>
+                <div class="emotion-system-page-heading"><div><h3>正文注入预览</h3><p>这里展示注册到酒馆的最终提示，而不是判定模型的输入。</p></div></div>
+                <section class="emotion-system-card emotion-system-config-section">
+                    <div class="emotion-system-card-heading"><div><h4>注入哪些角色</h4><span>按当前聊天保存</span></div></div>
+                    <div class="emotion-system-mode-picker" role="radiogroup" aria-label="注入范围模式">
+                        <label><input type="radio" name="emotion-system-injection-mode" value="auto" data-injection-mode /><span><strong>自动筛选</strong><small>优先最近发言和当前状态较强的角色</small></span></label>
+                        <label><input type="radio" name="emotion-system-injection-mode" value="custom" data-injection-mode /><span><strong>手动选择</strong><small>只注入勾选角色，各类状态按所设条数展示</small></span></label>
+                    </div>
+                    <div id="emotion-system-injection-characters" class="emotion-system-injection-characters"></div>
+                </section>
+                <section class="emotion-system-card emotion-system-config-section emotion-system-prompt-card">
+                    <div class="emotion-system-card-heading"><div><h4>实际发送的状态提示</h4><span id="emotion-system-injection-count">0 字符</span></div></div>
+                    <div id="emotion-system-injection-status" class="emotion-system-api-status" role="status"></div>
+                    <pre id="emotion-system-injection-text" class="emotion-system-injection-text">当前没有可注入的状态。</pre>
+                    <details><summary>查看角色、情绪与欲望的取舍明细</summary><div id="emotion-system-injection-details" class="emotion-system-injection-details"></div></details>
+                </section>
+                <section class="emotion-system-card emotion-system-config-section">
+                    <div class="emotion-system-section-heading"><span class="emotion-system-section-index">正文注入</span><h4>主模型接收多少状态</h4><p>条数上限只限制注入，不限制后台判定、累计或保存。</p></div>
+                    <label class="checkbox_label" for="emotion-system-injection-enabled"><input id="emotion-system-injection-enabled" data-setting="injectionEnabled" type="checkbox" /><span><strong>把当前角色状态注入下一轮正文</strong><small>只描述状态与重量，不指定行为或台词</small></span></label>
+                    <div class="emotion-system-form-grid">
+                        <label for="emotion-system-depth">注入深度<input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" /></label>
+                        <label for="emotion-system-max-characters">自动注入角色上限<input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" /></label>
+                        <label for="emotion-system-max-emotions">每角色注入情绪上限<input id="emotion-system-max-emotions" data-setting="maxInjectedEmotions" type="number" min="1" max="29" step="1" /><small>不是更新上限；全部实际情绪变化仍会保存</small></label>
+                        <label for="emotion-system-max-desires">每角色注入欲望上限<input id="emotion-system-max-desires" data-setting="maxInjectedDesires" type="number" min="1" max="3" step="1" /><small>不是更新上限；只自动注入活跃目标</small></label>
+                    </div>
+                </section>
             </section>
         </section>
 
         <section id="emotion-system-settings-page" class="emotion-system-page" data-emotion-page="settings" role="tabpanel" aria-labelledby="emotion-system-tab-settings" hidden>
-            <div class="emotion-system-page-heading"><div><span class="emotion-system-section-index">04 / SETTINGS</span><h3>判定与注入设置</h3><p>设置按工作流程分组；API 方案为全局，角色状态与启用名单按聊天保存。</p></div></div>
+            <div class="emotion-system-page-heading"><div><h3>API 及相关设置</h3><p>设置按工作流程分组；API 方案为全局，角色状态与启用名单按聊天保存。</p></div></div>
             <section class="emotion-system-card emotion-system-config-section">
-                <div class="emotion-system-section-heading"><span class="emotion-system-section-index">判定流程</span><h4>每轮如何更新</h4><p>每条角色正文结束后，同一次请求同时评价情绪、即时状态与欲望。</p></div>
+                <div class="emotion-system-section-heading"><span class="emotion-system-section-index">判定流程</span><h4>每轮如何更新</h4><p>角色正文完成后判定情绪与欲望，符合条件的角色另行观察人格。</p></div>
                 <label class="checkbox_label" for="emotion-system-enabled"><input id="emotion-system-enabled" data-setting="enabled" type="checkbox" /><span><strong>启用正文后的自动判定</strong><small>关闭时仍可手动分析最近正文</small></span></label>
                 <label class="checkbox_label" for="emotion-system-track-npcs"><input id="emotion-system-track-npcs" data-setting="trackNarrativeNpcs" type="checkbox" /><span><strong>追踪正文中有名字或稳定称谓的 NPC</strong><small>只处理实际参与事件的 NPC</small></span></label>
                 <div class="emotion-system-form-grid">
@@ -158,30 +258,7 @@
                 </div>
             </section>
 
-            <section class="emotion-system-card emotion-system-config-section">
-                <div class="emotion-system-section-heading"><span class="emotion-system-section-index">正文预处理</span><h4>判定读取哪些内容</h4><p>按顺序执行；只把过滤后的最新角色正文作为本轮事件，旧楼仅作背景。</p></div>
-                <p class="emotion-system-card-note">标签名模式直接填 content，多个标签用逗号分隔；“提取”读取标签内部，“排除”删除整个配对区块。高级正则仍可使用；HTML 注释、脚本和样式始终移除。</p>
-                <div id="emotion-system-preprocess-rules" class="emotion-system-preprocess-rules"></div>
-                <div class="emotion-system-inline-buttons"><button id="emotion-system-preprocess-add" class="menu_button" type="button">添加规则</button><button id="emotion-system-preprocess-reset" class="menu_button" type="button">恢复默认规则</button></div>
-                <div id="emotion-system-preprocess-status" class="emotion-system-api-status" role="status">标签名不需要尖括号；正则支持 /正则/flags 和裸正则。规则失焦后保存，输入时即可试过滤。</div>
-                <div class="emotion-system-preprocess-preview">
-                    <label for="emotion-system-preprocess-sample">粘贴一段正文试过滤<textarea id="emotion-system-preprocess-sample" rows="5" maxlength="100000" spellcheck="false" placeholder="例如：<content>保留这段正文<secrets>排除这段秘密</secrets></content>"></textarea></label>
-                    <pre id="emotion-system-preprocess-output" class="emotion-system-preprocess-output">粘贴正文后，这里会立即显示过滤结果。</pre>
-                    <div id="emotion-system-preprocess-preview-status" class="emotion-system-api-status" role="status">仅在本地预览，不调用模型、不保存试过滤正文，也不修改聊天原文。</div>
-                </div>
-            </section>
 
-            <section class="emotion-system-card emotion-system-config-section">
-                <div class="emotion-system-section-heading"><span class="emotion-system-section-index">正文注入</span><h4>主模型接收多少状态</h4><p>条数上限只限制注入，不限制后台判定、累计或保存。</p></div>
-                <label class="checkbox_label" for="emotion-system-injection-enabled"><input id="emotion-system-injection-enabled" data-setting="injectionEnabled" type="checkbox" /><span><strong>把当前角色状态注入下一轮正文</strong><small>只描述状态与重量，不指定行为或台词</small></span></label>
-                <div class="emotion-system-form-grid">
-                    <label for="emotion-system-depth">注入深度<input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" /></label>
-                    <label for="emotion-system-max-chars">注入字符总上限<input id="emotion-system-max-chars" data-setting="maxInjectionChars" type="number" min="500" max="8000" step="100" /></label>
-                    <label for="emotion-system-max-characters">自动注入角色上限<input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" /></label>
-                    <label for="emotion-system-max-emotions">每角色注入情绪上限<input id="emotion-system-max-emotions" data-setting="maxInjectedEmotions" type="number" min="1" max="29" step="1" /><small>不是更新上限；全部实际情绪变化仍会保存</small></label>
-                    <label for="emotion-system-max-desires">每角色注入欲望上限<input id="emotion-system-max-desires" data-setting="maxInjectedDesires" type="number" min="1" max="3" step="1" /><small>不是更新上限；只自动注入活跃目标</small></label>
-                </div>
-            </section>
 
             <section class="emotion-system-card emotion-system-config-section">
                 <div class="emotion-system-section-heading"><span class="emotion-system-section-index">独立判定 API</span><h4>使用哪套模型服务</h4><p>OpenAI 兼容接口；支持多方案、模型拉取与搜索。</p></div>
