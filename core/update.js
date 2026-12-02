@@ -372,6 +372,7 @@ export function restoreLatestSnapshot(currentState) {
     next.characters = ensureChatState({ characters: snapshot.characters }).characters;
     next.snapshots = next.snapshots.slice(0, -1);
     next.processedTurns = next.processedTurns.filter((id) => id !== snapshot.turnId);
+    next.relationshipSourceSnapshots = next.relationshipSourceSnapshots.filter(row => row.turnId !== snapshot.turnId);
     next.personalityTimeline = next.personalityTimeline.filter((row) => row.turnId !== snapshot.turnId);
     next.eventLog = next.eventLog.filter((entry) => entry.turnId !== snapshot.turnId);
     next.injectionLog = next.injectionLog.filter((entry) => entry.turnId !== snapshot.turnId);

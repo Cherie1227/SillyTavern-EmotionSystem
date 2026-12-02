@@ -2,6 +2,7 @@
 @import url('./ui/desire-page.css');
 @import url('./ui/secondary-pages.css');
 @import url('./ui/personality-page.css');
+@import url('./ui/relationship.css');
 
 /* Shared extension tokens and the small settings entry. */
 .emotion-system-settings {
@@ -281,7 +282,7 @@
 .emotion-system-tabs {
     display: grid;
     flex: 0 0 auto;
-    grid-template-columns: .75fr .75fr .75fr 1.12fr 1.45fr 1.75fr;
+    grid-template-columns: .75fr .75fr .75fr .75fr 1.12fr 1.45fr 1.75fr;
     align-items: stretch;
     gap: 4px;
     padding: 6px var(--es-gutter);
@@ -2003,11 +2004,12 @@
 /* Narrow floating windows use the same navigation as phones. */
 @container es-shell (max-width: 640px) {
     .emotion-system-tabs {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(12, minmax(0, 1fr));
         gap: 2px;
         padding: 4px 8px;
     }
-    .emotion-system-tab {
+    .emotion-system-tab:nth-child(n+5) { grid-column: span 4; }
+    .emotion-system-tab { grid-column: span 3;
         min-height: 36px;
         padding: 3px 1px;
     }
@@ -2017,11 +2019,12 @@
 }
 @media (max-width: 640px) {
     .emotion-system-tabs {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(12, minmax(0, 1fr));
         gap: 2px;
         padding: 4px 8px;
     }
-    .emotion-system-tab { min-height: 36px; padding: 3px 1px; }
+    .emotion-system-tab:nth-child(n+5) { grid-column: span 4; }
+    .emotion-system-tab { grid-column: span 3; min-height: 36px; padding: 3px 1px; }
     .emotion-system-tab > span { font-size: .79em; }
 }
 

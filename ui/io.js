@@ -5,6 +5,8 @@ const KINDS = {
     'personality-baseline': '人格基线',
     'personality-observation': '人格观察',
     'generation-injection': '生成前注入',
+    'relationship-baseline': '关系基线',
+    'relationship-observation': '关系观察',
     'connection-test': '连接测试',
     'model-list': '模型列表',
 };
@@ -44,8 +46,10 @@ export async function copyPanelText(node, status) {
 export function createIoPage(getIORecords) {
     let selectedId = '';
     let openPart = '';
+    let relationshipActor = '';
 
     function reset() {
+        relationshipActor = '';
         selectedId = '';
         openPart = '';
         if (el('kind')) el('kind').value = 'all';
@@ -64,7 +68,8 @@ export function createIoPage(getIORecords) {
         const records = getIORecords?.() || [];
         const kind = el('kind').value;
         const state = el('state').value;
-        const visible = records.filter((entry) => (kind === 'all' || entry.kind === kind)
+        const visible = records.filter((entry) => (kind === 'all' || entry.kind === kind || (kind === 'relationship' && entry.kind.startsWith('relationship-')))
+            && (!relationshipActor || entry.characterId === relationshipActor)
             && (state === 'all' || entry.status === state));
         const record = visible.find((item) => item.id === selectedId) || visible[0];
         picker.replaceChildren(...visible.map((entry) => {
@@ -81,7 +86,7 @@ export function createIoPage(getIORecords) {
         }
         el('status').classList.toggle('is-error', Boolean(record?.error));
         if (!record) {
-            el('status').textContent = records.length ? '此筛选下没有记录。' : '本聊天还没有收发记录。';
+            el('status').textContent = relationshipActor ? relationshipActor + ' 暂无符合筛选的关系记录。' : records.length ? '此筛选下没有记录。' : '本聊天还没有收发记录。';
             for (const id of [...parts, 'error']) el(id).textContent = '';
             return;
         }
@@ -93,9 +98,10 @@ export function createIoPage(getIORecords) {
         if (!available[openPart]) openPart = '';
         el('status').textContent = [
             `${visible.length} 条`,
+            relationshipActor,
             injection ? '已记录' : STATUSES[record.status] || record.status,
             injection ? '正文生成前' : (record.backend === 'independent' ? '独立 API' : '酒馆主连接'),
-        ].join(' · ');
+        ].filter(Boolean).join(' · ');
         el('error-section').hidden = !record.error;
         el('error').textContent = record.error || '';
         el('input-label').textContent = injection ? '实际注入' : '请求输入';
@@ -118,6 +124,7 @@ export function createIoPage(getIORecords) {
     function bind() {
         for (const id of ['kind', 'state', 'record']) {
             el(id)?.addEventListener('change', () => {
+                if (id === 'kind') relationshipActor = '';
                 selectedId = id === 'record' ? el('record').value : '';
                 openPart = '';
                 el('copy-status').textContent = '';
@@ -135,5 +142,12 @@ export function createIoPage(getIORecords) {
             button.addEventListener('click', () => void copyPanelText(el(button.dataset.ioCopy), el('copy-status')));
         });
     }
-    return { bind, render, reset };
+    function openRelationship(actor) {
+        relationshipActor = actor;
+        selectedId = openPart = '';
+        el('kind').value = 'relationship';
+        el('state').value = 'all';
+        render();
+    }
+    return { bind, render, reset, openRelationship };
 }

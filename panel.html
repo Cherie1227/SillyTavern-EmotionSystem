@@ -7,12 +7,13 @@
                 <h2 id="emotion-system-floating-title">角色状态面板</h2>
             </div>
         </div>
-        <span class="es-shell-version">v0.5.0</span>
+        <span class="es-shell-version">v0.6.0</span>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
     <div class="emotion-system-floating-body">
         <div class="emotion-system-tabs" role="tablist" aria-label="角色状态面板页签">
             <button id="emotion-system-tab-personality" class="emotion-system-tab is-active" data-emotion-tab="personality" role="tab" aria-selected="true" aria-controls="emotion-system-personality-page" type="button"><span>人格</span></button>
+            <button id="emotion-system-tab-relationship" class="emotion-system-tab" data-emotion-tab="relationship" role="tab" aria-selected="false" aria-controls="emotion-system-relationship-page" tabindex="-1" type="button"><span>关系</span></button>
             <button id="emotion-system-tab-panel" class="emotion-system-tab" data-emotion-tab="panel" role="tab" aria-selected="false" aria-controls="emotion-system-panel-page" tabindex="-1" type="button"><span>情绪</span></button>
             <button id="emotion-system-tab-desire" class="emotion-system-tab" data-emotion-tab="desire" role="tab" aria-selected="false" aria-controls="emotion-system-desire-page" tabindex="-1" type="button"><span>欲望</span></button>
             <button id="emotion-system-tab-characters" class="emotion-system-tab" data-emotion-tab="characters" role="tab" aria-selected="false" aria-controls="emotion-system-characters-page" tabindex="-1" type="button"><span>角色管理</span></button>
@@ -82,6 +83,23 @@
                     <div class="es-aff-source"><strong id="emotion-system-character-name"></strong><span id="emotion-system-character-kind"></span></div>
                     <pre id="emotion-system-character-profile" class="emotion-system-profile"></pre>
                 </details>
+            </div>
+        </section>
+
+        <section id="emotion-system-relationship-page" class="emotion-system-page" data-emotion-page="relationship" role="tabpanel" aria-labelledby="emotion-system-tab-relationship" hidden>
+            <div class="emotion-system-page-heading">
+                <div><h3>对玩家的关系</h3><p id="emotion-system-rel-target"></p></div>
+                <div class="es-rel-actions"><select id="emotion-system-rel-character" aria-label="查看谁的关系"></select>
+                    <button id="emotion-system-rel-analyze" class="menu_button" type="button">分析关系</button></div>
+            </div>
+            <p id="emotion-system-rel-status" class="emotion-system-api-status" role="status"></p>
+            <div id="emotion-system-rel-body" class="es-rel-body" hidden>
+                <section id="emotion-system-rel-context" class="emotion-system-card" hidden><h4>最近结算的身份与阶段</h4><div id="emotion-system-rel-context-list"></div></section>
+                <section class="emotion-system-card"><div class="emotion-system-card-heading"><h4>关系分项 · 最近结算</h4><label class="es-rel-toggle"><input id="emotion-system-rel-unknown" type="checkbox">显示未知项</label></div>
+                    <div id="emotion-system-rel-fields" class="es-rel-fields"></div>
+                </section>
+                <details id="emotion-system-rel-rules" class="emotion-system-card" hidden><summary>作者规则</summary><div id="emotion-system-rel-rule-list"></div></details>
+                <div class="es-rel-footer"><button id="emotion-system-rel-io" class="menu_button" type="button">查看关系收发记录</button><button id="emotion-system-rel-config" class="menu_button" type="button">配置关系来源</button></div>
             </div>
         </section>
 
@@ -163,6 +181,9 @@
                     <summary>阴暗倾向与依据</summary>
                     <div id="emotion-system-personality-dark-list" class="es-persona-facets"></div>
                 </details>
+                <details id="emotion-system-rel-persona-styles" class="emotion-system-card" hidden>
+                    <summary>当前关系阶段的表现</summary><div id="emotion-system-rel-persona-list"></div>
+                </details>
                 <section id="emotion-system-personality-notes" class="emotion-system-card" hidden>
                     <div class="emotion-system-card-heading"><h4>原则、习惯与性格描述</h4></div>
                     <div id="emotion-system-personality-notes-list"></div>
@@ -230,8 +251,22 @@
                         <details class="es-wb-actual"><summary>最近判定的世界书来源</summary><div id="emotion-system-wb-latest"></div></details>
                     </div>
                 </details>
+                <details id="emotion-system-rel-sources" class="emotion-system-card es-settings-disclosure">
+                    <summary>关系规则与变量来源</summary>
+                    <div class="es-settings-content es-rel-source-form">
+                        <label>角色<select id="emotion-system-rel-bind-character"></select></label>
+                        <p class="emotion-system-card-note" id="emotion-system-rel-bind-target"></p>
+                        <label class="es-rel-toggle"><input id="emotion-system-rel-auto" type="checkbox">自动读取当前启用的关系规则条目</label>
+                        <fieldset><legend>额外读取的预设条目</legend><div id="emotion-system-rel-prompts"></div></fieldset>
+                        <label>补充预设规则<textarea id="emotion-system-rel-rule-text" rows="3" placeholder="可填写卡片或预设约定的关系阶段、阈值及行动条件。"></textarea></label>
+                        <div class="emotion-system-card-heading"><h4>变量与状态栏</h4><button id="emotion-system-rel-bind-add" class="menu_button" type="button">添加来源</button></div>
+                        <div id="emotion-system-rel-bindings"></div>
+                        <div><button id="emotion-system-rel-bind-save" class="menu_button" type="button">保存当前角色配置</button></div>
+                        <p id="emotion-system-rel-bind-status" class="emotion-system-api-status" role="status"></p>
+                    </div>
+                </details>
                 <div class="es-io-filters">
-                    <label>请求类型<select id="emotion-system-io-kind"><option value="all">全部类型</option><option value="emotion">情绪与欲望</option><option value="personality-baseline">人格基线</option><option value="personality-observation">人格观察</option><option value="generation-injection">生成前注入</option><option value="connection-test">连接测试</option><option value="model-list">模型列表</option></select></label>
+                    <label>请求类型<select id="emotion-system-io-kind"><option value="all">全部类型</option><option value="emotion">情绪与欲望</option><option value="personality-baseline">人格基线</option><option value="personality-observation">人格观察</option><option value="relationship">全部关系记录</option><option value="relationship-baseline">关系基线</option><option value="relationship-observation">关系观察</option><option value="generation-injection">生成前注入</option><option value="connection-test">连接测试</option><option value="model-list">模型列表</option></select></label>
                     <label>状态<select id="emotion-system-io-state"><option value="all">全部状态</option><option value="error">错误</option><option value="pending">等待返回</option><option value="received">已完成</option></select></label>
                 </div>
                 <label class="es-io-picker" for="emotion-system-io-record">选择记录<select id="emotion-system-io-record"></select></label>
@@ -319,6 +354,7 @@
 
             <details class="emotion-system-card es-settings-disclosure" id="emotion-system-workflow-options"><summary>自动判定与追踪范围</summary><div class="es-settings-content">
                 <label class="checkbox_label" for="emotion-system-enabled"><input id="emotion-system-enabled" data-setting="enabled" type="checkbox" /><span><strong>启用正文后的自动判定</strong><small>关闭时仍可手动分析最近正文</small></span></label>
+                <label class="checkbox_label" for="emotion-system-auto-relationship"><input id="emotion-system-auto-relationship" data-setting="relationshipAutoAnalysis" type="checkbox" /><span><strong>随正文自动分析角色与玩家的关系</strong><small>关闭后仍可在关系页手动分析</small></span></label>
                 <label class="checkbox_label" for="emotion-system-track-npcs"><input id="emotion-system-track-npcs" data-setting="trackNarrativeNpcs" type="checkbox" /><span><strong>追踪正文中有名字或稳定称谓的 NPC</strong><small>只处理实际参与事件的 NPC</small></span></label>
                 <div class="emotion-system-form-grid">
                     <label for="emotion-system-history">判定读取的最近消息数<input id="emotion-system-history" data-setting="historyLength" type="number" min="4" max="40" step="1" /><small>包含最新目标正文，旧楼只作背景</small></label>

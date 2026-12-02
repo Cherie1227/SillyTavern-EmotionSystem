@@ -1,3 +1,5 @@
+import { remapRelationship } from './relationship.js';
+
 // The host reports only the new length. Message objects that survived a deletion
 // keep their identity, including adjacent messages with identical text.
 export function deletedRange(previous, current) {
@@ -26,9 +28,18 @@ function remapPersonalityHistory(state, turnId) {
         return [{ ...entry, turnId: nextId }];
     });
 
+    state.relationshipSourceSnapshots = (state.relationshipSourceSnapshots || []).flatMap(row => {
+        const id = turnId(row.turnId);
+        if (!id) return [];
+        if (id === row.turnId) return [row];
+        const remapSource = source => ({ ...source, turnId: id,
+            readings: (source.readings || []).map(reading => ({ ...reading, turnId: id })) });
+        return [{ ...row, turnId: id, pre: row.pre.map(remapSource), end: row.end.map(remapSource) }];
+    });
     for (const characters of [state.characters, ...state.snapshots.map((snap) => snap?.characters)]) {
         for (const character of Object.values(characters || {})) {
             if (!character || typeof character !== 'object') continue;
+            if (character.relationship) character.relationship = remapRelationship(character.relationship, turnId);
             if (Array.isArray(character.personalityProcessedTurns)) {
                 character.personalityProcessedTurns = character.personalityProcessedTurns.map(turnId)
                     .filter(Boolean);
