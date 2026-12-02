@@ -1,4 +1,4 @@
-import { relationshipStage, resolveRelationshipStages, signedRelationship } from './relationship-development.js';
+import { bindingRelationshipScale, relationshipStage, resolveRelationshipStages, signedRelationship } from './relationship-development.js';
 
 // Evaluate an author's rule against the already-settled state for this character
 // and player. The external scale and the plugin's signed scale stay distinct.
@@ -15,7 +15,7 @@ export function readRelationshipCondition(raw) {
     const op = str(raw.op) || 'eq';
     if (!['eq', 'neq', 'gt', 'gte', 'lt', 'lte'].includes(op) || !hasValue(raw.value)) return null;
     return { kind: raw.kind, key: str(raw.key), scope: str(raw.scope), source: str(raw.source), op,
-        value: String(raw.value), initiator: str(raw.initiator), recipient: str(raw.recipient) };
+        value: String(raw.value), ...(raw.legacyResentmentAxis === true ? { legacyResentmentAxis: true } : {}), initiator: str(raw.initiator), recipient: str(raw.recipient) };
 }
 
 export function readRelationshipRule(raw) {
@@ -71,7 +71,8 @@ export function evaluateRelationshipCondition(test, view, context = { actorNames
         // threshold cannot silently borrow an inferred signed value.
         const nativeScale = Boolean(row.binding && (test.key === row.binding || test.source === row.binding))
             || (test.source && test.source !== 'generic' && row.owner !== 'generic');
-        return compare(nativeScale ? row.rawValue : row.value, test.op, test.value);
+        const value = nativeScale ? row.rawValue : row.value;
+        return compare(!nativeScale && test.legacyResentmentAxis && Number.isFinite(value) ? -value : value, test.op, test.value);
     }
     // A bound status or variable may itself hold the author's current named
     // stage. Its original string is authoritative only for this exact binding.
@@ -129,15 +130,16 @@ export function currentRelationshipView(view, snapshot, actor, player, lastEnd, 
                 previous.scale !== binding.scale || (previous.scope || '') !== (binding.scope || '') ||
                 !binding.locator || previous.locator !== binding.locator) continue;
         }
+        const scope = binding.scope || '', field = binding.field || 'custom';
+        const scale = bindingRelationshipScale(field, binding.scale);
+        const value = signedRelationship(field, reading.value, scale);
+        if (typeof reading.value === 'number' && field !== 'custom' && scale !== 'raw' && value === null) continue;
         // An external reading is a fact about a value. It cannot invent the
         // occurrence or identity of the action that supposedly made it change.
         facts.push({ ...reading, id: reading.key, label: reading.key, authority: 'external' });
-        const scope = binding.scope || '', field = binding.field || 'custom';
         const match = fields.findIndex(row => row.field === field && row.scope === scope &&
             (!row.binding || row.binding === binding.key));
         if (match >= 0 && (fields[match].locked || fields[match].owner === 'conflict')) continue;
-        const scale = ({ native: 'raw', legacy_50_neutral: 'center50', signed: 'signed' })[binding.scale] || 'raw';
-        const value = signedRelationship(field, reading.value, scale);
         const current = { ...fields[match], field, scope, label: fields[match]?.label || binding.key, binding: binding.key,
             owner: 'external', source: 'external', sourceId: reading.source, scale,
             rawValue: reading.value, value, stage: relationshipStage(field, value) };

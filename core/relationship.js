@@ -1,6 +1,6 @@
 import { createPersonalityEvidenceGate } from './evidence.js';
 import { readRelationshipRule, readRelationshipCondition, evaluateRelationshipCondition } from './relationship-decision.js';
-import { developRelationship, relationshipFields, relationshipStage, signedRelationship, resolveRelationshipStages } from './relationship-development.js';
+import { bindingRelationshipScale, developRelationship, relationshipFields, relationshipStage, signedRelationship, resolveRelationshipStages } from './relationship-development.js';
 
 const str = value => typeof value === 'string' ? value.trim() : '';
 const array = value => Array.isArray(value) ? value : [];
@@ -15,7 +15,7 @@ const primitive = value => typeof value === 'boolean' || Number.isFinite(value) 
 function scaleOf(scale, fallback) {
     if (scale === 'center50' || scale === 'legacy_50_neutral') return 'center50';
     if (scale === 'native' || scale === 'raw') return 'raw';
-    return scale === 'signed' ? 'signed' : fallback;
+    return ['signed','negative100','intensity100'].includes(scale) ? scale : fallback;
 }
 
 function turnOrder(turnId, fallback = 0) {
@@ -113,8 +113,40 @@ function profile(raw) {
         processedTurns: [...new Set(array(raw.processedTurns).map(str).filter(Boolean))] };
 }
 
+// Version 1 persisted the generic resentment axis backwards. Migrate the
+// normalized copy, never the source: snapshots and before-turn replay can be
+// read independently without flipping the same ledger twice.
+function migrateResentment(player) {
+    const flip = n => Number.isFinite(n) && n !== 0 ? -n : n;
+    for (const row of player.baselines.filter(row => row.field === 'resentment')) {
+        row.direction = flip(row.direction);
+        [row.speedUp, row.speedDown] = [row.speedDown, row.speedUp];
+        if (row.scale !== 'signed') continue;
+        if (row.owner !== 'generic') {
+            row.scale = 'negative100';
+            continue;
+        }
+        row.value = flip(row.value);
+        [row.rangeMin, row.rangeMax] = [flip(row.rangeMax), flip(row.rangeMin)];
+        [row.min, row.max] = [flip(row.max), flip(row.min)];
+    }
+    for (const row of player.events.filter(row => row.record === 'effect' && row.field === 'resentment')) {
+        row.direction = flip(row.direction);
+        if (row.kind === 'external' && row.scale === 'signed') row.scale = 'negative100';
+        if (row.kind === 'absolute' && (!row.scale || row.scale === 'signed')) row.value = flip(row.value);
+        if (row.basis?.scale === 'signed' && row.basis.owner !== 'generic') row.basis.scale = 'negative100';
+    }
+    for (const rule of [...player.rules, ...player.stageDefinitions]) {
+        for (const test of [...rule.conditions, ...(rule.exceptions || []), ...(rule.exitConditions || [])]) {
+            if (test?.kind === 'field' && test.key === 'resentment') test.legacyResentmentAxis = true;
+        }
+    }
+}
+
 export function readRelationship(raw) {
-    return { profiles: cleanRows(raw?.profiles,profile) };
+    const profiles = cleanRows(raw?.profiles,profile);
+    if ((raw?.resentmentScaleVersion ?? 1) < 2) profiles.forEach(migrateResentment);
+    return { resentmentScaleVersion: 2, profiles };
 }
 
 function hasQuote(original, quote) {
@@ -180,11 +212,11 @@ function externalEntries(source) {
             authority: 'external', quote: str(item.quote) || binding,
             eventId: str(item.eventId) || JSON.stringify(['reading',turnId,binding,item.phase || 'end']),
             sequence: Number.isFinite(item.sequence) ? item.sequence : item.phase === 'pre' ? -1 : Number.MAX_SAFE_INTEGER };
-        const scale = scaleOf(item.scale,'raw'), field = item.field || 'custom';
+        const field = item.field || 'custom', scale = bindingRelationshipScale(field,item.scale);
         if (typeof item.value === 'number' && field !== 'custom' && scale !== 'raw' && signedRelationship(field,item.value,scale) === null) continue;
         const fact = tag({ ...row, id: binding, key: binding });
         if (fact) incoming.push({ ...fact, record: 'fact' });
-        const reading = effect({ ...row, field: item.field || 'custom', scale: scaleOf(item.scale,'raw'), kind: 'external' });
+        const reading = effect({ ...row, field, scale, kind: 'external' });
         if (reading) incoming.push({ ...reading, record: 'effect' });
     }
     return incoming;
@@ -224,7 +256,7 @@ export function applyRelationship(previous, report = {}, source = {}) {
         for (const item of array(source.bindings)) {
             if (!str(item?.key)) continue;
             const declared = baseline({ ...item, field: item.field || 'custom', binding: item.key,
-                owner: 'external', source: item.key, scale: scaleOf(item.scale,'raw') });
+                owner: 'external', source: item.key, scale: bindingRelationshipScale(item.field,item.scale) });
             if (!declared) continue;
             const same = row => slotKey(row) === slotKey(declared);
             // A bound source owns its named metric; an unavailable reading is
@@ -486,7 +518,8 @@ export function getRelationshipView(raw, playerKey, options = {}) {
         c.turnId = row.turnId; c.evidenceSource = row.source;
         if (before !== c.value || beforeRaw !== c.rawValue || priorDirection !== c.direction) {
             changes.push({ field: c.field, label: c.label, scope: c.scope, binding: c.binding,
-                before, after: c.value, beforeRaw, afterRaw: c.rawValue, direction: row.direction || Math.sign((c.value ?? 0) - (before ?? 0)),
+                before, after: c.value, beforeRaw, afterRaw: c.rawValue, direction: before !== null && c.value !== null && c.value !== before ? Math.sign(c.value - before)
+                    : row.direction || Math.sign((c.value ?? 0) - (before ?? 0)),
                 route: row.kind, turnId: first.turnId, eventId: row.eventId, quote: row.quote, reason: row.reason,
                 speed: ['inferred','weak'].includes(row.kind) ? (row.eventSpeed ?? row.basis?.speed ?? (row.direction > 0 ? c.speedUp : c.speedDown)) : null,
                 speedSource: row.speedSource, speedQuote: row.speedQuote,

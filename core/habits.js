@@ -1,0 +1,86 @@
+// Habit evidence is stored with the character's dated notes so branch rollback and
+// card replacement use the same source history as other character observations.
+const text = value => typeof value === 'string' ? value.trim() : '';
+const regular = /习惯|惯例|惯常|惯于|历来|素有|每天|每日|每早|每到|定期|天天|从来都|从不|照例|照旧|一向|一贯|总是|总会|通常|往往|素来|向来|每(?:逢|次|回|天|日|晚|早|年|周|当|餐|隔)|逢.{1,18}(?:便|就|都)|常常|经常|久而久之|雷打不动|成了常态|例行|打卡多年|(?:睡前|醒来后|起床后|临睡前|出门前|下班后|开会前).{0,18}(?:都|总|会)|\b(?:habit(?:ual(?:ly)?)?|routinely|routine|always|usually|typically|(?:each|every)\s+\w+|used to|as usual|whenever)\b/iu;
+const tentative = /(?:打算|想要|准备|希望|试图|计划|也许|或许|如果|假如|能否|能不能|还没|尚未|未曾|从未|并未|没有|并非).{0,12}(?:形成|养成|习惯|每天|每次|总是|坚持)|(?:想|要|想要|希望|试着|试图|努力|开始练习).{0,4}养成|(?:希望|要是|如果|假如).{0,25}(?:就好了|就会|会.{0,5}吗)|\b(?:trying|hoping|planning|wants?|unlikely)\s+to\b|\b(?:not yet|never (?:formed|developed)|would like to)\b/iu;
+const denied = /(?:没(?:有)?|并无|毫无|还未|尚未|从未|不是|并非|不曾|不)(?:.{0,4}养成|.{0,3}形成|这种|这样的)?习惯|不算.{0,4}(?:习惯|惯例)|只是偶尔|偶尔才|\b(?:not (?:a |in the )?habit|no such habit|not used to|only occasionally)\b/iu;
+const singleOccasion = /今天|今晚|今日|这一次|这次|这回|此次|这一回|当晚|\b(?:today|tonight|this time|on this occasion)\b/iu;
+const lastingChange = /从此|从今|以后|今后|再也不|永[远久]|彻底|废止|取消.{0,10}(?:惯例|习惯)|改掉.{0,8}(?:习惯|惯例)|(?:习惯|惯例).{0,8}(?:取消|废止|改掉)|\b(?:for good|permanent\w*|no longer a habit|from now on)\b/iu;
+const pause = /暂停|暂缓|暂时.{0,8}(?:停|搁置|不再)|先停|中断|\b(?:suspend(?:ed)?|paus(?:e|ed)|on hold|temporarily stopped)\b/iu;
+const end = /不再|停止|取消|作废|废止|戒掉|戒了|放弃|结束|废除|改掉|改为|终止|再也不|\b(?:no longer|quit|gave up|abandoned|permanently stopped|ended|retired|dropped)\b/iu;
+const historical = /(?:以前|此前|从前|曾经|儿时|小时候|当年).{0,16}(?:习惯|总是|常常|每[天次])|\b(?:used to|formerly)\b/iu;
+const ongoing = /(?:至今|现在仍|仍然|一直到现在|直到今天|如今仍|依然|仍旧)|\b(?:still|continues to)\b/iu;
+
+export function habitDetails(row) {
+    return {
+        stage: text(row.stage),
+        habitState: ['established', 'paused', 'retired'].includes(row.habitState) ? row.habitState : 'unknown',
+        habitQuote: text(row.habitQuote),
+        habitTriggerStatus: ['matched', 'excluded'].includes(row.habitTriggerStatus) ? row.habitTriggerStatus : 'unknown',
+        habitTriggerQuote: text(row.habitTriggerQuote),
+    };
+}
+
+export function habitIdentity(note) {
+    return JSON.stringify([note.audience, note.audienceKey || '', note.audience === 'specific' ? note.target : '',
+        note.scope, note.scope === 'situation' ? note.scopeKey : '', note.condition, note.stage || '', note.domain,
+        note.trigger, note.noteKey]);
+}
+
+// The quoted passage must establish a routine or an explicit change to it.
+// A pile of separate incidents never authorizes a new standing tendency.
+function evidencedState(note) {
+    const grounded = note.habitQuote && (note.quote.includes(note.habitQuote) || note.currentQuote.includes(note.habitQuote));
+    const proof = grounded ? note.habitQuote : note.quote;
+    if (note.habitState !== 'unknown' && !grounded) return '';
+    const surrounding = note.quote.split(/[。！？.!?；;\n]/u).find(sentence => sentence.includes(proof)) || proof;
+    if (tentative.test(surrounding)) return '';
+    if (note.habitState === 'retired') {
+        return end.test(proof) && (!singleOccasion.test(surrounding) || lastingChange.test(surrounding)) ? 'retired' : '';
+    }
+    if (note.habitState === 'paused') return pause.test(proof) && !singleOccasion.test(surrounding) ? 'paused' : '';
+    if (note.habitState === 'established' || !note.turnId || note.legacyHabit) {
+        if (denied.test(surrounding) || (historical.test(surrounding) && !ongoing.test(surrounding))) return '';
+        if (regular.test(proof) && !pause.test(proof) && !end.test(proof)) return 'established';
+    }
+    return '';
+}
+
+// A saved fixed-facet habit lacks an independent, stable trait measurement.
+// Preserve its original wording and scope without inventing a recurring action.
+export function legacyHabitNote(row, fromStory) {
+    if (row?.mode !== 'habit' || row.evidenceType !== 'personality' || !text(row.quote)) return null;
+    return { ...row, type: 'habit', legacyHabit: true, meaning: row.quote, noteKey: text(row.noteKey) || row.quote,
+        source: fromStory ? 'story' : row.source, turnId: fromStory ? row.turnId : '',
+        kind: 'observe', current: fromStory, currentQuote: text(row.currentQuote) || row.quote };
+}
+
+export function collectHabitRecords(notes, playerKey) {
+    const grouped = new Map();
+    const evidence = new Set();
+    // A fresh card reading may have been appended after story rows in storage.
+    // Its definition precedes the dated changes in the current branch.
+    const habits = notes.filter(n => n.type === 'habit' && (n.audience === 'shared' || (playerKey && n.audienceKey === playerKey)));
+    const floor = n => Number(/^m(\d+)-s/.exec(n.turnId)?.[1] ?? Infinity);
+    const story = habits.filter(n => n.turnId).sort((a, b) => floor(a) - floor(b));
+    for (const note of [...habits.filter(n => !n.turnId), ...story]) {
+        const id = habitIdentity(note);
+        const evidenceId = JSON.stringify([id, note.source, note.turnId, note.eventId, note.quote, note.habitState, note.habitTriggerStatus]);
+        if (evidence.has(evidenceId)) continue;
+        evidence.add(evidenceId);
+        let record = grouped.get(id);
+        if (!record) {
+            record = { ...note, id, status: 'observed', evidenceCount: 0, lastOpportunity: null };
+            grouped.set(id, record);
+        }
+        record.evidenceCount++;
+        const state = evidencedState(note);
+        if (state) Object.assign(record, note, {status: state});
+        if (note.turnId && note.habitTriggerStatus !== 'unknown' && note.habitTriggerQuote && note.currentQuote.includes(note.habitTriggerQuote)) {
+            if (record.lastOpportunity?.turnId === note.turnId && record.lastOpportunity.status === 'excluded') continue;
+            record.lastOpportunity = { turnId: note.turnId, status: note.habitTriggerStatus,
+                quote: note.habitTriggerQuote, eventId: note.eventId, reason: note.reason };
+        }
+    }
+    return [...grouped.values()];
+}

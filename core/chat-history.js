@@ -1,3 +1,4 @@
+import { remapAffectHistory } from './affect-history.js';
 import { remapRelationship } from './relationship.js';
 
 // The host reports only the new length. Message objects that survived a deletion
@@ -66,6 +67,23 @@ export function prunePersonalityTurns(state, obsoleteIds) {
     remapPersonalityHistory(state, (id) => obsoleteIds.has(id) ? null : id);
 }
 
+export function updatePersonalityMinutes(state, turnId, minutes) {
+    const row = state.personalityTimeline.find(r => r.turnId === turnId);
+    if (!row) return;
+    const delta = minutes - row.minutes;
+    row.minutes = minutes;
+    if (!delta) return;
+    const later = new Set(state.personalityTimeline.slice(state.personalityTimeline.indexOf(row) + 1).map(r => r.turnId));
+    for (const group of [state.characters, ...state.snapshots.map(s => s.characters)]) {
+        for (const c of Object.values(group || {})) {
+            for (const key of ['notes', 'observations']) for (const item of c.personality?.[key] || []) {
+                if (!later.has(item.turnId)) continue;
+                for (const field of ['storyMinutes','earliestMinute']) if (Number.isFinite(item[field])) item[field] = Math.max(0, item[field] + delta);
+            }
+        }
+    }
+}
+
 export function reindexChatHistory(state, start, count) {
     function messageIndex(index) {
         if (!Number.isInteger(index) || index < start) return index;
@@ -79,6 +97,11 @@ export function reindexChatHistory(state, start, count) {
         // Retain the event as history, outside all current message namespaces.
         return index < 0 ? `deleted-${state.revision}-${value}` : `m${index}${match[2]}`;
     }
+
+    if (state.deferredAffectTurns) state.deferredAffectTurns = state.deferredAffectTurns.flatMap(row => {
+        const id = turnId(row.turnId);
+        return id.startsWith('deleted-') ? [] : [{ ...row, turnId:id }];
+    });
 
     remapPersonalityHistory(state, (value) => {
         const id = turnId(value);
@@ -126,5 +149,6 @@ export function reindexChatHistory(state, start, count) {
         }
         if (entry.filterReport) entry.filterReport.firstContextMessageIndex = messageIndex(entry.filterReport.firstContextMessageIndex);
     }
+    remapAffectHistory(state, turnId);
     state.revision += 1;
 }

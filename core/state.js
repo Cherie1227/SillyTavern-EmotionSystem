@@ -340,6 +340,13 @@ export function ensureChatState(raw) {
     if (!raw || typeof raw !== 'object') return base;
     base.revision = Math.max(0, Math.floor(clamp(raw.revision ?? 0, 0, Number.MAX_SAFE_INTEGER)));
     base.processedTurns = stringArray(raw.processedTurns, 100);
+    const history = raw.affectHistory;
+    if (history?.base && typeof history.base === 'object' && Array.isArray(history.rows)) {
+        base.affectHistory = { frames: clone(history.frames || {}), base: clone(history.base), rows: clone(history.rows.filter(r =>
+            typeof r?.turnId === 'string' && r.options && (r.pending === true || Array.isArray(r.appraisal?.characters)))) };
+    }
+    if (Array.isArray(raw.deferredAffectTurns)) base.deferredAffectTurns = raw.deferredAffectTurns
+        .filter(row => typeof row?.turnId === 'string' && typeof row?.playerKey === 'string').map(row => ({ ...row }));
     if (Array.isArray(raw.personalityTimeline)) {
         base.personalityTimeline = raw.personalityTimeline.filter((row) => row && typeof row.turnId === 'string').map((row) => ({
             turnId: row.turnId, playerKey: typeof row.playerKey === 'string' ? row.playerKey : '',

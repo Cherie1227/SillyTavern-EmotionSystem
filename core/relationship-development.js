@@ -1,4 +1,4 @@
-// Numeric direction is always chart direction. More resentment moves toward −100.
+// Direction refers to the displayed axis. Author and host readings keep their original units.
 export const relationshipFields = Object.freeze({
     liking: '好感', trust: '信任', care: '长期牵挂', romance: '恋慕', resentment: '怨恨',
 });
@@ -6,15 +6,32 @@ const gradeIndex = { light: 0, meaningful: 1, major: 2, decisive: 3 };
 const bipolar = field => field === 'liking' || field === 'trust';
 
 export function relationshipBounds(field) {
-    return bipolar(field) ? [-100, 100] : field === 'resentment' ? [-100, 0] : [0, 100];
+    return bipolar(field) ? [-100, 100] : [0, 100];
+}
+
+// Older host bindings named “signed” used −100 for maximum resentment.
+// A new positive host scale must be declared, even when the current reading is zero.
+export function bindingRelationshipScale(field, scale) {
+    if (field === 'resentment' && (scale === 'signed' || scale === 'negative100')) return 'negative100';
+    if (field === 'resentment' && scale === 'intensity100') return 'intensity100';
+    if (scale === 'signed') return 'signed';
+    if (scale === 'legacy_50_neutral' || scale === 'center50') return 'center50';
+    return 'raw';
 }
 
 export function signedRelationship(field, raw, scale) {
     if (field === 'custom' || !Number.isFinite(raw)) return null;
     if (scale === 'center50') return bipolar(field) && raw >= 0 && raw <= 100 ? 2 * raw - 100 : null;
-    if (scale !== 'signed') return null;
+    if (scale === 'negative100') return field === 'resentment' && raw >= -100 && raw <= 0 ? Math.abs(raw) : null;
+    if (scale !== 'signed' && !(field === 'resentment' && scale === 'intensity100')) return null;
     const [lo, hi] = relationshipBounds(field);
     return raw >= lo && raw <= hi ? raw : null;
+}
+
+function toSourceValue(value, scale) {
+    if (scale === 'center50') return (value + 100) / 2;
+    if (scale === 'negative100' && value !== 0) return -value;
+    return value;
 }
 
 const stages = {
@@ -42,9 +59,7 @@ function targetFor(field, direction, index, isDaily, depth) {
         return Math.max(lo, Math.min(hi, direction * magnitude));
     }
     if (bipolar(field)) return direction * [30,60,90,100][index];
-    const polarity = field === 'resentment' ? -1 : 1;
-    const magnitudes = direction === polarity ? [65,80,95,100] : [35,20,5,0];
-    return polarity * magnitudes[index];
+    return (direction > 0 ? [65,80,95,100] : [35,20,5,0])[index];
 }
 
 export function estimatedRelationship(row, cell, daily, novelty) {
@@ -75,15 +90,15 @@ export function developRelationship(cell, row, history) {
             if (Number.isFinite(min)) raw = Math.max(min, raw);
             if (Number.isFinite(max)) raw = Math.min(max, raw);
             if (cell.scale === 'center50') raw = Math.max(0, Math.min(100,raw));
-            if (cell.scale === 'signed' && cell.field !== 'custom') {
-                const [lo, hi] = relationshipBounds(cell.field);
+            if (['signed', 'negative100', 'intensity100'].includes(cell.scale) && cell.field !== 'custom') {
+                const [lo, hi] = cell.scale === 'negative100' ? [-100, 0] : relationshipBounds(cell.field);
                 raw = Math.max(lo, Math.min(hi,raw));
             }
         }
-        if (row.kind === 'absolute' && cell.owner === 'generic' && cell.scale === 'center50') {
+        if (row.kind === 'absolute' && cell.owner === 'generic' && cell.scale !== 'raw') {
             const signed = signedRelationship(cell.field,raw,row.scale || 'signed');
             if (signed === null) return;
-            raw = (signed + 100) / 2;
+            raw = toSourceValue(signed,cell.scale);
         }
         const next = signedRelationship(cell.field,raw,cell.scale);
         if (!Number.isFinite(raw) || (cell.scale !== 'raw' && cell.field !== 'custom' && next === null)) return;
@@ -142,7 +157,7 @@ export function developRelationship(cell, row, history) {
     }
     if (cell.value !== null) {
         cell.rangeMin = cell.rangeMax = null;
-        cell.rawValue = cell.scale === 'center50' ? (cell.value + 100) / 2 : cell.value;
+        cell.rawValue = toSourceValue(cell.value,cell.scale);
     }
 }
 

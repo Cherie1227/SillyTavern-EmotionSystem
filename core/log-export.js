@@ -22,6 +22,7 @@ function compactSettings(settings, activeProfile) {
     return {
         enabled: settings.enabled === true,
         injectionEnabled: settings.injectionEnabled === true,
+        injectHabits: settings.injectHabits !== false,
         trackNarrativeNpcs: settings.trackNarrativeNpcs === true,
         historyLength: settings.historyLength,
         maxUpdatedCharacters: settings.maxUpdatedCharacters,

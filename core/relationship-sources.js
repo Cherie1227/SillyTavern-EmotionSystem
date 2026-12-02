@@ -1,7 +1,7 @@
 // External values keep their original units. A binding grants access to one
 // named scalar for one actor/player pair, never to a preset or variable dump.
 const kinds = new Set(['status', 'local', 'global']);
-const scales = new Set(['native', 'signed', 'legacy_50_neutral']);
+const scales = new Set(['native', 'signed', 'legacy_50_neutral', 'intensity100', 'negative100']);
 const fields = new Set(['liking', 'trust', 'care', 'romance', 'resentment']);
 const builtins = new Set(['main', 'nsfw', 'jailbreak', 'worldInfoBefore', 'worldInfoAfter', 'charDescription',
     'charPersonality', 'scenario', 'personaDescription', 'dialogueExamples', 'chatHistory', 'enhanceDefinitions']);
@@ -30,6 +30,7 @@ export function readRelationshipBindings(value = []) {
         keys.add(identity);
         const field = trim(raw.field), scope = trim(raw.scope), scale = trim(raw.scale) || 'native';
         if ((field && !fields.has(field)) || !scales.has(scale)) bad('关系字段或量表无法识别。');
+        if (['negative100', 'intensity100'].includes(scale) && field !== 'resentment') bad('此强度刻度仅适用于怨恨。');
         if (scale === 'legacy_50_neutral' && !['liking', 'trust'].includes(field)) bad('50 中立的原量表仅映射到好感或信任。');
         const row = { key, kind, actor, playerKey, field, scope, scale };
         const byTag = kind === 'status';

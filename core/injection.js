@@ -1,4 +1,6 @@
 import { EMOTION_BY_ID } from './constants.js';
+import { getHabitRecords } from './personality.js';
+import { selectCurrentHabits } from './habit-injection.js';
 import { getRelationshipView } from './relationship.js';
 import { currentRelationshipView, relationshipDecision } from './relationship-decision.js';
 import { getDriveId, getMotivationView } from './motivation.js';
@@ -90,13 +92,19 @@ function rankMotivations(slots, foreground) {
         || (b.item.strength || 0) - (a.item.strength || 0));
 }
 
-function relationshipEntries(character, scene, slots, options) {
+function relationshipViewForInjection(character, options) {
     const playerKey = options.playerKey;
-    if (!playerKey || !character.relationship?.profiles.some(p => p.playerKey === playerKey)) return { rows: [], diagnostics: [] };
+    if (!playerKey || !character.relationship?.profiles.some(p => p.playerKey === playerKey)) return null;
     const source = options.relationshipSources?.(character.characterId);
     const prior = options.relationshipLastSources?.(character.characterId);
-    const view = currentRelationshipView(getRelationshipView(character.relationship, playerKey), source, character.characterId, playerKey, prior,
+    return currentRelationshipView(getRelationshipView(character.relationship, playerKey), source, character.characterId, playerKey, prior,
         { characterName: character.characterName, playerName: options.playerName, playerAliases: options.playerAliases });
+}
+
+function relationshipEntries(character, scene, slots, options) {
+    const playerKey = options.playerKey;
+    const view = relationshipViewForInjection(character, options);
+    if (!view) return { rows: [], diagnostics: [], view };
     const { entries, diagnostics } = relationshipDecision(view, character, slots, options);
     const rows = entries.map(entry => ({ kind: 'author', type: entry.kind, action: entry.action, text: entry.text, goalId: entry.goalId, targetGoal: entry.targetGoal,
         due: entry.kind === '作者触发' ? 2 : 0, actionGuide: entry.kind === '作者触发',
@@ -129,7 +137,7 @@ function relationshipEntries(character, scene, slots, options) {
             if (typeof item.value === 'string' && item.value) add('关系身份', item.label, '', item.value);
         }
     }
-    return { rows, diagnostics };
+    return { rows, diagnostics, view };
 }
 
 function intimacyElement(drive, contents = '') {
@@ -232,8 +240,23 @@ function characterBlock(character, maxEmotions, maxDesires, scene, options) {
     const applicable = relation.rows.filter(row => !row.goalId || selectedGoals.has(row.goalId) || row.type === '作者触发');
     const entries = [...emotions, ...motives, ...applicable];
     if (load) entries.push({ xml: field('身心状态', load) });
+    const context = options.habitContext;
+    const canCheckHabits = canDecide || (context?.isUser && character.characterKind !== 'user' &&
+        (context.directCharacterId === character.characterId || context.text?.includes(character.characterName)));
+    let hasCurrentHabit = false;
+    if (canCheckHabits && options.injectHabits !== false && context?.text) {
+        const records = getHabitRecords(character.personality, options.playerKey);
+        const view = !canDecide && records.length ? relationshipViewForInjection(character, options) : relation.view;
+        for (const habit of selectCurrentHabits(records, character, context, scene, view, options)) {
+            hasCurrentHabit = true;
+            const target = habit.target || (habit.audience === 'user' ? options.playerName : '');
+            const attrs = attributes({ 对象: target, 情境: habit.condition || habit.trigger });
+            entries.push({ kind: 'habit', habitId: habit.id, meaning: habit.meaning, target,
+                xml: `<习惯${attrs}>${xmlValue(habit.meaning)}</习惯>` });
+        }
+    }
     const peak = Math.max(0, ...emotions.map((row) => row.weight), ...slots.map((slot) => slot.weight));
-    return { character, allEmotions, entries, inFocus, foreground, peak, relationshipDiagnostics: relation.diagnostics,
+    return { character, allEmotions, entries, inFocus, foreground: foreground || hasCurrentHabit, peak, relationshipDiagnostics: relation.diagnostics,
         due: Math.max(0, ...motives.map(entry => entry.due), ...applicable.map(row => row.due || 0)) };
 }
 
@@ -276,6 +299,8 @@ function characterPreview(block, emitted, mode, limits) {
         })),
         includedDrives: rows.flatMap((row) => row.kind === 'drive' ? [driveMeta(character, row.item, row)]
             : (row.linked || []).map((drive) => driveMeta(character, drive, row))),
+        ...(rows.some(row => row.kind === 'habit') ? { includedHabits: rows.filter(row => row.kind === 'habit')
+            .map(({ habitId, meaning, target }) => ({ habitId, meaning, target })) } : {}),
         ...(rows.some(row => row.kind === 'relationship') ? { includedRelationship: rows.filter(row => row.kind === 'relationship')
             .map(({ type, label, scope, value }) => ({ type, label, scope, value })) } : {}),
         ...(block.relationshipDiagnostics?.length ? { relationshipDiagnostics: block.relationshipDiagnostics,
@@ -328,7 +353,7 @@ export function buildInjectionPlan(rawState, options = {}) {
     const turnId = currentTurn === settledTurn ? settledTurn : '';
     const events = turnId ? state.eventLog.filter((entry) => entry?.turnId === turnId && entry.eventId) : [];
     const scene = {
-        events, turnId, explicitPresence: options.latestNarrativeTurnId !== undefined, speakers: new Set(options.currentSpeakerNames || []), relevantIds: new Set(options.relevantCharacterIds || []),
+        events, turnId, latestTurnId: currentTurn, explicitPresence: options.latestNarrativeTurnId !== undefined, speakers: new Set(options.currentSpeakerNames || []), relevantIds: new Set(options.relevantCharacterIds || []),
         appraised: new Set(events.map((entry) => entry.characterId)),
     };
     const maxCharacters = Math.max(0, Number(options.maxCharacters ?? 3));

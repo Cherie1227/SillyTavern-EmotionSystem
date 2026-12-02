@@ -1,11 +1,12 @@
 export const STORAGE_KEY = 'emotion_system_v1';
 export const SCHEMA_VERSION = 2;
-export const EXTENSION_VERSION = '0.6.0';
+export const EXTENSION_VERSION = '0.6.1';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
     relationshipAutoAnalysis: true,
     injectionEnabled: true,
+    injectHabits: true,
     trackNarrativeNpcs: true,
     historyLength: 12,
     maxUpdatedCharacters: 4,
