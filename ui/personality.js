@@ -248,18 +248,20 @@ function commitmentClues(state, characterId, player) {
     const goals = state.characters?.[characterId]?.desires || {};
     const clues = new Map();
     for (const log of [...(state.eventLog || [])].reverse()) {
-        if (log.characterId !== characterId || !log.eventId || !belongsToPlayer(log.turnId)) continue;
-        for (const change of log.desireChanges || []) {
-            if (!change.evidenceId || !Array.isArray(change.eventTypes) || !change.eventTypes.includes('commitment')) continue;
+        if (log?.characterId !== characterId || !log.eventId || !belongsToPlayer(log.turnId)
+            || !Array.isArray(log.desireChanges) || !Array.isArray(log.facts)) continue;
+        for (const change of log.desireChanges) {
+            if (!change?.evidenceId || !Array.isArray(change.eventTypes) || !change.eventTypes.includes('commitment')) continue;
             const goal = goals[change.desireId];
-            if (!goal?.target || (goal.target === '{{user}}' ? !belongsToPlayer(goal.createdTurn) : !names.has(goal.target))) continue;
-            const facts = (log.facts || []).filter(f => f.evidenceId === change.evidenceId);
+            if (!goal?.target || !belongsToPlayer(goal.createdTurn)) continue;
+            if (goal.target !== '{{user}}' && !names.has(goal.target)) continue;
+            const facts = log.facts.filter(f => f?.evidenceId === change.evidenceId);
             const fact = facts.length === 1 ? facts[0] : null;
-            if (fact?.type !== 'present' || !fact.reactionQuote?.trim()) continue;
+            if (fact?.type !== 'present' || typeof fact.reactionQuote !== 'string' || !fact.reactionQuote.trim()) continue;
             const id = JSON.stringify([log.turnId, log.eventId, change.desireId]);
             if (!clues.has(id)) clues.set(id, { id, turnId: log.turnId, title: change.label || goal.label, quotes: new Set() });
             const quotes = clues.get(id).quotes;
-            if (fact.anchorQuote?.trim()) quotes.add(fact.anchorQuote);
+            if (typeof fact.anchorQuote === 'string' && fact.anchorQuote.trim()) quotes.add(fact.anchorQuote);
             quotes.add(fact.reactionQuote);
         }
     }
