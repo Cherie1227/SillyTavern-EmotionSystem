@@ -7,7 +7,7 @@
                 <h2 id="emotion-system-floating-title">角色状态面板</h2>
             </div>
         </div>
-        <span class="es-shell-version">v0.4.3</span>
+        <span class="es-shell-version">v0.4.4</span>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
     <div class="emotion-system-floating-body">
@@ -203,6 +203,25 @@
             </div>
             <section id="emotion-system-io-page" class="es-io-subpage" role="region" aria-labelledby="emotion-system-io-tab-records">
                 <div class="emotion-system-page-heading"><div><h3>收发记录</h3><p>此会话保留最近 20 次 API 请求，切换聊天或刷新后清除。生成前注入随聊天保存。</p></div></div>
+                <details id="emotion-system-wb-config" class="emotion-system-card es-settings-disclosure">
+                    <summary>判定输入 · 世界书来源</summary>
+                    <div class="es-settings-content">
+                        <div class="es-wb-controls">
+                            <label>读取范围<select id="emotion-system-wb-mode"><option value="follow">跟随酒馆本轮激活</option><option value="manual">手动选择书籍</option></select></label>
+                            <label>Anima 历史记忆<select id="emotion-system-wb-anima"><option value="background">作为历史背景</option><option value="ignore">忽略</option></select></label>
+                        </div>
+                        <p class="emotion-system-card-note" id="emotion-system-wb-scope-note"></p>
+                        <div class="es-wb-controls">
+                            <label>搜索书名<input id="emotion-system-wb-search" type="search" placeholder="输入书名" autocomplete="off"></label>
+                            <label>显示书籍<select id="emotion-system-wb-scope"><option value="all">全部已导入</option><option value="related">当前聊天关联</option></select></label>
+                        </div>
+                        <div class="emotion-system-inline-buttons"><button id="emotion-system-wb-refresh" class="menu_button" type="button">同步世界书目录</button><span id="emotion-system-wb-count"></span></div>
+                        <p id="emotion-system-wb-status" class="emotion-system-api-status" role="status"></p>
+                        <div id="emotion-system-wb-books" class="es-wb-books"></div>
+                        <details id="emotion-system-wb-pin-box" class="es-wb-actual" hidden><summary>已固定条目</summary><div id="emotion-system-wb-pins"></div></details>
+                        <details class="es-wb-actual"><summary>最近判定的世界书来源</summary><div id="emotion-system-wb-latest"></div></details>
+                    </div>
+                </details>
                 <div class="es-io-filters">
                     <label>请求类型<select id="emotion-system-io-kind"><option value="all">全部类型</option><option value="emotion">情绪与欲望</option><option value="personality-baseline">人格基线</option><option value="personality-observation">人格观察</option><option value="generation-injection">生成前注入</option><option value="connection-test">连接测试</option><option value="model-list">模型列表</option></select></label>
                     <label>状态<select id="emotion-system-io-state"><option value="all">全部状态</option><option value="error">错误</option><option value="pending">等待返回</option><option value="received">已完成</option></select></label>
@@ -257,7 +276,7 @@
                         <label for="emotion-system-depth">注入深度<input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" /></label>
                         <label for="emotion-system-max-characters">自动注入角色上限<input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" /></label>
                         <label for="emotion-system-max-emotions">每角色注入情绪上限<input id="emotion-system-max-emotions" data-setting="maxInjectedEmotions" type="number" min="1" max="29" step="1" /><small>不是更新上限；全部实际情绪变化仍会保存</small></label>
-                        <label for="emotion-system-max-desires">每角色注入欲望上限<input id="emotion-system-max-desires" data-setting="maxInjectedDesires" type="number" min="1" max="3" step="1" /><small>不是更新上限；只自动注入活跃目标</small></label>
+                        <label for="emotion-system-max-desires">每角色普通欲望上限<input id="emotion-system-max-desires" data-setting="maxInjectedDesires" type="number" min="1" max="3" step="1" /><small>前景角色的满分待决项全部保留，普通项另按此数选取</small></label>
                     </div>
                 </div></details>
             </section>
