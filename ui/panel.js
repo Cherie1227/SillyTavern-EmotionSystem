@@ -7,6 +7,7 @@ import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } fr
 
 import { byId, make, text } from './elements.js';
 import { createPersonalityPage } from './personality.js';
+import { createWorldbookPage } from './worldbook.js';
 import { createEmotionPage } from './emotion-page.js';
 import { createDesirePage } from './desire-page.js';
 import { copyPanelText, createIoPage } from './io.js';
@@ -67,6 +68,9 @@ export function createEmotionPanelController({
     onSyncRoster,
     onCharacterTrackingChange,
     onImportWorldCharacter,
+    getWorldbookSources,
+    getWorldbookRows,
+    onWorldbookPreferencesChange,
     getBackups,
     onExportBackup,
     onImportBackup,
@@ -92,13 +96,17 @@ export function createEmotionPanelController({
         selectCharacter: (id) => { selectedCharacterId = id; },
     });
     const io = createIoPage(getIORecords);
+    const worldbook = createWorldbookPage({ getWorldbookSources, getWorldbookRows, onWorldbookPreferencesChange });
 
     function renderPersonality() {
         if (currentTab === 'personality' && !root()?.hidden) personality.render(selectedCharacterId);
     }
 
     function renderIO() {
-        if (currentTab === 'injection' && ioSection === 'records' && !root()?.hidden) io.render();
+        if (currentTab === 'injection' && ioSection === 'records' && !root()?.hidden) {
+            io.render();
+            if (worldbook.isOpen()) worldbook.observe(getIORecords?.() || []);
+        }
     }
 
     function root() {
@@ -510,11 +518,17 @@ export function createEmotionPanelController({
             for (const reaction of character.includedImmediateEmotions || []) {
                 item.append(make('small', '', `即时情绪：${EMOTION_BY_ID[reaction.emotionId]?.label || reaction.emotionId} ${Math.round(reaction.value)}`));
             }
-            item.append(make('small', '', `欲望：${character.includedDesires.map((desire) => `${desire.label}（执着 ${desire.strength}／当前迫切 ${round(desire.urgency)}／冲动 ${round(desire.impulse)}／受挫 ${desire.frustration}）`).join('、') || '无'}`));
+            for (const desire of character.includedDesires) {
+                const timing = desire.decisionWindow ? ` · ${desire.decisionWindow}` : '';
+                const count = desire.fullIntensityDecision ? ' · 满分项单列' : '';
+                item.append(make('small', '', `欲望：${desire.label}（执着 ${desire.strength}／当前迫切 ${round(desire.urgency)}／冲动 ${round(desire.impulse)}／受挫 ${desire.frustration}）${timing}${count}`));
+            }
             for (const drive of character.includedDrives || []) {
                 const target = drive.target ? `（${drive.target}）` : '';
                 const values = drive.rule === 'inactive' ? Math.round(drive.value) : `当前迫切 ${round(drive.urgency)}／冲动 ${round(drive.impulse)}`;
-                item.append(make('small', '', `${drive.label}${target} · ${values}${drive.ruleLabel && drive.rule !== 'inactive' ? ' · ' + drive.ruleLabel : ''}`));
+                const timing = drive.goalRef ? ' · 并入所属目标' : drive.decisionWindow ? ' · ' + drive.decisionWindow : '';
+                const count = !drive.goalRef && drive.fullIntensityDecision ? ' · 满分项单列' : '';
+                item.append(make('small', '', `${drive.label}${target} · ${values}${timing}${count}`));
             }
             for (const emotion of character.excludedEmotions) {
                 item.append(make('small', '', `排除情绪：${emotion.label} ${emotion.value}——${emotion.reason}`));
@@ -999,6 +1013,7 @@ export function createEmotionPanelController({
         personality.bind();
         desirePage.bind();
         io.bind();
+        worldbook.bind();
         byId('emotion-system-io-tab-records')?.addEventListener('click', () => showIoSection('records'));
         byId('emotion-system-io-tab-injection')?.addEventListener('click', () => showIoSection('injection'));
         byId('emotion-system-desire-character')?.addEventListener('change', (event) => {
@@ -1309,6 +1324,7 @@ export function createEmotionPanelController({
             personality.reset();
             desirePage.reset();
             io.reset();
+            worldbook.reset();
             const search = byId('emotion-system-roster-search');
             if (search) search.value = '';
             for (const id of ['source', 'tracking']) {

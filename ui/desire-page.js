@@ -10,8 +10,8 @@ const driveNames = { impulse: '即时欲求', sexualUrge: '当下性欲', attrac
 const explanatoryText = {
     '执着': '这个目标对角色有多重要',
     '基础迫切': '由期限、机会及剧情进展带来的急切程度',
-    '当前迫切': '计入当前情绪影响后的迫切程度',
-    '冲动': '此刻马上作出反应的倾向',
+    '当前迫切': '计入相关情绪后，这个目标最迟何时需要作出决定',
+    '冲动': '此刻马上作出反应的倾向。超过 80 可单独触发眼前的一次决定',
     '受挫': '目标实际受到的阻碍',
 };
 
@@ -69,7 +69,7 @@ function responseInfo(body, view, otherCause) {
     body.append(note);
     addFacts(body, [
         ['行动机会', opportunity[view.opportunity]],
-        ['本轮回应', response[view.response]],
+        ['最近回应', response[view.response]],
         ['回应依据', view.responseCause],
         ['动机依据', view.cause !== view.responseCause && view.cause !== otherCause ? view.cause : ''],
     ]);
