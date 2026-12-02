@@ -1,0 +1,251 @@
+/* The shore is a shared backdrop behind the entire panel, including the scroll panes.
+   Two independently moving alpha textures give the crest and wash different timing. */
+#emotion-system-floating-panel {
+    --es-type-size: 14px;
+    --es-reading-font: "DM Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --es-serif: var(--es-reading-font);
+    --es-bg: rgb(13 22 38 / 70%);
+    --es-panel: rgb(13 24 42 / 58%);
+    --es-border: rgb(179 203 222 / 22%);
+    --es-line: rgb(179 203 222 / 17%);
+    --es-heading: #f3eee6;
+    --es-text: #e7edf3;
+    --es-muted: #beccda;
+    --es-subtle: #abbfce;
+    --es-accent: #b5dbed;
+    --tide-glass: rgb(12 22 40 / 38%);
+    --tide-chrome: rgb(14 24 42 / 43%);
+    --tide-chrome-edge: rgb(36 51 70 / 31%);
+    --tide-track: rgb(160 182 204 / 21%);
+    font-family: var(--es-reading-font);
+    font-size: var(--es-type-size);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    border: 1px solid var(--es-border);
+    background: linear-gradient(116deg, rgb(13 23 42 / 87%), rgb(13 20 36 / 84%) 64%, rgb(16 24 40 / 80%));
+}
+#emotion-system-floating-panel[data-tide-light] {
+    --es-bg: rgb(225 245 247 / 86%);
+    --es-panel: rgb(251 255 255 / 52%);
+    --es-line: rgb(47 99 115 / 18%);
+    --es-border: rgb(51 102 116 / 25%);
+    --es-text: #1c3944;
+    --es-heading: #14323f;
+    --es-muted: #365760;
+    --es-subtle: #45606a;
+    --es-accent: #25677a;
+    --es-glass-ink: #2b646d;
+    --es-glass-paper: #825c49;
+    --tide-glass: rgb(237 252 251 / 28%);
+    --tide-chrome: rgb(250 255 255 / 60%);
+    --tide-chrome-edge: rgb(221 243 247 / 44%);
+    --tide-track: rgb(53 95 113 / 19%);
+    background: linear-gradient(124deg, rgb(223 246 245 / 88%), rgb(237 248 251 / 90%) 65%, rgb(220 239 247 / 86%));
+}
+@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
+    #emotion-system-floating-panel[data-tide-light] {
+        -webkit-backdrop-filter: blur(8px) saturate(1.1);
+        backdrop-filter: blur(8px) saturate(1.1);
+        background: linear-gradient(124deg, rgb(223 246 245 / 75%), rgb(237 248 251 / 79%) 65%, rgb(220 239 247 / 74%));
+    }
+}
+#emotion-system-floating-panel[data-tide-font="serif"] { --es-reading-font: "Songti SC", "Noto Serif CJK SC", "Noto Serif SC", "SimSun", serif; }
+#emotion-system-floating-panel[data-tide-font="host"] { --es-reading-font: var(--mainFontFamily, system-ui), sans-serif; }
+#emotion-system-floating-panel[data-tide-font="custom"] { --es-reading-font: var(--es-custom-font, system-ui), "PingFang SC", sans-serif; }
+#emotion-system-floating-panel :is(button, select, textarea, input, .emotion-system-profile) { font-family: var(--es-reading-font); }
+#emotion-system-floating-panel .es-shoreline {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    isolation: isolate;
+    overflow: hidden;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse at 5% 42%, #215c773b, transparent 56%),
+        radial-gradient(ellipse at 24% 100%, #645a932b, transparent 46%);
+}
+#emotion-system-floating-panel .es-shoreline::before,
+#emotion-system-floating-panel .es-shoreline::after {
+    content: "";
+    position: absolute;
+    inset: -5% -5% -5% -7%;
+    background: url('./tideline.webp') 0 51% / 100% 106% no-repeat;
+    transform-origin: 0 52%;
+    animation: es-tide-rise 8.5s ease-in-out infinite alternate;
+}
+#emotion-system-floating-panel .es-shoreline::after {
+    background-image: url('./seafoam.webp');
+    opacity: .62;
+    animation: es-breaker 6.4s ease-in-out infinite alternate;
+}
+#emotion-system-floating-panel[data-tide-light] .es-shoreline {
+    background: radial-gradient(ellipse at 0 52%, rgb(77 172 178 / 17%), transparent 63%);
+}
+#emotion-system-floating-panel[data-tide-light] .es-shoreline::before {
+    filter: saturate(.8) brightness(1.75);
+    opacity: .33;
+}
+@keyframes es-tide-rise {
+    from { transform: translate(-1.3%, -1%) scaleX(.94); }
+    to { transform: translate(1.2%, 1.4%) scaleX(1.045); }
+}
+@keyframes es-breaker {
+    from { transform: translate(-1%, .6%) scaleX(.94); opacity: .23; }
+    to { transform: translate(1.6%, -1.3%) scaleX(1.06); opacity: .82; }
+}
+#emotion-system-floating-panel .emotion-system-floating-header,
+#emotion-system-floating-panel .emotion-system-tabs,
+#emotion-system-floating-panel .es-statusbar,
+#emotion-system-floating-panel[data-tide-light] :is(.emotion-system-floating-header, .emotion-system-tabs, .es-statusbar) {
+    border-color: var(--es-line);
+    background: linear-gradient(110deg, var(--tide-chrome), var(--tide-chrome-edge));
+}
+#emotion-system-floating-panel :is(.emotion-system-floating-header, .emotion-system-floating-body)::before,
+#emotion-system-floating-panel .emotion-system-floating-header::after { display: none; }
+#emotion-system-floating-panel .emotion-system-page,
+#emotion-system-floating-panel[data-tide-light] .emotion-system-page { background: transparent; }
+#emotion-system-floating-panel .emotion-system-floating-header h2 {
+    font: 620 1.32em/1.28 var(--es-reading-font);
+    letter-spacing: .035em;
+}
+#emotion-system-floating-panel .emotion-system-page-heading h3 {
+    font: 620 1.2em/1.4 var(--es-reading-font);
+    letter-spacing: .01em;
+}
+#emotion-system-floating-panel .emotion-system-eyebrow { font-size: .75em; letter-spacing: .1em; }
+#emotion-system-floating-panel .emotion-system-card,
+#emotion-system-floating-panel[data-tide-light] .emotion-system-card,
+#emotion-system-floating-panel :is(.es-aff-card, .es-rel-field, .es-wants-section, .es-wants-fold),
+#emotion-system-floating-panel #emotion-system-desire-page :is(.es-wants-section, .es-wants-fold, .es-wants-card),
+#emotion-system-floating-panel .emotion-system-card.es-record-panel {
+    border-color: var(--es-border);
+    background: linear-gradient(135deg, var(--es-panel), var(--tide-glass));
+    box-shadow: inset 0 1px 0 rgb(244 251 255 / 5%);
+}
+#emotion-system-floating-panel :is(.emotion-system-profile, .emotion-system-state, .emotion-system-injection-text),
+#emotion-system-floating-panel[data-tide-light] :is(.emotion-system-profile, .emotion-system-state, .emotion-system-injection-text) {
+    background: var(--es-panel);
+    color: var(--es-text);
+}
+#emotion-system-floating-panel .emotion-system-tab[aria-selected="true"],
+#emotion-system-floating-panel[data-tide-light] .emotion-system-tab[aria-selected="true"] {
+    color: var(--es-heading); border-color: var(--es-border);
+    background: color-mix(in srgb, var(--es-accent) 15%, transparent);
+    box-shadow: inset 0 -2px color-mix(in srgb, var(--es-accent) 82%, transparent);
+}
+#emotion-system-floating-panel .emotion-system-tab > span { font-size: .92em; }
+#emotion-system-floating-panel .es-tide-facet-fill { background: linear-gradient(90deg, color-mix(in srgb, var(--tide-facet) 68%, #7786b3), var(--tide-facet)); }
+#emotion-system-floating-panel :is(.es-aff-track, .es-tide-facet-track, .es-rel-meter, .es-wants-score-track) { background-color: var(--tide-track); }
+#emotion-system-floating-panel .es-aff-track > span { background: linear-gradient(90deg, color-mix(in srgb, var(--aff-color) 64%, #9cb6db), var(--aff-color)); }
+#emotion-system-floating-panel .es-rel-meter .is-positive { background: linear-gradient(90deg, var(--tide-blue), var(--tide-relation-value, var(--es-positive))); }
+#emotion-system-floating-panel .es-rel-meter :is(.is-negative, .is-resentment) { background: linear-gradient(90deg, var(--es-negative), var(--tide-violet)); }
+#emotion-system-floating-panel .es-tide-preferences { position: relative; align-items: center; }
+#emotion-system-floating-panel .es-type-picker { border: none; padding: 0; margin: 0; background: transparent; color: var(--es-text); }
+#emotion-system-floating-panel .es-type-picker > summary {
+    display: grid; place-items: center; list-style: none; cursor: pointer; min-height: 36px; min-width: 36px;
+    border: 1px solid var(--es-border); border-radius: 11px; font: 530 1.05em/1 var(--es-reading-font);
+}
+#emotion-system-floating-panel .es-type-picker > summary::-webkit-details-marker { display: none; }
+#emotion-system-floating-panel .es-type-picker fieldset {
+    position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 4;
+    width: min(258px, calc(100vw - 44px)); min-width: 0; margin: 0; padding: 13px; display: grid; gap: 12px;
+    border: 1px solid var(--es-border); border-radius: 14px; color: var(--es-text);
+    background: #172332; box-shadow: 0 8px 26px #07101c55;
+}
+#emotion-system-floating-panel[data-tide-light] .es-type-picker fieldset { background: #edf8fa; }
+#emotion-system-floating-panel .es-type-picker legend { float: left; font-size: 1em; font-weight: 650; }
+#emotion-system-floating-panel .es-type-styles { display: flex; flex-wrap: wrap; gap: 5px; }
+#emotion-system-floating-panel .es-size-picker { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: baseline; }
+#emotion-system-floating-panel .es-size-picker input { grid-column: 1 / -1; width: 100%; accent-color: var(--es-accent); }
+#emotion-system-floating-panel .es-size-picker output { font-variant-numeric: tabular-nums; }
+#emotion-system-floating-panel .es-custom-font { display: grid; gap: 5px; }
+#emotion-system-floating-panel .es-type-reset { justify-self: start; }
+#emotion-system-floating-panel .emotion-system-status { min-width: 0; overflow-wrap: anywhere; }
+@container es-shell (max-width: 640px) {
+    #emotion-system-floating-panel .emotion-system-floating-header { min-height: 50px; padding-block: 5px; }
+    #emotion-system-floating-panel .emotion-system-tabs { gap: 0; padding-inline: 4px; }
+    #emotion-system-floating-panel .emotion-system-tab { min-height: 38px; }
+    #emotion-system-floating-panel .emotion-system-page { padding: 12px 11px 18px; gap: 11px; }
+    #emotion-system-floating-panel .emotion-system-card { padding: 12px; }
+    #emotion-system-floating-panel .emotion-system-page-heading .emotion-system-inline-buttons,
+    #emotion-system-floating-panel .es-state-actions {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; max-width: 100%;
+    }
+    #emotion-system-floating-panel .emotion-system-page-heading :is(.emotion-system-inline-buttons, .es-state-actions) > select {
+        flex: 1 1 8em; width: auto; min-width: min(8em, 100%); max-width: 100%;
+    }
+    #emotion-system-floating-panel .emotion-system-page-heading :is(.emotion-system-inline-buttons, .es-state-actions) > button,
+    #emotion-system-floating-panel .es-rel-footer > button {
+        flex: 0 0 auto; width: auto; max-width: 100%; min-width: max-content; white-space: nowrap; word-break: normal;
+    }
+    #emotion-system-floating-panel .es-rel-footer { display: flex; flex-flow: row wrap; align-items: center; justify-content: start; }
+    #emotion-system-floating-panel .es-statusbar { padding-inline: 8px; gap: 5px; }
+    #emotion-system-floating-panel .es-tide-preferences { gap: 2px; }
+}
+@container es-shell (max-width: 340px) {
+    #emotion-system-floating-panel .emotion-system-floating-header {
+        display: grid;
+        grid-template-columns: 27px minmax(0, 1fr) auto 44px 40px;
+        grid-template-rows: auto auto;
+        align-content: center;
+        gap: 1px 4px;
+        padding-inline: 9px;
+    }
+    #emotion-system-floating-panel :is(.es-masthead, .emotion-system-title-group) { display: contents; }
+    #emotion-system-floating-panel .es-orbit-symbol { grid-area: 1 / 1 / 3 / 2; width: 26px; height: 30px; }
+    #emotion-system-floating-panel .emotion-system-eyebrow { grid-area: 1 / 2; font-size: .69em; letter-spacing: .015em; }
+    #emotion-system-floating-panel .es-shell-version { grid-area: 1 / 3; justify-self: end; padding: 0 4px; }
+    #emotion-system-floating-panel .emotion-system-floating-header h2 { grid-area: 2 / 2 / 3 / 4; }
+    #emotion-system-floating-panel .es-bottle-dock { grid-area: 1 / 4 / 3 / 5; }
+    #emotion-system-floating-panel #emotion-system-panel-close { grid-area: 1 / 5 / 3 / 6; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #emotion-system-floating-panel .es-shoreline::before,
+    #emotion-system-floating-panel .es-shoreline::after { animation: none; }
+}
+@media (forced-colors: active) {
+    #emotion-system-floating-panel .es-shoreline { display: none; }
+}
+#emotion-system-personality-chart [data-domain="H"] { --es-axis-color: var(--es-positive); }
+#emotion-system-personality-chart [data-domain="E"] { --es-axis-color: var(--es-relation); }
+#emotion-system-personality-chart [data-domain="X"] { --es-axis-color: var(--tide-coral); }
+#emotion-system-personality-chart [data-domain="A"] { --es-axis-color: var(--tide-blue); }
+#emotion-system-personality-chart [data-domain="C"] { --es-axis-color: var(--tide-violet); }
+#emotion-system-personality-chart [data-domain="O"] { --es-axis-color: var(--tide-rose); }
+#emotion-system-personality-chart .es-persona-axis-track.has-value { min-height: 4px; height: 4px; align-self: center; border-radius: 6px; background: var(--tide-track); }
+#emotion-system-personality-chart .es-persona-axis-track.has-value::before {
+    content: ""; position: absolute; inset: 0 auto 0 0; width: var(--es-axis-value, 0%); border-radius: inherit;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--es-axis-color) 53%, #788eab), var(--es-axis-color));
+}
+#emotion-system-floating-panel .menu_button {
+    inline-size: auto;
+    max-inline-size: 100%;
+    word-break: normal;
+    white-space: normal;
+}
+@container es-shell (max-width: 640px) {
+    #emotion-system-floating-panel :is(.emotion-system-buttons, .emotion-system-inline-buttons) > .menu_button,
+    #emotion-system-floating-panel #emotion-system-test-api { width: auto; min-width: max-content; white-space: nowrap; }
+}
+/* Each visible coastline point is the end of the corresponding full-width reading. */
+#emotion-system-personality-chart .es-persona-axis {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 7px;
+    gap: 1px 10px;
+    min-height: 40px;
+    align-content: center;
+    padding: 4px 8px;
+}
+#emotion-system-personality-chart .es-persona-axis-name { grid-area: 1 / 1; font-size: .88em; }
+#emotion-system-personality-chart .es-persona-axis-score {
+    grid-area: 1 / 2;
+    display: inline-flex; gap: 8px; align-items: baseline; justify-content: end;
+    font-size: .91em; font-variant-numeric: tabular-nums;
+}
+#emotion-system-personality-chart .es-persona-other-score { margin: 0; }
+#emotion-system-personality-chart .es-persona-axis-track {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%; min-height: 2px; height: 2px; align-self: center;
+}
+#emotion-system-personality-chart .es-persona-axis-track.has-value { min-height: 3px; height: 3px; }
+#emotion-system-personality-chart .es-persona-axis-track .es-persona-open-dot { height: 8px; width: 8px; }

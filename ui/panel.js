@@ -1,8 +1,10 @@
+import { createManualAnalysis } from './manual-analysis.js';
 import { createTideBottle } from './tide-bottle.js';
 import { buildPanelModel } from '../core/panel.js';
+import { createPersonaNames } from './persona-names.js';
 import { bindTidePreferences } from './tide-controls.js';
 import { filterModelIds } from '../core/api.js';
-import { ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
+import { DEFAULT_API_TIMEOUT_MS, ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
 import { DEFAULT_SETTINGS, EMOTION_BY_ID } from '../core/constants.js';
 import { round } from '../core/state.js';
 import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } from '../core/input-filter.js';
@@ -55,10 +57,11 @@ export function createEmotionPanelController({
     getChatState,
     getSettings,
     saveSettings,
-    onAnalyze,
+    onAnalyze, getManualAnalysisTarget, onReanalyze,
     onPersonalityAnalyze,
     onRelationshipAnalyze, getRelationshipSources, getRelationshipPrompts, onRelationshipSourcesChange,
     getIORecords,
+    cancelIORequest,
     getPersonalityPlayer,
     onUndo,
     onReset,
@@ -82,10 +85,12 @@ export function createEmotionPanelController({
 }) {
     let selectedCharacterId = '';
     let relationshipPreview = null;
+    const personaNames = createPersonaNames();
     const emotionPage = createEmotionPage();
     const desirePage = createDesirePage();
     let bound = false;
     let currentTab = 'personality';
+    const manual = createManualAnalysis({getManualAnalysisTarget, onReanalyze, onAnalyze});
     const bottle = createTideBottle(() => {
         const pickerId = {personality:'emotion-system-personality-character', relationship:'emotion-system-rel-character',
             panel:'emotion-system-character-tabs', desire:'emotion-system-desire-character'}[currentTab];
@@ -109,7 +114,7 @@ export function createEmotionPanelController({
         getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze,
         selectCharacter: (id) => { if (id !== selectedCharacterId) bottle.close(false); selectedCharacterId = id; },
     });
-    const io = createIoPage(getIORecords);
+    const io = createIoPage(getIORecords,cancelIORequest);
     const relationship = createRelationshipPage({
         getChatState, getRoster, getPersonalityPlayer, onRelationshipAnalyze, getRelationshipSources,
         getRelationshipPrompts, onRelationshipSourcesChange,
@@ -166,7 +171,8 @@ export function createEmotionPanelController({
         }
         const panel = root();
         if (!panel || !panel.querySelector(`[data-emotion-page="${name}"]`)) return;
-        if (name !== currentTab) bottle.close(false);
+        if (name !== currentTab) { bottle.close(false); manual.close(false); }
+        manual.refresh();
         if (currentTab === 'characters' && name !== currentTab) rosterNavigation++;
         if (bound && currentTab === 'settings' && name !== 'settings') saveCurrentApiForm();
         currentTab = name;
@@ -228,6 +234,8 @@ export function createEmotionPanelController({
     }
 
     function render() {
+        manual.refresh();
+        personaNames.update(getPersonalityPlayer?.()?.name);
         renderPersonality();
         renderRelationship();
         renderIO();
@@ -539,15 +547,32 @@ export function createEmotionPanelController({
         const copy = byId('emotion-system-injection-copy');
         if (copy) copy.disabled = !preview.text;
         const length = Number.isFinite(preview.maxChars) ? `${preview.text.length} / ${preview.maxChars}` : preview.text.length;
-        text('emotion-system-injection-count', `${length} 字符 · ${preview.includedCharacters.length} 名角色`);
+        text('emotion-system-injection-count', `当前预演 · ${length} 字符 · ${preview.includedCharacters.length} 名角色`);
         const status = byId('emotion-system-injection-status');
         if (status) {
             const notes = [];
             if (!preview.enabled) notes.push('状态注入已关闭：以下仅为预览，不会发送给主模型。');
-            else notes.push('此处就是当前注册到酒馆的最终提示文本。');
+            else notes.push('按当前角色、场景和设置预演下一次注入。');
             if (preview.truncated) notes.push(`已截断：完整文本 ${preview.fullLength} 字符，实际 ${preview.text.length} 字符。`);
             status.className = `emotion-system-api-status${preview.enabled ? ' is-success' : ''}`;
             status.textContent = notes.join(' ');
+        }
+
+        for (const [id, label, record] of [
+            ['registered','最近一次实际注册',preview.registered],
+            ['generated','最近已归属楼层的生成记录',preview.generation],
+        ]) {
+            const key = 'emotion-system-injection-source-' + id;
+            let row = byId(key);
+            if (!row) {
+                row = make('details','emotion-system-injection-detail');
+                row.id = key;
+                row.append(make('summary','',label), make('pre','emotion-system-prompt-preview'));
+                byId('emotion-system-injection-details')?.before(row);
+            }
+            row.querySelector('summary').textContent = record?.turnId ? `${label} · 第 ${record.messageIndex} 楼` : label;
+            row.querySelector('pre').textContent = record ? record.enabled === false || record.text === ''
+                ? '本次注册为空。' : record.text : '暂无记录。';
         }
 
         const details = byId('emotion-system-injection-details');
@@ -814,7 +839,7 @@ export function createEmotionPanelController({
             'emotion-system-api-profile-name': profile.name,
             'emotion-system-api-endpoint': profile.endpoint,
             'emotion-system-api-model': profile.model,
-            'emotion-system-api-timeout': profile.timeoutMs,
+            'emotion-system-api-timeout': profile.timeoutMs / 1000,
             'emotion-system-api-key': runtimeApiKeys.get(profile.id) ?? profile.apiKey,
         };
         for (const [id, value] of Object.entries(values)) {
@@ -837,17 +862,21 @@ export function createEmotionPanelController({
         const runtimeKey = String(byId('emotion-system-api-key')?.value || '');
         const rememberApiKey = Boolean(byId('emotion-system-remember-key')?.checked);
         runtimeApiKeys.set(profile.id, runtimeKey);
+        const timeoutField = byId('emotion-system-api-timeout');
+        const seconds = String(timeoutField?.value ?? '').trim();
+        const timeout = seconds && Number.isFinite(Number(seconds)) && Number(seconds) >= 0 ? Number(seconds) * 1000 : profile.timeoutMs;
         Object.assign(profile, {
             name: String(byId('emotion-system-api-profile-name')?.value || '').trim() || '未命名方案',
             endpoint: String(byId('emotion-system-api-endpoint')?.value || '').trim(),
             model: String(byId('emotion-system-api-model')?.value || '').trim(),
-            timeoutMs: Number(byId('emotion-system-api-timeout')?.value) || 60000,
+            timeoutMs: timeout,
             rememberApiKey,
             apiKey: rememberApiKey ? runtimeKey : '',
         });
         settings.activeApiProfileId = profile.id;
         ensureApiProfiles(settings);
         const normalized = selectedApiProfile(settings);
+        if (timeoutField) timeoutField.value = normalized.timeoutMs / 1000;
         syncLegacyApiSettings(settings, normalized, runtimeApiKeys.get(normalized.id));
         renderProfileOptions(settings);
         updateApiVisibility();
@@ -881,7 +910,7 @@ export function createEmotionPanelController({
             model: '',
             apiKey: '',
             rememberApiKey: false,
-            timeoutMs: 60000,
+            timeoutMs: DEFAULT_API_TIMEOUT_MS,
         });
         activeProfileId = id;
         settings.activeApiProfileId = id;
@@ -1042,6 +1071,7 @@ export function createEmotionPanelController({
         const panel = root();
         if (!panel || panel.hidden) return;
         bottle.close(false);
+        manual.close(false);
         panel.hidden = true;
         const entries = [returnFocus, byId('extensionsMenuButton'), byId('emotion-system-open-panel'), byId('emotion-system-wand-button')];
         returnFocus = null;
@@ -1059,7 +1089,10 @@ export function createEmotionPanelController({
         if (bound) return;
         bound = true;
         bottle.bind();
+        manual.bind(root());
         bindTidePreferences(root());
+        personaNames.bind(root());
+        personaNames.update(getPersonalityPlayer?.()?.name);
         emotionPage.bind();
         personality.bind();
         relationship.bind();
@@ -1072,7 +1105,6 @@ export function createEmotionPanelController({
             selectedCharacterId = event.target.value;
             render();
         });
-        byId('emotion-system-desire-analyze')?.addEventListener('click', onAnalyze);
         const tabButtons = [...(root()?.querySelectorAll('[data-emotion-tab]') || [])];
         tabButtons.forEach((button, index) => {
             button.addEventListener('click', () => switchTab(button.dataset.emotionTab));
@@ -1121,6 +1153,11 @@ export function createEmotionPanelController({
             });
         }
         byId('emotion-system-api-profile')?.addEventListener('change', (event) => selectApiProfile(event.target.value));
+        byId('emotion-system-api-long-timeout')?.addEventListener('click', () => {
+            byId('emotion-system-api-timeout').value = '0';
+            const profile = saveCurrentApiForm();
+            if (profile) text('emotion-system-api-status', `方案“${profile.name}”已设为持续等待，可在「输入输出」取消当前判定。`);
+        });
         byId('emotion-system-api-profile-new')?.addEventListener('click', createApiProfile);
         byId('emotion-system-api-profile-delete')?.addEventListener('click', deleteApiProfile);
         byId('emotion-system-api-profile-save')?.addEventListener('click', () => {
@@ -1153,8 +1190,6 @@ export function createEmotionPanelController({
             render();
             renderInjectionPreview();
         });
-        byId('emotion-system-panel-analyze')?.addEventListener('click', onAnalyze);
-        byId('emotion-system-analyze')?.addEventListener('click', onAnalyze);
         byId('emotion-system-undo')?.addEventListener('click', onUndo);
         byId('emotion-system-reset')?.addEventListener('click', onReset);
         byId('emotion-system-panel-close')?.addEventListener('click', close);
@@ -1211,7 +1246,7 @@ export function createEmotionPanelController({
                 connectionCheck = '已连通';
                 if (status) {
                     status.className = 'emotion-system-api-status is-success';
-                    status.textContent = `连接成功 · ${result.model || '模型已响应'}`;
+                    status.textContent = `短请求连接成功 · ${result.model || '模型已响应'}。实际判定耗时可在「输入输出」查看。`;
                 }
             } catch (error) {
                 if (generation !== connectionGeneration) return;
@@ -1372,6 +1407,7 @@ export function createEmotionPanelController({
         },
         resetSelection: () => {
             bottle.close(false);
+            manual.reset();
             rosterNavigation++;
             selectedCharacterId = '';
             emotionPage.reset();
