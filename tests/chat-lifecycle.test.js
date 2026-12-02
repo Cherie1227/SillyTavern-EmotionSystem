@@ -20,7 +20,7 @@ async function host(name, messages, chatMetadata = {}) {
     const injections = [];
     let rejectSave = false;
     let room = { chat: messages, chatMetadata, chatId: 'original' };
-    const extensionSettings = { [STORAGE_KEY]: { enabled: true, injectionEnabled: true } };
+    const extensionSettings = { [STORAGE_KEY]: { enabled: true, relationshipAutoAnalysis: false, injectionEnabled: true } };
     const events = ['APP_READY', 'MESSAGE_RECEIVED', 'WORLD_INFO_ACTIVATED', 'GENERATION_AFTER_COMMANDS',
         'CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'MESSAGE_DELETED'];
     const common = {
