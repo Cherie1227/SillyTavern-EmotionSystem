@@ -33,8 +33,11 @@ function remapPersonalityHistory(state, turnId) {
                 character.personalityProcessedTurns = character.personalityProcessedTurns.map(turnId)
                     .filter(Boolean);
             }
-            if (Array.isArray(character.personality?.observations)) {
-                character.personality.observations = character.personality.observations.flatMap((row) => {
+            const model = character.personality;
+            for (const key of ['notes', 'observations']) {
+                if (!Array.isArray(model?.[key])) continue;
+                model[key] = model[key].flatMap((row) => {
+                    if (key === 'notes' && row && !row.turnId) return [row];
                     const nextId = row?.turnId && turnId(row.turnId);
                     if (!nextId) return [];
                     const shift = removedTimeAtTurn.get(nextId) || 0;

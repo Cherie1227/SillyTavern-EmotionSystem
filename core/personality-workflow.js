@@ -1,5 +1,5 @@
-import { applyPersonality, readPersonality } from './personality.js';
-import { pendingPersonalityTurns, personalityCardKey, personalityRequest, readPersonalityResponse } from './personality-analysis.js';
+import { applyPersonality, getPersonalityView, readPersonality } from './personality.js';
+import { pendingPersonalityTurns, personalityBackgroundTexts, personalityCardKey, personalityRequest, readPersonalityResponse } from './personality-analysis.js';
 import { createTurnId } from './prompt.js';
 import { createCharacterState } from './state.js';
 
@@ -10,10 +10,35 @@ export function personalityFields(entry) {
     return null;
 }
 
+// Derive the effective readings from evidence that existed before this floor.
+// Retrying an older turn must not use a later realization to judge the past.
+function previousProfile(model, positions, turnId, playerKey) {
+    const eligible = row => (row.audience === 'shared' || row.audienceKey === playerKey)
+        && (!row.turnId || positions.get(row.turnId) < positions.get(turnId));
+    const baselines = model.baselines.filter(eligible);
+    const history = model.observations.filter(eligible);
+    const notes = model.notes.filter(eligible);
+    const active = { ...model, baselines, observations: history, notes, playerKey };
+    function compact({ current, direction, trend, tier, stability }) {
+        return { current, direction, trend, tier, stability };
+    }
+    function readings(lens) {
+        return getPersonalityView(active, lens).facets
+            .filter(row => row.current != null || row.direction != null || row.trend || row.local.length)
+            .map(row => ({ facet: row.id, ...compact(row), local: row.local.map(local => ({
+                audience: local.audience, target: local.target, scope: local.scope, scopeKey: local.scopeKey,
+                condition: local.condition, domain: local.domain, mode: local.mode, ...compact(local),
+            })) }));
+    }
+    return { baselines, notes, history, currentProfile: { user: readings('user'), others: readings('others') } };
+}
+
 function applyReport(character, report, source, positions) {
     character.personality = applyPersonality(character.personality, report, source);
     if (source.turnId) {
-        character.personality.observations.sort((a, b) => (positions.get(a.turnId) ?? -1) - (positions.get(b.turnId) ?? -1));
+        const chronological = (a, b) => (positions.get(a.turnId) ?? -1) - (positions.get(b.turnId) ?? -1);
+        character.personality.observations.sort(chronological);
+        character.personality.notes.sort(chronological);
     }
     if (source.turnId && !character.personalityProcessedTurns?.includes(source.turnId)) {
         character.personalityProcessedTurns = [...(character.personalityProcessedTurns || []), source.turnId];
@@ -77,8 +102,11 @@ export async function runPersonalityAnalysis(characterId, host, current) {
         }
     }
     if (!stillCurrent()) return result;
-    if (snapshot().personality?.cardKey !== cardKey) {
-        result.baseline = await requestAndSave({ ...actor, cardKey, profileFields }, { cardKey, profileFields }, true);
+    const previousCardKey = snapshot().personality?.cardKey;
+    if (previousCardKey !== cardKey) {
+        const isCatalogUpgrade = Boolean(previousCardKey && cardKey === `v2.1:${previousCardKey}`);
+        result.baseline = await requestAndSave({ ...actor, cardKey, profileFields },
+            { cardKey, profileFields, previousCardKey, isCatalogUpgrade }, true);
     }
     if (!stillCurrent()) return result;
     const timeline = host.getState().personalityTimeline;
@@ -94,10 +122,15 @@ export async function runPersonalityAnalysis(characterId, host, current) {
             const msg = host.chat()[turn.messageIndex];
             return msg && createTurnId(turn.messageIndex, msg) === turnId;
         };
-        const payload = { ...actor, turnId, targetMessage, contextMessages, elapsedStoryMinutes: storyMinutes - storyStartMinutes,
-            baselines: model.baselines, history: model.observations.filter((row) => (row.audience === 'shared' || row.audienceKey === player.key)
-                && positions.get(row.turnId) < positions.get(turnId)) };
-        const source = { turnId, messageIndex: turn.messageIndex, bodyText: targetMessage.text, storyMinutes, storyStartMinutes };
+        const worldInfo = host.worldInfoForTurn?.(turnId) ?? { turnId, status: 'missing', entries: [] };
+        const payload = { ...actor, turnId, targetMessage, contextMessages, profileFields,
+            worldInfo: worldInfo.turnId === turnId ? { turnId, status: worldInfo.status, entries: worldInfo.entries || [] }
+                : { turnId, status: 'missing', entries: [] },
+            elapsedStoryMinutes: storyMinutes - storyStartMinutes,
+            ...previousProfile(model, positions, turnId, player.key) };
+        const source = { turnId, messageIndex: turn.messageIndex, bodyText: targetMessage.text, storyMinutes, storyStartMinutes,
+            backgroundTexts: personalityBackgroundTexts(payload),
+            reservedEvidenceIds: payload.worldInfo.entries.flatMap(row => [row.entryId, row.uid, row.title]) };
         if (accepted() && await requestAndSave(payload, source, false)) result.observed = true;
     }
     return result;
