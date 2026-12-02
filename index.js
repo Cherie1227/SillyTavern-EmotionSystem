@@ -1,17 +1,23 @@
 import { DEFAULT_SETTINGS, EXTENSION_VERSION, STORAGE_KEY } from './core/constants.js';
 import { BACKUP_STORAGE_KEY, addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
 import { clone, createCharacterState, createChatState, ensureChatState } from './core/state.js';
+import { packRelationshipState } from './core/relationship-storage.js';
 import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
 import { getDriveId, getMotivationView } from './core/motivation.js';
 import { deletedRange, prunePersonalityTurns, reindexChatHistory } from './core/chat-history.js';
 import { getEmotionAppraisalSchema, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
 import { buildInjectionPlan } from './core/injection.js';
+import { filterJudgeText } from './core/input-filter.js';
 import { buildJudgeMessages, createTurnId } from './core/prompt.js';
 import { apiCredentialRedactor, fetchIndependentModels, requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
 import { createIOInspector, generationIORecord } from './core/io-inspector.js';
 import { createEmotionPanelController } from './ui/panel.js';
 import { discoverCandidates } from './core/candidates.js';
 import { personalityFields, runPersonalityAnalysis } from './core/personality-workflow.js';
+import { runRelationshipAnalysis } from './core/relationship-workflow.js';
+import { recoverVariantRelationshipSources } from './core/relationship-variant.js';
+import { listRelationshipPrompts, normalizeRelationshipSettings } from './core/relationship-sources.js';
+import { currentRelationshipSources, meaningfulSources, relationshipConfig, sourcesForRecordedTurn } from './core/relationship-context.js';
 import { readUserPersona } from './core/profiles.js';
 import { MAX_PINNED, normalizeWorldbookPreferences, prepareWorldActivations, resolveWorldbookSnapshot, worldEntryId } from './core/worldbooks.js';
 import { listHostBooks, listHostRows, loadHostBook, readBookScopes } from './core/worldbook-host.js';
@@ -32,6 +38,8 @@ let session = 0;
 let panelController;
 let observedBookScopes = new Map();
 let pendingWorldGeneration;
+let pendingRelationshipGeneration;
+const sessionSeeds = new WeakMap();
 let pendingGenerationInjection = null;
 let pendingInjectionOwner;
 let observedMessages = [];
@@ -41,8 +49,8 @@ function rememberChatMessages() {
     observedMessages = (liveContext().chat || []).slice();
 }
 
-function invalidateAnalysis() {
-    ioInspector.clear();
+function invalidateAnalysis(keepIO = false) {
+    if (!keepIO) ioInspector.clear();
     session += 1;
     analysisQueue = Promise.resolve();
 }
@@ -86,23 +94,25 @@ function getChatState() {
     return ensureChatState(context.chatMetadata[STORAGE_KEY]);
 }
 
-async function saveChatState(state, { backupReason = 'before-save', cancelPending = false } = {}) {
+async function saveChatState(state, { backupReason = 'before-save', cancelPending = false, keepIO = false } = {}) {
     const metadata = liveContext().chatMetadata;
     if (!metadata) throw new Error('当前没有可保存状态的聊天。');
-    if (cancelPending) invalidateAnalysis();
+    if (cancelPending) invalidateAnalysis(keepIO);
     const previous = metadata[STORAGE_KEY];
     const previousBackups = metadata[BACKUP_STORAGE_KEY];
     const next = ensureChatState(state);
+    next.relationshipSeed ||= relationshipSeed(state);
     addRollingStateBackup(metadata, previous, {
         extensionVersion: EXTENSION_VERSION,
         reason: backupReason,
     });
-    metadata[STORAGE_KEY] = next;
+    const stored = packRelationshipState(next);
+    metadata[STORAGE_KEY] = stored;
     try {
         await context.saveMetadata();
     } catch (error) {
         // A rejected write must remain retryable without undoing a newer local edit.
-        if (metadata[STORAGE_KEY] === next) {
+        if (metadata[STORAGE_KEY] === stored) {
             if (previous === undefined) delete metadata[STORAGE_KEY];
             else metadata[STORAGE_KEY] = previous;
             if (previousBackups === undefined) delete metadata[BACKUP_STORAGE_KEY];
@@ -213,11 +223,43 @@ function personalityInput(index) {
         historyLength: settings.historyLength, preprocessRules: settings.judgePreprocessRules });
 }
 
-function runPersonality(characterId, current) {
-    return runPersonalityAnalysis(characterId, {
+function relationshipSeed(state) {
+    if (state.relationshipSeed) return state.relationshipSeed;
+    const id = chatIdentity();
+    if (typeof id === 'string') return id;
+    if (!id) return '';
+    if (!sessionSeeds.has(id)) sessionSeeds.set(id, globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2));
+    return sessionSeeds.get(id);
+}
+
+function sourceConfig(characterId) {
+    return relationshipConfig(getChatState(), characterId, getPersonalityPlayer().key);
+}
+
+async function setSourceConfig(characterId, config) {
+    const state = getChatState();
+    const playerKey = getPersonalityPlayer().key;
+    const entry = getRoster(state).characters.find(row => row.characterId === characterId && row.characterKind !== 'user');
+    if (!entry) throw new Error('找不到这个角色，请刷新角色列表。');
+    const settings = normalizeRelationshipSettings({ ...config,
+        relationshipBindings: (config.relationshipBindings || []).map(row => ({ ...row, actor: characterId, playerKey })) });
+    state.relationshipPreferences = state.relationshipPreferences.filter(row => row.characterId !== characterId || row.playerKey !== playerKey);
+    state.relationshipPreferences.push({ characterId, playerKey, settings });
+    state.revision++;
+    await saveChatState(state, { backupReason: 'before-relationship-sources', cancelPending: true, keepIO: true });
+    refreshInjection();
+    if (getSettings().enabled && getSettings().relationshipAutoAnalysis) {
+        void analyzeRelationship(characterId).catch(error => setStatus(`关系规则同步失败，可在关系页重试。${error.message}`));
+    }
+    return settings;
+}
+
+function participantHost(current) {
+    return {
         getState: getChatState, getPlayer: getPersonalityPlayer, chat: () => liveContext().chat || [],
         getEntry: (id) => getRoster().characters.find((entry) => entry.characterId === id),
         input: personalityInput,
+        historyText: message => filterJudgeText(message.mes, { preprocessRules: getSettings().judgePreprocessRules }).text,
         worldInfoForTurn: (turnId) => {
             const state = getChatState();
             const snapshot = worldSnapshotForTurn(state, turnId);
@@ -226,12 +268,44 @@ function runPersonality(characterId, current) {
                 !row.disabled && (prefs.mode === 'follow' || prefs.books.includes(row.book))
                 && (row.sourceType !== 'anima-history' || prefs.animaHistory !== 'ignore')) };
         },
+        rawMessageForTurn: (turnId, index) => {
+            const row = liveContext().chat?.[index];
+            return row && createTurnId(index, row) === turnId ? String(row.mes || '') : '';
+        },
+        relationshipSourcesForTurn: (turnId, index, id) => {
+            const state = getChatState(), player = getPersonalityPlayer();
+            if (turnId) return sourcesForRecordedTurn(state, turnId, id, player.key);
+            const entry = getRoster(state).characters.find(row => row.characterId === id);
+            return entry ? currentRelationshipSources(liveContext(), state, entry, player.key) : {};
+        },
         request: (messages, schema, metadata) => requestAppraisal(messages, getSettings(), schema, metadata),
         save: async (state) => {
             await saveChatState(state);
             if (current()) panelController?.render();
         },
-    }, current);
+    };
+}
+
+function runPersonality(characterId, current) {
+    return runPersonalityAnalysis(characterId, participantHost(current), current);
+}
+
+function runRelationship(characterId, current) {
+    return runRelationshipAnalysis(characterId, participantHost(current), current);
+}
+
+function analyzeRelationship(characterId) {
+    const owner = chatIdentity(), originSession = session;
+    const playerKey = getPersonalityPlayer().key;
+    const current = () => owner === chatIdentity() && originSession === session && getPersonalityPlayer().key === playerKey;
+    const run = async () => {
+        if (!current()) return;
+        const result = await runRelationship(characterId, current);
+        if (current()) refreshInjection();
+        return result;
+    };
+    analysisQueue = analysisQueue.then(run, run);
+    return analysisQueue;
 }
 
 function analyzePersonality(characterId) {
@@ -253,13 +327,37 @@ async function analyzePersonalities(ids, current) {
     }
 }
 
-function personalityParticipants(candidates, appraisal, message, text) {
+async function analyzeRelationships(ids, current, turnId) {
+    if (getSettings().relationshipAutoAnalysis === false) return;
+    let changed = false;
+    for (const id of ids) {
+        if (!current()) break;
+        try {
+            const applied = await runRelationship(id, current);
+            changed ||= Boolean(applied?.baseline || applied?.observed);
+        } catch (error) {
+            if (current()) setStatus(`关系分析未完成，可在关系页重试。${error.message}`);
+        }
+    }
+    if (current() && changed) {
+        const preview = refreshInjection();
+        const state = getChatState();
+        const log = state.injectionLog.find(entry => entry.turnId === turnId);
+        if (preview && log && log.text !== preview.text) {
+            Object.assign(log, injectionSnapshot(preview));
+            state.revision++;
+            await saveChatState(state);
+        }
+    }
+}
+
+function timelineParticipants(candidates, appraisal, message, text) {
     const identified = new Set(appraisal.characters.map((row) => row.characterId));
     const speaker = message.original_avatar || message.avatar;
     const namedSpeaker = candidates.filter((entry) => entry.characterName === message.name);
     const currentCard = context.groupId == null ? context.characters?.[context.characterId] : null;
     const selected = currentCard && String(currentCard.avatar || currentCard.name || '');
-    return candidates.filter((entry) => personalityFields(entry) && (identified.has(entry.characterId)
+    return candidates.filter((entry) => entry.characterKind !== 'user' && entry.trackingEnabled !== false && (identified.has(entry.characterId)
         || entry.characterId === speaker || entry.characterId === selected
         || (namedSpeaker.length === 1 && namedSpeaker[0].characterId === entry.characterId)
         || (entry.characterName && text.includes(entry.characterName)))).map((entry) => entry.characterId);
@@ -270,9 +368,12 @@ function buildInitialPersonalities() {
     const candidates = getCardCandidates();
     const active = new Set(candidates.map((entry) => entry.characterId));
     for (const entry of getRoster().characters) {
-        if (!active.has(entry.characterId) || !personalityFields(entry)) continue;
-        void analyzePersonality(entry.characterId).catch((error) => {
+        if (!active.has(entry.characterId) || entry.trackingEnabled === false || entry.characterKind === 'user') continue;
+        if (personalityFields(entry)) void analyzePersonality(entry.characterId).catch(error => {
             console.warn('[EmotionSystem] Personality build:', error.message);
+        });
+        if (getSettings().relationshipAutoAnalysis) void analyzeRelationship(entry.characterId).catch(error => {
+            console.warn('[EmotionSystem] Relationship build:', error.message);
         });
     }
 }
@@ -438,12 +539,21 @@ function relevantCharacterIds(state = getChatState(), candidates = getCandidates
         .map((candidate) => candidate.characterId);
 }
 
-function getInjectionPreview(rawState = getChatState()) {
+function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
     const settings = getSettings();
     const candidates = getCandidates();
     const index = latestCharacterMessageIndex();
     const latestNarrativeTurnId = index >= 0 ? createTurnId(index, context.chat[index]) : '';
+    const player = getPersonalityPlayer();
+    const lookup = new Map(candidates.map(row => [row.characterId, row]));
     const plan = buildInjectionPlan(rawState, {
+        playerKey: player.key, playerName: player.name, playerAliases: player.aliases,
+        relationshipSeed: relationshipSeed(rawState),
+        relationshipSources: id => lookup.has(id) ? currentRelationshipSources(liveContext(), rawState, lookup.get(id), player.key, sourceOptions) : {},
+        relationshipLastSources: id => {
+            const frame = rawState.relationshipSourceSnapshots.findLast(row => row.playerKey === player.key && row.end.some(src => src.actor === id));
+            return frame?.end.find(src => src.actor === id) || null;
+        },
         latestNarrativeTurnId,
         maxCharacters: settings.maxInjectedCharacters,
         currentSpeakerNames: (context.chat || []).slice(-2).filter((message) => !message?.is_system)
@@ -456,10 +566,10 @@ function getInjectionPreview(rawState = getChatState()) {
     return { ...plan, enabled: settings.injectionEnabled };
 }
 
-function refreshInjection() {
+function refreshInjection(sourceOptions = {}) {
     if (!context?.setExtensionPrompt) return null;
     const settings = getSettings();
-    const preview = getInjectionPreview();
+    const preview = getInjectionPreview(getChatState(), sourceOptions);
     const position = context.extension_prompt_types?.IN_CHAT ?? 1;
     const role = context.extension_prompt_roles?.SYSTEM ?? 0;
     context.setExtensionPrompt(PROMPT_ID, preview.enabled ? preview.text : '', position, settings.injectionDepth, false, role);
@@ -649,14 +759,22 @@ function analyzeLatestMessage(manual = false, messageIndex = latestCharacterMess
     const turnId = createTurnId(messageIndex, message);
     const chat = chatIdentity();
     const originSession = session;
-    const current = () => originSession === session && chat === chatIdentity()
+    const playerKey = getPersonalityPlayer().key;
+    const current = () => originSession === session && chat === chatIdentity() && getPersonalityPlayer().key === playerKey
         && context.chat?.[messageIndex] && createTurnId(messageIndex, context.chat[messageIndex]) === turnId;
     const run = () => current() && analyzeMessage(manual, messageIndex, turnId, current);
     analysisQueue = analysisQueue.then(run, run);
     return analysisQueue;
 }
 
-async function analyzeMessage(manual, messageIndex, turnId, current) {
+function setRelationshipFrame(state, frame) {
+    if (!frame) return;
+    state.relationshipSourceSnapshots = state.relationshipSourceSnapshots.filter(row =>
+        row.turnId !== frame.turnId || row.playerKey !== frame.playerKey);
+    state.relationshipSourceSnapshots.push(frame);
+}
+
+async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame) {
     const settings = getSettings();
     if (!settings.enabled && !manual) return;
     const message = context.chat[messageIndex];
@@ -683,6 +801,19 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
             preprocessRules: settings.judgePreprocessRules,
         });
         if (!judgeInput.targetMessage.text) {
+            const playerKey = getPersonalityPlayer().key;
+            const end = state.relationshipSourceSnapshots.find(row => row.turnId === turnId && row.playerKey === playerKey)?.end || [];
+            const actors = end.filter(source => source.readings?.length && candidates.some(row => row.characterId === source.actor)).map(source => source.actor);
+            if (actors.length) {
+                if (!state.personalityTimeline.some(row => row.turnId === turnId && row.playerKey === playerKey)) {
+                    state.personalityTimeline.push({ turnId, minutes: 0, playerKey, characterIds: [], relationshipCharacterIds: actors });
+                    state.revision++;
+                    await saveChatState(state);
+                }
+                await analyzeRelationships(actors, current, turnId);
+                if (current()) setStatus('本楼只有状态读数，已记录关系来源。');
+                return;
+            }
             throw new Error('最新正文经过预处理后为空，已取消判定。请检查提取／排除规则。');
         }
         const currentStates = promptStates(state, candidates);
@@ -726,9 +857,13 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
             padHalfLifeMinutes: settings.padHalfLifeMinutes,
             aftershockMultiplier: settings.aftershockMultiplier,
         });
-        const participants = personalityParticipants(candidates, appraisal, message, judgeInput.targetMessage.text);
+        setRelationshipFrame(result.state, staticFrame);
+        const participants = timelineParticipants(candidates, appraisal, message, judgeInput.targetMessage.text);
+        const personalityIds = participants.filter(id => personalityFields(candidates.find(entry => entry.characterId === id)));
+        const relationIds = [...new Set([...participants, ...appraisal.characters.map(row => row.characterId)])]
+            .filter(id => result.state.characters[id]?.characterKind !== 'user' && result.state.characters[id]?.trackingEnabled !== false);
         result.state.personalityTimeline.push({ turnId, minutes: appraisal.storyTimeAdvanceMinutes,
-            playerKey: getPersonalityPlayer().key, characterIds: participants });
+            playerKey: getPersonalityPlayer().key, characterIds: personalityIds, relationshipCharacterIds: relationIds });
         const createdAt = new Date().toISOString();
         result.state.judgeInputLog = [
             ...(result.state.judgeInputLog || []).filter((entry) => entry.turnId !== turnId),
@@ -761,7 +896,8 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
         const count = result.appliedCharacterIds?.length || 0;
         setStatus(`判定完成：${count} 名角色进入结算，${result.changedCharacterIds.length} 名角色状态变化。`);
         if (manual) notify('最新正文判定完成。', 'success');
-        await analyzePersonalities(participants, current);
+        await analyzePersonalities(personalityIds, current);
+        await analyzeRelationships(relationIds, current, turnId);
     } catch (error) {
         if (!current()) return;
         trace.fail?.(error);
@@ -784,7 +920,7 @@ async function restoreSnapshot() {
 }
 
 async function resetChat() {
-    if (!globalThis.confirm('确定清空当前聊天所有角色的情绪、欲望、人格档案、压力、疲劳和名单吗？清空前会自动备份，正文和其他聊天不受影响。')) return;
+    if (!globalThis.confirm('确定清空当前聊天所有角色的情绪、欲望、关系与人格档案、压力、疲劳和名单吗？清空前会自动备份，正文和其他聊天不受影响。')) return;
     await saveChatState(createChatState(), { backupReason: 'before-reset', cancelPending: true });
     refreshInjection();
     setStatus('当前聊天的情绪状态已重置，清空前状态已保留在自动备份中。');
@@ -831,6 +967,7 @@ async function mountPanel() {
     const element = fragment.querySelector('#emotion-system-floating-panel');
     document.body.append(fragment);
     try {
+        let autoBuild = getSettings().enabled && getSettings().relationshipAutoAnalysis;
         const controller = createEmotionPanelController({
             getChatState,
             getSettings,
@@ -839,10 +976,17 @@ async function mountPanel() {
                 context.saveSettingsDebounced();
                 refreshInjection();
                 const settings = getSettings();
+                const nextAutoBuild = settings.enabled && settings.relationshipAutoAnalysis;
+                if (nextAutoBuild && !autoBuild) buildInitialPersonalities();
+                autoBuild = nextAutoBuild;
                 setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定已关闭，可手动分析'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
             },
             onAnalyze: () => void analyzeLatestMessage(true),
             onPersonalityAnalyze: analyzePersonality,
+            onRelationshipAnalyze: analyzeRelationship,
+            getRelationshipSources: sourceConfig,
+            getRelationshipPrompts: () => listRelationshipPrompts(liveContext()),
+            onRelationshipSourcesChange: setSourceConfig,
             getPersonalityPlayer,
             onUndo: () => void restoreSnapshot(),
             onReset: () => void resetChat(),
@@ -931,45 +1075,87 @@ function undoReplacedTurn(messageIndex) {
     return saveChatState(restored.state, { backupReason: 'before-branch-change', cancelPending: true }).then(refreshInjection);
 }
 
+function relatedHistoryTurns(state, matches) {
+    const ids = new Set(), actors = new Set();
+    for (const character of Object.values(state.characters)) {
+        for (const profile of character.relationship?.profiles || []) {
+            const history = [...profile.initializationHistory, ...profile.processedTurns, profile.cutoffTurnId];
+            for (const id of history) {
+                if (!id || !matches(id)) continue;
+                ids.add(id);
+                actors.add(character.characterId);
+            }
+        }
+    }
+    for (const frame of state.relationshipSourceSnapshots) if (matches(frame.turnId)) ids.add(frame.turnId);
+    return { ids, actors };
+}
+
+function sourceSnapshotForVariant(state, index, turnId, playerKey) {
+    const previousFrame = state.relationshipSourceSnapshots.findLast(row =>
+        row.playerKey === playerKey && row.turnId.startsWith(`m${index}-s`));
+    const priorOwner = state.personalityTimeline.find(row => row.turnId.startsWith(`m${index}-s`))?.playerKey;
+    if (priorOwner && priorOwner !== playerKey) return null;
+    const end = recoverVariantRelationshipSources({ context: liveContext(), state, previousFrame, turnId,
+        messageIndex: index, playerKey, characters: getRoster(state).characters.filter(row => row.trackingEnabled !== false && row.characterKind !== 'user'),
+        allowCurrentBindings: index === latestCharacterMessageIndex() });
+    return end.length ? { turnId, playerKey, pre: [], end } : null;
+}
+
 async function refreshEditedPersonality(index) {
-    const state = getChatState();
-    const position = state.personalityTimeline.findIndex((row) => row.turnId.startsWith(`m${index}-s`));
-    if (position < 0) return;
+    const state = getChatState(), playerKey = getPersonalityPlayer().key;
+    const position = state.personalityTimeline.findIndex(row => row.turnId.startsWith(`m${index}-s`));
     const previous = state.personalityTimeline[position];
     const message = context.chat?.[index];
     const turnId = message && createTurnId(index, message);
-    if (previous.turnId === turnId) return;
-    prunePersonalityTurns(state, new Set([previous.turnId]));
-    let ids = [];
-    const text = turnId && !message.is_user && !message.is_system ? personalityInput(index).targetMessage.text : '';
-    if (text) {
-        ids = personalityParticipants(getCandidates(), { characters: [] }, message, text);
-        // The edited passage may change its timeline. No new elapsed time has
-        // been established by the emotion appraisal for this historical edit.
-        state.personalityTimeline.splice(position, 0, { turnId, minutes: 0, playerKey: previous.playerKey, characterIds: ids });
+    const related = relatedHistoryTurns(state, id => id.startsWith(`m${index}-s`) && id !== turnId);
+    if (previous && previous.turnId !== turnId) related.ids.add(previous.turnId);
+    if (!related.ids.size) return;
+    const frame = turnId && !message.is_user && !message.is_system && sourceSnapshotForVariant(state,index,turnId,playerKey);
+    invalidateAnalysis(true);
+    prunePersonalityTurns(state, related.ids);
+    if (frame) state.relationshipSourceSnapshots.push(frame);
+    const ids = [];
+    if (previous && turnId && !message.is_user && !message.is_system) {
+        const text = personalityInput(index).targetMessage.text;
+        const roster = getCandidates();
+        const participants = text ? timelineParticipants(roster, { characters: [] }, message, text) : [];
+        ids.push(...participants.filter(id => personalityFields(roster.find(entry => entry.characterId === id))));
+        state.personalityTimeline.splice(position, 0, { turnId, minutes: 0, playerKey: previous.playerKey,
+            characterIds: ids, relationshipCharacterIds: participants });
+        for (const id of participants) related.actors.add(id);
     }
     state.revision++;
     const origin = chatIdentity(), originSession = session;
-    await saveChatState(state, { backupReason: 'before-personality-edit' });
+    await saveChatState(state, { backupReason: 'before-history-edit' });
     if (origin !== chatIdentity() || originSession !== session) return;
     panelController?.render();
-    if (getSettings().enabled) for (const id of ids) await analyzePersonality(id);
+    if (getSettings().enabled && (!previous || previous.playerKey === playerKey)) {
+        for (const id of ids) await analyzePersonality(id);
+        if (getSettings().relationshipAutoAnalysis) {
+            for (const id of related.actors) if (getCandidates().some(entry => entry.characterId === id)) await analyzeRelationship(id);
+        }
+    }
+    refreshInjection();
 }
 
 async function onMessageSwiped(index) {
     const messageIndex = Number(index);
     if (!Number.isInteger(messageIndex)) return;
+    rememberChatMessages();
     if (messageIndex < latestCharacterMessageIndex()) return refreshEditedPersonality(messageIndex);
-    const chat = chatIdentity();
-    const undo = undoReplacedTurn(messageIndex);
-    const originSession = session;
-    if (undo) await undo;
-    if (originSession !== session || chat !== chatIdentity()) return;
     const message = context.chat?.[messageIndex];
-    // Overswiping creates a new variant; MESSAGE_RECEIVED will settle it.
     if (message?.swipes?.[message.swipe_id] === message?.mes && message?.mes) {
-        void analyzeLatestMessage(false, messageIndex);
+        return onMessageReceived(messageIndex, 'selected-swipe');
     }
+    // A new swipe is attributed to the generation that supplies its final text.
+    await undoReplacedTurn(messageIndex);
+}
+
+function captureRelationshipFrame(state, playerKey, options) {
+    return getRoster(state).characters.filter(row => row.characterKind !== 'user' && row.trackingEnabled !== false)
+        .map(entry => currentRelationshipSources(liveContext(), state, entry, playerKey, options))
+        .filter(meaningfulSources);
 }
 
 function onGenerationAfterCommands(type, _args, dryRun) {
@@ -978,9 +1164,10 @@ function onGenerationAfterCommands(type, _args, dryRun) {
         // The activation event has no request ID. A nested auxiliary scan makes
         // attribution ambiguous, so let the target floor report a missing snapshot.
         pendingWorldGeneration = undefined;
+        pendingRelationshipGeneration = undefined;
         return;
     }
-    const preview = refreshInjection();
+    const preview = refreshInjection({ generationType: type });
     rememberChatMessages();
     const previousCharacterMessageIndex = latestCharacterMessageIndex();
     let lastVisibleIndex = -1;
@@ -998,29 +1185,47 @@ function onGenerationAfterCommands(type, _args, dryRun) {
         expectedMessageIndex: replacesExistingMessage ? lastVisibleIndex : (context.chat || []).length,
         generationKind: replacesExistingMessage ? 'existing-message' : 'new-message',
     };
+    const playerKey = getPersonalityPlayer().key;
+    const pre = captureRelationshipFrame(getChatState(), playerKey, { phase: 'pre', generationType: type });
+    pendingRelationshipGeneration = { ...anchor, owner: pendingInjectionOwner, playerKey, pre, generationType: type };
     pendingWorldGeneration = context.event_types.WORLD_INFO_ACTIVATED
         ? { ...anchor, owner: pendingInjectionOwner, preferences: getChatState().worldbookPreferences, activated: [] }
         : undefined;
-    if (!preview) {
-        pendingGenerationInjection = null;
-        return;
-    }
-    pendingGenerationInjection = {
+    pendingGenerationInjection = preview ? {
         kind: 'generation-input',
         capturedAt: new Date().toISOString(),
         ...anchor,
         previousCharacterMessageIndex,
         ...injectionSnapshot(preview),
-    };
+    } : null;
     panelController?.renderIO?.();
+    if (pendingWorldGeneration && pendingWorldGeneration.preferences.pins.length) {
+        return refreshWorldDecision(pendingWorldGeneration);
+    }
+}
+
+async function refreshWorldDecision(world) {
+    const frame = pendingRelationshipGeneration;
+    if (!frame || frame.owner !== world.owner) return;
+    const host = liveContext();
+    const snapshot = await resolveWorldbookSnapshot({ turnId: '', activated: world.activated,
+        preferences: world.preferences, loadBook: book => loadHostBook(host, book) });
+    if (world !== pendingWorldGeneration || frame !== pendingRelationshipGeneration ||
+        frame.owner !== chatIdentity() || frame.playerKey !== getPersonalityPlayer().key) return;
+    const options = { worldEntries: snapshot.entries, generationType: frame.generationType };
+    const preview = refreshInjection(options);
+    if (preview && pendingGenerationInjection) Object.assign(pendingGenerationInjection, injectionSnapshot(preview));
 }
 
 async function onMessageReceived(index, type) {
     const chat = chatIdentity();
-    const generated = type !== 'edited' && type !== 'first_message';
+    const variant = type === 'edited' || type === 'selected-swipe';
+    const generated = !variant && type !== 'first_message';
+    const relation = generated && chat === pendingRelationshipGeneration?.owner ? pendingRelationshipGeneration : null;
     const capture = generated && chat === pendingInjectionOwner ? pendingGenerationInjection : null;
     const world = generated && chat === pendingWorldGeneration?.owner ? pendingWorldGeneration : null;
-    if (type !== 'edited') {
+    if (!variant) {
+        pendingRelationshipGeneration = undefined;
         pendingWorldGeneration = undefined;
         pendingGenerationInjection = null;
         pendingInjectionOwner = undefined;
@@ -1033,9 +1238,12 @@ async function onMessageReceived(index, type) {
     const turnId = createTurnId(messageIndex, received);
     const replacesMessage = ['continue', 'append', 'regenerate', 'swipe', 'edited'].includes(type)
         || (type == null && (sameMessage || capture?.generationKind === 'existing-message'));
-    const undo = replacesMessage && undoReplacedTurn(messageIndex);
+    const playerKey = getPersonalityPlayer().key;
+    const savedState = variant ? getChatState() : null;
+    const variantFrame = variant && sourceSnapshotForVariant(savedState, messageIndex, turnId, playerKey);
+    const undo = (replacesMessage || variant) && undoReplacedTurn(messageIndex);
     const originSession = session;
-    const current = () => originSession === session && chat === chatIdentity() && context.chat?.[messageIndex]
+    const current = () => originSession === session && chat === chatIdentity() && getPersonalityPlayer().key === playerKey && context.chat?.[messageIndex]
         && createTurnId(messageIndex, context.chat[messageIndex]) === turnId;
     // A newly composed user message may arrive after AFTER_COMMANDS. Only
     // intervening user/system rows can legitimately move the generated floor.
@@ -1044,6 +1252,20 @@ async function onMessageReceived(index, type) {
         && context.chat.slice(frame.expectedMessageIndex, messageIndex).every((row) => row?.is_user || row?.is_system)));
     const matchingCapture = matches(capture);
     const matchingWorld = matches(world);
+    if (matches(relation) && relation.playerKey !== playerKey) return;
+    const relationPre = matches(relation) && relation.playerKey === playerKey ? relation.pre : [];
+    const roster = getRoster().characters.filter(row => row.characterKind !== 'user' && row.trackingEnabled !== false);
+    const speakerAvatar = received.original_avatar || received.avatar;
+    const names = roster.filter(row => row.characterName === received.name);
+    const speakerId = roster.find(row => row.characterId === speakerAvatar)?.characterId ||
+        (names.length === 1 ? names[0].characterId : '');
+    // Capture the end reading on arrival, before queued requests or the next floor can change host variables.
+    const relationEnd = variant ? [] : captureRelationshipFrame(getChatState(), playerKey, {
+        phase: 'end', turnId, rawMessage: String(received.mes || ''), messageActorId: speakerId,
+        generationType: relation?.generationType || type,
+    });
+    const relationshipSnapshot = variantFrame || (relationPre.length || relationEnd.length
+        ? { turnId, playerKey, pre: relationPre, end: relationEnd } : null);
     const host = liveContext();
     const snapshotRead = matchingWorld && resolveWorldbookSnapshot({
         turnId, activated: world.activated, preferences: world.preferences,
@@ -1055,8 +1277,16 @@ async function onMessageReceived(index, type) {
         if (undo) await undo;
         const snapshot = await snapshotRead;
         if (!current()) return;
-        if (snapshot || matchingCapture) {
+        const historical = savedState && relatedHistoryTurns(savedState, id => id.startsWith(`m${messageIndex}-s`) && id !== turnId);
+        const bound = relationshipSnapshot && [...relationshipSnapshot.pre, ...relationshipSnapshot.end].some(row =>
+            row.bindings?.length || row.readings?.length || Object.keys(row.definitions || {}).length);
+        // Persist volatile readings immediately. Static card context can share the
+        // ordinary successful appraisal write and must not consume its retry.
+        const captureNow = snapshot || matchingCapture || bound || historical?.ids.size;
+        if (captureNow) {
             const state = getChatState();
+            if (historical?.ids.size) prunePersonalityTurns(state, historical.ids);
+            setRelationshipFrame(state, relationshipSnapshot);
             if (snapshot) {
                 state.worldInfoSnapshots = [...state.worldInfoSnapshots.filter((row) => row.turnId !== turnId), snapshot].slice(-20);
             }
@@ -1070,7 +1300,7 @@ async function onMessageReceived(index, type) {
             try { await saveChatState(state); }
             catch (error) { notify(`生成来源记录保存失败：${error.message}`, 'warning'); }
         }
-        if (current()) await analyzeMessage(false, messageIndex, turnId, current);
+        if (current()) await analyzeMessage(false, messageIndex, turnId, current, captureNow ? null : relationshipSnapshot);
     }
     analysisQueue = analysisQueue.then(settleReceived, settleReceived);
     return analysisQueue;
@@ -1080,6 +1310,7 @@ function onChatChanged() {
     rememberChatMessages();
     invalidateAnalysis();
     observedBookScopes = new Map();
+    pendingRelationshipGeneration = undefined;
     pendingWorldGeneration = undefined;
     pendingGenerationInjection = null;
     pendingInjectionOwner = undefined;
@@ -1112,16 +1343,18 @@ export function onActivate() {
         eventSource.on(event_types.WORLDINFO_ENTRIES_LOADED, (groups) => { observedBookScopes = readBookScopes(groups); });
     }
     if (event_types.GENERATION_STOPPED) {
-        eventSource.on(event_types.GENERATION_STOPPED, () => { pendingWorldGeneration = undefined; });
+        eventSource.on(event_types.GENERATION_STOPPED, () => { pendingWorldGeneration = undefined; pendingRelationshipGeneration = undefined; });
     }
     if (event_types.WORLD_INFO_ACTIVATED) eventSource.on(event_types.WORLD_INFO_ACTIVATED, (entries) => {
         if (!pendingWorldGeneration || pendingWorldGeneration.owner !== chatIdentity()) return;
         pendingWorldGeneration.activated = prepareWorldActivations(entries);
+        return refreshWorldDecision(pendingWorldGeneration);
     });
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.on(event_types.MESSAGE_SWIPED, onMessageSwiped);
     if (event_types.MESSAGE_EDITED) {
         eventSource.on(event_types.MESSAGE_EDITED, (index) => {
+            rememberChatMessages();
             if (Number(index) === latestCharacterMessageIndex()) return onMessageReceived(Number(index), 'edited');
             return refreshEditedPersonality(Number(index)).catch((error) => notify(`人格资料更新失败：${error.message}`, 'warning'));
         });
@@ -1133,7 +1366,8 @@ export function onActivate() {
             rememberChatMessages();
             let state = getChatState();
             if (range && range.start < chat.length) {
-                if (!state.processedTurns.length && !state.generationInjectionLog.length && !state.worldInfoSnapshots.length) return;
+                if (!state.processedTurns.length && !state.personalityTimeline.length && !Object.values(state.characters).some(row => row.relationship)
+                    && !state.generationInjectionLog.length && !state.worldInfoSnapshots.length && !state.relationshipSourceSnapshots.length) return;
                 reindexChatHistory(state, range.start, range.count);
                 await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });
                 refreshInjection();
@@ -1143,10 +1377,9 @@ export function onActivate() {
                 const match = /^m(\d+)-s/.exec(snapshot?.turnId);
                 return match && Number(match[1]) >= chat.length;
             });
-            const discarded = new Set(state.personalityTimeline.filter((entry) => {
-                const match = /^m(\d+)-s/.exec(entry.turnId);
-                return match && Number(match[1]) >= chat.length;
-            }).map((row) => row.turnId));
+            const removed = id => Number(/^m(\d+)-s/.exec(id)?.[1]) >= chat.length;
+            const { ids: discarded } = relatedHistoryTurns(state, removed);
+            for (const item of state.personalityTimeline) if (removed(item.turnId)) discarded.add(item.turnId);
             const retainedSources = state.worldInfoSnapshots.filter((row) => {
                 const match = /^m(\d+)-s/.exec(row.turnId);
                 return match && Number(match[1]) < chat.length;
