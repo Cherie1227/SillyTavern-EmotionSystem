@@ -30,7 +30,7 @@
     margin: 0;
     width: auto;
     min-height: 32px;
-    font-size: .82rem;
+    font-size: calc(.82 * var(--es-type-size, 14px));
     font-weight: 520;
     line-height: 1.25;
     cursor: pointer;
@@ -49,7 +49,7 @@
     width: auto;
     max-width: 100%;
     min-height: 35px;
-    font-size: .78rem;
+    font-size: calc(.78 * var(--es-type-size, 14px));
 }
 #emotion-system-panel-page #emotion-system-emotion-filter:disabled { opacity: .55; }
 .es-aff-filter-line { padding-bottom: .65rem; border-bottom: 1px solid var(--aff-line); }
@@ -78,14 +78,14 @@
 }
 #emotion-system-emotion-count, .es-aff-section-head > span {
     font-variant-numeric: tabular-nums;
-    font-size: .75rem;
+    font-size: calc(.75 * var(--es-type-size, 14px));
     color: var(--es-muted);
 }
 .es-aff-section { display: grid; gap: .55rem; min-width: 0; }
 .es-aff-section-head { justify-content: flex-start; gap: .55rem; }
 #emotion-system-panel-page .es-aff-section-head h4 {
     margin: 0;
-    font: 600 1.12rem/1.45 var(--es-serif, serif);
+    font: 600 calc(1.12 * var(--es-type-size, 14px))/1.45 var(--es-serif, serif);
     letter-spacing: .02em;
 }
 .es-aff-list { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; align-items: start; }
@@ -109,23 +109,23 @@
 .es-aff-card > summary:hover { background: color-mix(in srgb, var(--aff-color) 6%, var(--aff-surface)); }
 .es-aff-card > summary:focus-visible { outline: 2px solid var(--aff-focus); outline-offset: -3px; }
 .es-aff-card-head { display: flex; gap: .48rem; align-items: baseline; min-width: 0; }
-.es-aff-card-head > strong { font: 600 1.04rem/1.45 var(--es-serif, serif); overflow-wrap: anywhere; }
-.es-aff-weight { margin-left: auto; color: var(--es-muted); font-size: .72rem; }
-.es-aff-score { color: var(--aff-color); line-height: 1.15; font-size: 1.07rem; font-weight: 625; font-variant-numeric: tabular-nums; }
-.es-aff-aftershock { color: var(--aff-color); font-size: .69rem; }
+.es-aff-card-head > strong { font: 600 calc(1.04 * var(--es-type-size, 14px))/1.45 var(--es-serif, serif); overflow-wrap: anywhere; }
+.es-aff-weight { margin-left: auto; color: var(--es-muted); font-size: calc(.72 * var(--es-type-size, 14px)); }
+.es-aff-score { color: var(--aff-color); line-height: 1.15; font-size: calc(1.07 * var(--es-type-size, 14px)); font-weight: 625; font-variant-numeric: tabular-nums; }
+.es-aff-aftershock { color: var(--aff-color); font-size: calc(.69 * var(--es-type-size, 14px)); }
 .es-aff-chevron { align-self: center; height: 7px; width: 7px; border-right: 1px solid var(--es-muted); border-bottom: 1px solid var(--es-muted); transform: rotate(45deg); margin: 0 2px 3px 3px; }
 .es-aff-card[open] .es-aff-chevron { transform: rotate(225deg); margin-top: 4px; margin-bottom: 0; }
 .es-aff-track { height: 4px; overflow: hidden; background: color-mix(in srgb, var(--aff-color) 12%, var(--es-bg)); border-radius: 3px; }
 .es-aff-track > span { display: block; height: 100%; border-radius: inherit; background: var(--aff-color); }
-.es-aff-preview { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .78rem; color: var(--es-muted); }
+.es-aff-preview { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: calc(.78 * var(--es-type-size, 14px)); color: var(--es-muted); }
 .es-aff-card[open] .es-aff-preview { display: none; }
-.es-aff-card-body { display: grid; gap: .65rem; border-top: 1px solid var(--aff-line); padding: .8rem .95rem; font-size: .84rem; line-height: 1.6; }
+.es-aff-card-body { display: grid; gap: .65rem; border-top: 1px solid var(--aff-line); padding: .8rem .95rem; font-size: calc(.84 * var(--es-type-size, 14px)); line-height: 1.6; }
 .es-aff-card-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.es-aff-card-meta, .es-aff-cause small, .es-aff-source span { color: var(--es-muted); font-size: .73rem; }
+.es-aff-card-meta, .es-aff-cause small, .es-aff-source span { color: var(--es-muted); font-size: calc(.73 * var(--es-type-size, 14px)); }
 .es-aff-cause + .es-aff-cause { border-top: 1px solid var(--aff-line); padding-top: .65rem; }
 .es-aff-cause small { display: block; margin-top: .28rem; }
 #emotion-system-panel-page .es-aff-aux > summary {
-    font-size: .87rem; font-weight: 580; line-height: 1.5; cursor: pointer;
+    font-size: calc(.87 * var(--es-type-size, 14px)); font-weight: 580; line-height: 1.5; cursor: pointer;
 }
 #emotion-system-panel-page .es-aff-aux[open] > summary { margin-bottom: .8rem; }
 .es-aff-metrics { gap: 1.25rem; }

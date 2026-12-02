@@ -22,8 +22,13 @@ function valueText(value, direction, trend) {
     return '未知';
 }
 
-function scopeName(row) {
-    return [...new Set([audiences[row.audience], row.target, row.domain, row.scopeKey, row.condition].filter(Boolean))].join(' · ');
+function scopeName(row, player) {
+    const isUser = row.audience === 'user';
+    const audience = isUser && player?.name ? '对 ' + player.name : audiences[row.audience];
+    const userKeys = new Set(['{{user}}', player?.name, ...(player?.aliases || []), row.target].filter(Boolean));
+    const keys = [audience, isUser ? '' : row.target, row.domain,
+        isUser && userKeys.has(row.scopeKey) ? '' : row.scopeKey, isUser && userKeys.has(row.condition) ? '' : row.condition];
+    return [...new Set(keys.filter(Boolean))].join(' · ');
 }
 
 function floorName(turnId) {
@@ -53,34 +58,69 @@ function hasEvidence(facet) {
         || facet.observations.length > 0 || facet.baselines.length > 0 || facet.local?.length > 0;
 }
 
-function changeHistory(changes) {
-    return evidenceBlock('已生效的偏移', changes, (row) => [floorName(row.turnId), scopeName(row),
+function changeHistory(changes, player) {
+    return evidenceBlock('已生效的偏移', changes, (row) => [floorName(row.turnId), scopeName(row, player),
         routeNames[row.route], `${score(row.before)} → ${score(row.after)}`].filter(Boolean).join(' · '));
 }
 
-function valuePair(firstLabel, firstValue, secondLabel, secondValue, className = 'es-persona-pair') {
-    const pair = make('dl', className);
-    pair.append(make('dt', '', firstLabel), make('dd', '', firstValue),
-        make('dt', '', secondLabel), make('dd', '', secondValue));
-    return pair;
+function readingValues(state) {
+    return [valueText(state.baseline, state.baselineDirection), valueText(state.current, state.direction, state.trend)];
 }
 
-function stateDetails(state) {
+function readingRank(state) {
+    return readingValues(state).some(value => value !== '未知') ? 2 : hasEvidence(state) ? 1 : 0;
+}
+
+function readingTable(entries) {
     const block = make('div', 'es-persona-reading');
-    block.append(valuePair('初始', valueText(state.baseline, state.baselineDirection),
-        '当前', valueText(state.current, state.direction, state.trend), 'es-persona-values'));
-    const stability = tiers[state.stability];
-    const tier = tiers[state.tier || state.defaultTier];
-    if (stability || tier) {
-        block.append(make('p', 'emotion-system-card-note', [
-            `稳定程度 · ${stability || '未知'}`, tier && `更新门槛 · ${tier}`,
-        ].filter(Boolean).join('　')));
+    const table = make('table', 'es-persona-readings-table');
+    table.setAttribute('aria-label', '不同对象的人格读数');
+    const heading = table.createTHead().insertRow();
+    for (const label of ['适用对象', '初始', '当前']) {
+        const cell = make('th', '', label);
+        cell.scope = 'col';
+        heading.append(cell);
     }
-    if (state.stabilityQuote) block.append(make('blockquote', 'es-persona-source', state.stabilityQuote));
+    const sides = [...entries].sort((a,b) => readingRank(b.state) - readingRank(a.state));
+    const body = table.createTBody();
+    if (sides.every(({state}) => readingValues(state).every(value => value === '未知'))) {
+        const row = body.insertRow();
+        const label = make('th', '', sides.map(side => side.label).join('／'));
+        label.scope = 'row';
+        const empty = make('td', 'es-persona-empty-value', '尚无可判定的读数');
+        empty.colSpan = 2;
+        row.append(label, empty);
+    } else for (const {label, state} of sides) {
+        const tr = body.insertRow();
+        const name = make('th', '', label);
+        name.scope = 'row';
+        const values = readingValues(state);
+        if (state.readingAudience === 'shared' && values.some(value => value !== '未知')) {
+            name.append(make('small', 'es-persona-reading-origin', '沿用一般倾向'));
+        }
+        tr.append(name);
+        if (values.every(value => value === '未知')) {
+            const empty = make('td', 'es-persona-empty-value', '暂无读数');
+            empty.colSpan = 2;
+            tr.append(empty);
+        } else for (const value of values) {
+            tr.append(make('td', '', value === '未知' ? '—' : value));
+        }
+    }
+    block.append(table);
     return block;
 }
 
-function facetDetails(facet, expanded, otherFacet, otherLabel) {
+function readingRules(state, label) {
+    const rule = make('p', 'es-persona-threshold');
+    const tier = tiers[state.tier || state.defaultTier];
+    const stability = tiers[state.stability];
+    rule.append(make('strong', '', '更新门槛'), document.createTextNode(' ' + [tier, label, stability && '已确认稳定程度 · ' + stability].filter(Boolean).join(' · ')));
+    if (state.stabilityQuote) rule.append(make('span', 'es-persona-rule-source', '依据 · ' + state.stabilityQuote));
+    return rule;
+}
+
+function facetDetails(facet, expanded, otherFacet, selectedLabel, otherLabel, player) {
     const details = make('details', 'es-persona-facet');
     details.dataset.facetId = facet.id;
     details.dataset.domain = facet.domain || '';
@@ -88,12 +128,12 @@ function facetDetails(facet, expanded, otherFacet, otherLabel) {
     details.open = expanded;
     const summary = make('summary');
     const current = valueText(facet.current, facet.direction, facet.trend);
-    let value = current;
+    let value = current === '未知' ? '暂无读数' : current;
     if (Number.isFinite(facet.current) && facet.offset) value = `${score(facet.baseline)} → ${current}`;
     else if (current === '未知' && facet.local?.length) value = `${facet.local.length} 条限定记录`;
     else if (current === '未知' && facet.observations.length) value = '已有观察';
     else if (current === '未知' && otherFacet && hasEvidence(otherFacet)) value = '另一侧有依据';
-    summary.append(make('strong', '', facet.label), make('span', 'es-persona-facet-score', value));
+    summary.append(make('strong', '', facet.label), make('span', value === '暂无读数' ? 'es-persona-facet-score es-persona-no-reading' : 'es-persona-facet-score', value));
     const plot = make('span', 'es-tide-facet-track');
     plot.setAttribute('aria-hidden', 'true');
     if (Number.isFinite(facet.current)) {
@@ -110,16 +150,17 @@ function facetDetails(facet, expanded, otherFacet, otherLabel) {
     if (plot.childElementCount) summary.append(plot);
     details.append(summary);
     if (facet.meaning) details.append(make('p', 'emotion-system-card-note', facet.meaning));
-    details.append(stateDetails(facet));
-    if (otherFacet) details.append(valuePair('当前视图', current, otherLabel,
-        valueText(otherFacet.current, otherFacet.direction, otherFacet.trend)));
-    const source = { card: '角色档案', story: '正文中的持续表现' }[facet.baselineSource];
-    if (source) details.append(make('p', 'emotion-system-card-note',
-        [source, audiences[facet.baselineAudience]].filter(Boolean).join(' · ')));
+    const sides = [{label: selectedLabel, state: facet}];
+    if (otherFacet) sides.push({label: otherLabel, state: otherFacet});
+    details.append(readingTable(sides));
+    const differentRule = otherFacet && (facet.tier !== otherFacet.tier || facet.stability !== otherFacet.stability
+        || facet.stabilityQuote !== otherFacet.stabilityQuote);
+    details.append(readingRules(facet, differentRule ? selectedLabel : ''));
+    if (differentRule) details.append(readingRules(otherFacet, otherLabel));
     for (const local of facet.local || []) {
         const area = make('section', 'es-persona-local');
-        area.append(make('strong', 'es-persona-caption', scopeName(local) || '限定条件'), stateDetails(local));
-        if (local.changes?.length) area.append(changeHistory(local.changes));
+        area.append(make('strong', 'es-persona-caption', scopeName(local, player) || '限定条件'), readingTable([{ label: selectedLabel, state: local }]), readingRules(local));
+        if (local.changes?.length) area.append(changeHistory(local.changes, player));
         details.append(area);
     }
     if (otherFacet?.local?.length) {
@@ -128,24 +169,26 @@ function facetDetails(facet, expanded, otherFacet, otherLabel) {
             const comparison = make('details', 'es-persona-local');
             comparison.append(make('summary', '', `${otherLabel} · ${otherLocal.length} 条限定记录`));
             for (const row of otherLocal) {
-                comparison.append(make('strong', 'es-persona-caption', scopeName(row)), stateDetails(row));
+                comparison.append(make('strong', 'es-persona-caption', scopeName(row, player)), readingTable([{ label: otherLabel, state: row }]), readingRules(row));
             }
             details.append(comparison);
         }
     }
-    if (facet.baselines.length) details.append(evidenceBlock('档案依据', facet.baselines,
-        (row) => [sourceNames[row.source] || row.source || '人物档案', scopeName(row)].filter(Boolean).join(' · ')));
-    if (facet.changes.length) details.append(changeHistory(facet.changes));
-    if (facet.observations.length) details.append(evidenceBlock('剧情观察', facet.observations,
-        (row) => [floorName(row.turnId), evidenceKinds[row.kind], scopeName(row), row.context || row.scene].filter(Boolean).join(' · ')));
+    const baselines = [...facet.baselines, ...(otherFacet?.baselines || []).filter(row => row.audience !== 'shared')];
+    if (baselines.length) details.append(evidenceBlock('档案依据', baselines,
+        (row) => [sourceNames[row.source] || row.source || '人物档案', scopeName(row, player)].filter(Boolean).join(' · ')));
+    if (facet.changes.length) details.append(changeHistory(facet.changes, player));
+    const observations = [...facet.observations, ...(otherFacet?.observations || []).filter(row => row.audience !== 'shared')];
+    if (observations.length) details.append(evidenceBlock('剧情观察', observations,
+        (row) => [floorName(row.turnId), evidenceKinds[row.kind], scopeName(row, player), row.context || row.scene].filter(Boolean).join(' · ')));
     return details;
 }
 
-function noteDetails(note) {
+function noteDetails(note, player) {
     const article = make('article', 'es-persona-entry');
     article.dataset.noteType = note.type;
     article.append(make('strong', '', noteTypes[note.type] || '人物记录'),
-        make('span', 'es-persona-entry-meta', [noteStatuses[note.status], scopeName(note)].filter(Boolean).join(' · ')));
+        make('span', 'es-persona-entry-meta', [noteStatuses[note.status], scopeName(note, player)].filter(Boolean).join(' · ')));
     if (note.meaning) article.append(make('p', '', note.meaning));
     if (note.trigger && note.trigger !== note.condition) article.append(make('p', '', `触发 · ${note.trigger}`));
     if (note.reactions?.length) {
@@ -165,7 +208,7 @@ function noteDetails(note) {
 
 const habitStatuses = { established: '已确认', observed: '观察中', paused: '已暂停', retired: '已结束' };
 
-function habitDetails(habit, open) {
+function habitDetails(habit, open, player) {
     const item = make('details', 'es-persona-habit');
     item.dataset.habitId = habit.id;
     item.dataset.habitStatus = habit.status;
@@ -181,17 +224,37 @@ function habitDetails(habit, open) {
         pair.append(make('dt', '', label), make('dd', '', value));
         body.append(pair);
     };
-    add('范围', [...new Set([audiences[habit.audience], habit.target, habit.domain, habit.scopeKey,
-        { situation: '特定场景', relationship: '特定关系' }[habit.scope]].filter(Boolean))].join(' · '));
-    add('关系阶段', habit.stage);
-    add('生效条件', habit.condition);
-    if (habit.trigger !== habit.condition) add('触发', habit.trigger);
-    if (habit.reactions?.length && habit.meaning) add('表现', habit.reactions.join('、'));
-    add('例外', habit.exception);
+    const proof = habit.habitQuote && habit.quote.includes(habit.habitQuote) ? habit.habitQuote : habit.quote;
+    const userScope = new Set(['{{user}}', player?.name, ...(player?.aliases || []), habit.target]);
+    const target = habit.audience === 'user' ? '对 ' + (player?.name || '当前玩家')
+        : habit.audience === 'specific' ? habit.target : habit.audience === 'unknown' ? '互动对象未明确' : audiences[habit.audience];
+    const seen = new Set();
+    const keyOf = value => value.normalize('NFKC').replace(/\s+/gu, '').replace(/[。.!！]$/u,'')
+        .replace(/^(?:每当|每逢|当|在)/u, '').replace(/(?:的时候|之时|时)$/u, '');
+    function once(label, values) {
+        const distinct = [];
+        for (const value of values.filter(Boolean)) {
+            const key = keyOf(value);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            distinct.push(value);
+        }
+        add(label, distinct.join(' · '));
+    }
+    once('适用范围', [target, habit.domain, habit.scope === 'relationship' && habit.audience !== 'unknown' &&
+        !userScope.has(habit.scopeKey) ? habit.scopeKey : '']);
+    once('关系阶段', [habit.stage]);
+    once('生效条件', habit.displayConditions);
+    if (habit.meaning) seen.add(keyOf(habit.meaning));
+    once('表现', habit.reactions.filter(value => !habit.meaning.includes(value)));
+    once('例外', [habit.exception]);
     const source = sourceNames[habit.source] || ({ story: '剧情正文', card: '角色卡' })[habit.source] || habit.source;
     add('依据', [source, floorName(habit.turnId), habit.evidenceCount ? habit.evidenceCount + ' 条证据' : ''].filter(Boolean).join(' · '));
-    const proof = habit.habitQuote || habit.quote;
-    if (proof) body.append(make('blockquote', '', proof));
+    if (habit.quote) {
+        const evidence = make('details', 'es-persona-note-source');
+        evidence.append(make('summary', '', '查看原文'), make('blockquote', '', habit.quote));
+        body.append(evidence);
+    }
     const last = habit.lastOpportunity;
     if (last?.quote) {
         add('最近适用记录', [floorName(last.turnId), last.status === 'matched' ? '符合触发条件' : '触发条件排除'].filter(Boolean).join(' · '));
@@ -204,7 +267,7 @@ function habitDetails(habit, open) {
 function renderHabits(personality, player, sameSelection) {
     const list = el('habits-list');
     if (!list) return;
-    const rows = getHabitRecords(personality, player?.key || '');
+    const rows = getHabitRecords(personality, player?.key || '', [player?.name, ...(player?.aliases || [])]);
     const open = new Set(sameSelection ? [...list.querySelectorAll('[data-habit-id][open]')].map(item => item.dataset.habitId) : []);
     const showPast = sameSelection && list.querySelector('.es-persona-habit-history')?.open;
     const personal = [], directed = [], history = [];
@@ -221,14 +284,14 @@ function renderHabits(personality, player, sameSelection) {
         const head = make('div', 'es-record-group-heading');
         head.append(make('h5', '', title), make('small', '', group.length + ' 条'));
         section.append(head);
-        if (group.length) section.append(...group.map(row => habitDetails(row, open)));
+        if (group.length) section.append(...group.map(row => habitDetails(row, open, player)));
         else section.append(make('p', 'es-record-empty', '暂无已确认的习惯。'));
         nodes.push(section);
     }
     if (history.length) {
         const box = make('details', 'es-persona-habit-history');
         box.open = Boolean(showPast);
-        box.append(make('summary', '', '观察、历史与其他适用范围 · ' + history.length), ...history.map(row => habitDetails(row, open)));
+        box.append(make('summary', '', '观察、历史与其他适用范围 · ' + history.length), ...history.map(row => habitDetails(row, open, player)));
         nodes.push(box);
     }
     list.replaceChildren(...nodes);
@@ -257,12 +320,13 @@ function commitmentClues(state, characterId, player) {
             if (goal.target !== '{{user}}' && !names.has(goal.target)) continue;
             const facts = log.facts.filter(f => f?.evidenceId === change.evidenceId);
             const fact = facts.length === 1 ? facts[0] : null;
-            if (fact?.type !== 'present' || typeof fact.reactionQuote !== 'string' || !fact.reactionQuote.trim()) continue;
+            if (fact?.type !== 'present') continue;
+            const supported = [fact.anchorQuote, fact.reactionQuote].filter(quote => typeof quote === 'string' && quote.trim());
+            if (!supported.length) continue;
             const id = JSON.stringify([log.turnId, log.eventId, change.desireId]);
             if (!clues.has(id)) clues.set(id, { id, turnId: log.turnId, title: change.label || goal.label, quotes: new Set() });
             const quotes = clues.get(id).quotes;
-            if (typeof fact.anchorQuote === 'string' && fact.anchorQuote.trim()) quotes.add(fact.anchorQuote);
-            quotes.add(fact.reactionQuote);
+            for (const quote of supported) quotes.add(quote);
         }
     }
     return [...clues.values()];
@@ -294,10 +358,11 @@ function renderCommitments(state, characterId, player, sameSelection) {
     list.replaceChildren(heading, explanation, ...records);
 }
 
-function chartRow(domain, selected, choose, otherValue, otherLabel) {
+function chartRow(domain, selected, choose, otherValue, otherLabel, comparisonHint) {
     const row = make('button', 'es-persona-axis');
     row.type = 'button';
     row.dataset.domain = domain.id;
+    if (comparisonHint) row.title = comparisonHint;
     row.setAttribute('aria-pressed', String(selected));
     row.setAttribute('aria-controls', 'emotion-system-personality-facets');
     row.setAttribute('aria-label', `${domain.label}，初始${score(domain.baseline)}，当前${score(domain.current)}，${domain.known}/${domain.total} 项侧面有依据`);
@@ -307,6 +372,7 @@ function chartRow(domain, selected, choose, otherValue, otherLabel) {
     track.setAttribute('aria-hidden', 'true');
     if (Number.isFinite(domain.current)) {
         track.classList.add('has-value');
+        track.style.setProperty('--es-axis-value', domain.current + '%');
         if (Number.isFinite(domain.baseline)) {
             const initial = make('i', 'es-persona-open-dot');
             initial.style.left = `${domain.baseline}%`;
@@ -397,7 +463,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         el('other-key').hidden = !comparing;
         el('other-key').lastElementChild.textContent = otherLabel;
         el('chart-note').textContent = comparing
-            ? '两侧采用相同侧面时显示另一侧均值。点击维度可逐项对照。'
+            ? '两侧已知数值来自同一组侧面时显示对照均值。缺少可比值时，可点击维度核对每个侧面及其适用对象。'
             : '点击维度查看四个侧面。仅有方向的字段不参与均值。';
         function comparisonValue(id) {
             if (!other) return null;
@@ -434,10 +500,13 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
             render();
             el('domain-title').focus({ preventScroll: true });
             el('domain-title').scrollIntoView({ block: 'nearest' });
-        }, comparisonValue(domain.id), otherLabel)));
+        }, comparisonValue(domain.id), otherLabel, other && comparisonValue(domain.id) === null
+            ? '暂缺可比均值。点击查看两侧各字段的来源与读数。' : '')));
         tide.render(chart, view.domains);
         const open = new Set(sameCharacter ? [...el('body').querySelectorAll('details[open][data-facet-id]')].map((node) => node.dataset.facetId) : []);
-        const details = (facet) => facetDetails(facet, open.has(facet.id), otherFacets.get(facet.id), otherLabel);
+        const details = (facet) => facetDetails(facet, open.has(facet.id), otherFacets.get(facet.id), lens === 'user' ? userLabel : '对外', otherLabel, player);
+        const knownFirst = (f) => Math.max(readingRank(f), otherFacets.has(f.id) ? readingRank(otherFacets.get(f.id)) : 0);
+        const ordered = list => list.sort((a,b) => knownFirst(b) - knownFirst(a));
         const hasVisibleEvidence = (facet) => hasEvidence(facet) || (other && hasEvidence(otherFacets.get(facet.id)));
         if (groupPicker) {
             const options = [['all', '全部类别'], ...Object.entries(PERSONALITY_GROUPS)];
@@ -456,7 +525,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         const facets = el('facets');
         if (chartMode) {
             el('domain-title').textContent = `${active.label} · 人格侧面`;
-            facets.replaceChildren(...view.facets.filter((facet) => facet.domain === domainId).map(details));
+            facets.replaceChildren(...ordered(view.facets.filter((facet) => facet.domain === domainId)).map(details));
         } else {
             const available = view.facets.filter((f) => groupId === 'all' || f.group === groupId);
             const evidenced = available.filter(hasVisibleEvidence).length;
@@ -468,7 +537,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
                 const section = make('section', 'es-persona-group');
                 section.dataset.personalityGroup = id;
                 if (groupId === 'all') section.append(make('h5', '', label));
-                section.append(...members.map(details));
+                section.append(...ordered(members).map(details));
                 groups.push(section);
             }
             facets.replaceChildren(...(groups.length ? groups : [make('p', 'emotion-system-card-note', '当前视图尚无这类字段的依据。勾选「显示未知字段」可查看词典。')]));
@@ -479,7 +548,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         if (el('notes')) {
             const notes = view.notes || [];
             el('notes').hidden = !notes.length;
-            el('notes-list').replaceChildren(...notes.map(noteDetails));
+            el('notes-list').replaceChildren(...notes.map(note => noteDetails(note, player)));
         }
         if (focusedDomain || focusedFacet) {
             const next = focusedDomain

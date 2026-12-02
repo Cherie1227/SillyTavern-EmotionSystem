@@ -5,7 +5,7 @@ import { round } from '../core/state.js';
 import { byId, make, showChangeLink, text } from './elements.js';
 
 const VALENCES = { positive: '愉快', negative: '不愉快', mixed: '视情境' };
-const AUXILIARY = ['es-aff-metrics', 'es-aff-history', 'emotion-system-legacy-card', 'emotion-system-character-profile-section'];
+const AUXILIARY = ['es-aff-metrics', 'es-aff-history', 'emotion-system-character-profile-section'];
 
 function cardKey(row, layer) {
     return JSON.stringify([layer, row.id || row.emotionId, row.rootId || '']);
@@ -128,7 +128,7 @@ export function createEmotionPage() {
             event?.turnId, () => byId('es-aff-history'), event?.eventId || event?.turnId);
         if (!current) {
             state = null;
-            for (const id of ['emotion-system-immediate-list', 'emotion-system-emotion-list', 'emotion-system-legacy-list']) {
+            for (const id of ['emotion-system-immediate-list', 'emotion-system-emotion-list']) {
                 byId(id)?.replaceChildren();
             }
             return;
@@ -138,13 +138,6 @@ export function createEmotionPage() {
         }
         state = byCharacter.get(current.characterId);
         renderRows();
-        const legacy = byId('emotion-system-legacy-list');
-        const legacyRows = [
-            ...current.legacyImmediateEmotions.map((row) => makeCard(row, 'immediate', state)),
-            ...current.legacyEmotions.map((row) => makeCard(row, 'persistent', state)),
-        ];
-        legacy.replaceChildren(...legacyRows);
-        byId('emotion-system-legacy-card').hidden = !legacyRows.length;
         for (const id of AUXILIARY) byId(id).open = state.sections.has(id);
         if (focusedKey && !page().hidden) {
             const focused = [...page().querySelectorAll('[data-aff-key]')].find((card) => card.dataset.affKey === focusedKey);
