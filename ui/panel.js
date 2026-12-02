@@ -2,6 +2,7 @@ import { buildPanelModel } from '../core/panel.js';
 import { filterModelIds } from '../core/api.js';
 import { ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
 import { DEFAULT_SETTINGS, EMOTION_BY_ID } from '../core/constants.js';
+import { round } from '../core/state.js';
 import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } from '../core/input-filter.js';
 
 function byId(id) {
@@ -132,7 +133,8 @@ export function createEmotionPanelController({
             for (const change of event.changes) {
                 const line = make('div', 'emotion-system-event-change');
                 const typeLabel = { release: '释放', decay: '时间衰减', immediate: '即时', 'immediate-decay': '即时衰减' }[change.type] || '';
-                line.append(document.createTextNode(`${change.label} ${change.before} → ${change.after}（${signed(change.delta)}）${typeLabel ? ' · ' + typeLabel : ''}`));
+                const valueChange = change.after === null ? '即时读数已结束' : `${change.after}（${signed(change.delta)}）`;
+                line.append(document.createTextNode(`${change.label} ${change.before} → ${valueChange}${typeLabel ? ' · ' + typeLabel : ''}`));
                 if (change.cause) line.append(make('small', '', change.cause));
                 if (change.rootId && !change.rootId.startsWith('legacy:')) line.append(make('small', '', `起因标识：${change.rootId}`));
                 card.append(line);
@@ -158,6 +160,20 @@ export function createEmotionPanelController({
         }
     }
 
+    function appendMotivation(item, view, storedCause) {
+        if (view.rule === 'inactive') return;
+        const notes = [`基础迫切 ${round(view.baseUrgency)}`];
+        if (view.opportunity === 'available') notes.push('当前有机会');
+        if (view.opportunity === 'blocked') notes.push('当前机会受限');
+        item.append(make('p', 'emotion-system-emotion-cause', notes.join(' · ')));
+        const timing = make('div', 'emotion-system-motivation');
+        timing.append(make('strong', '', view.ruleLabel), make('span', '', view.ruleText));
+        const feedback = { acted: '已行动', restrained: '已克制', deferred: '已暂缓', unmet: '结果未达成，可继续' }[view.response];
+        if (feedback) timing.append(make('span', '', view.responseCause ? `${feedback} · ${view.responseCause}` : feedback));
+        if (view.cause && view.cause !== storedCause && view.cause !== view.responseCause) timing.append(make('span', '', view.cause));
+        item.append(timing);
+    }
+
     function renderBriefStates(section, states) {
         const card = byId(`emotion-system-${section}-card`);
         const list = byId(`emotion-system-${section}-list`);
@@ -166,13 +182,28 @@ export function createEmotionPanelController({
         list.replaceChildren();
         for (const state of states) {
             const item = make('article', 'emotion-system-emotion-item');
-            item.append(meter(state.label, state.value));
+            if (state.motivation && state.motivation.rule !== 'inactive') {
+                item.append(make('strong', '', state.label));
+                const values = make('div', 'emotion-system-desire-meters is-drive');
+                values.append(
+                    meter('当前迫切', round(state.motivation.urgency), { tone: 'is-relation' }),
+                    meter('冲动', round(state.motivation.impulse)),
+                );
+                item.append(values);
+                appendMotivation(item, state.motivation, state.cause);
+            } else {
+                item.append(meter(state.label, state.value));
+            }
+            if (state.goalLabel) {
+                const observation = state.inferred ? '' : ` · 本条冲动读数 ${state.value}`;
+                item.append(make('p', 'emotion-system-emotion-cause', `关联目标：${state.goalLabel}${observation}`));
+            }
             if (state.target) {
                 item.append(make('p', 'emotion-system-emotion-cause', `对象：${state.target}`));
             } else if (state.kind === 'sexualUrge') {
                 item.append(make('p', 'emotion-system-emotion-cause', '未指向特定对象'));
             }
-            if (state.cause) item.append(make('p', 'emotion-system-emotion-cause', state.cause));
+            if (state.cause && state.cause !== state.motivation?.responseCause) item.append(make('p', 'emotion-system-emotion-cause', state.cause));
             list.append(item);
         }
     }
@@ -201,20 +232,24 @@ export function createEmotionPanelController({
                 make('span', 'emotion-system-badge', desire.directionLabel),
                 make('span', 'emotion-system-badge', desire.statusLabel),
             );
+            if (desire.horizonLabel) tags.append(make('span', 'emotion-system-badge', desire.horizonLabel));
             for (const domain of desire.domainLabels) tags.append(make('span', 'emotion-system-badge', domain));
             if (desire.urgencyCue === 'fading' && desire.urgency > 0) tags.append(make('span', 'emotion-system-badge', '迫切度回落中'));
             heading.append(tags);
-            item.append(heading, make('p', 'emotion-system-desire-target', `对象：${desire.target} · 根源：${desire.rootId}`));
+            item.append(heading);
+            const details = [desire.target && `对象：${desire.target}`, desire.rootId && `根源：${desire.rootId}`].filter(Boolean);
+            if (details.length) item.append(make('p', 'emotion-system-desire-target', details.join(' · ')));
             const values = make('div', 'emotion-system-desire-meters');
-            values.append(
-                meter('执着', desire.strength),
-                meter('迫切', desire.urgency, { tone: 'is-relation' }),
-                meter('受挫', desire.frustration, { tone: 'is-negative' }),
-            );
+            values.append(meter('执着', desire.strength));
+            if (desire.motivation.rule !== 'inactive') {
+                values.append(meter('当前迫切', desire.urgency, { tone: 'is-relation' }), meter('冲动', round(desire.motivation.impulse)));
+            }
+            values.append(meter('受挫', desire.frustration, { tone: 'is-negative' }));
             item.append(values);
-            item.append(make('p', 'emotion-system-emotion-cause', `满足条件：${desire.successCriteria}`));
-            if (desire.lastOutcome) item.append(make('p', 'emotion-system-emotion-cause', `最近进展：${desire.lastOutcome}`));
-            if (desire.cause && desire.cause !== desire.lastOutcome) item.append(make('p', 'emotion-system-emotion-cause', `最近原因：${desire.cause}`));
+            appendMotivation(item, desire.motivation, desire.cause);
+            if (desire.successCriteria) item.append(make('p', 'emotion-system-emotion-cause', `满足条件：${desire.successCriteria}`));
+            if (desire.lastOutcome) item.append(make('p', 'emotion-system-emotion-cause', `最近结果：${desire.lastOutcome}`));
+            if (desire.cause && ![desire.lastOutcome, desire.motivation.responseCause].includes(desire.cause)) item.append(make('p', 'emotion-system-emotion-cause', `最近原因：${desire.cause}`));
             container.append(item);
             if (intimacyCard && intimacyList && desire.domains.includes('intimacy')) {
                 intimacyCard.hidden = false;
@@ -251,7 +286,6 @@ export function createEmotionPanelController({
             const counts = [characterKindLabel(character.characterKind), `${character.activeCount} 持续情绪`, `${character.desireCount} 目标`];
             if (character.immediateCount) counts.push(`${character.immediateCount} 即时状态`);
             button.append(make('span', '', character.characterName), make('small', '', counts.join(' · ')));
-            if (character.pendingRelease) button.append(make('span', 'emotion-system-badge is-critical', '临界'));
             if (!character.trackingEnabled) button.append(make('span', 'emotion-system-badge', '暂停判定'));
             button.addEventListener('click', () => {
                 selectedCharacterId = character.characterId;
@@ -268,6 +302,7 @@ export function createEmotionPanelController({
             renderEvents([]);
             renderBriefStates('immediate', []);
             renderBriefStates('impulse', []);
+            renderBriefStates('legacy', []);
             renderDesires([], []);
             return;
         }
@@ -281,11 +316,10 @@ export function createEmotionPanelController({
 
         const badges = byId('emotion-system-character-badges');
         badges?.replaceChildren();
-        const pendingCount = selected.emotions.filter((emotion) => emotion.pendingRelease).length;
+        const atLimit = selected.emotions.filter((emotion) => emotion.value === 100).length;
+        if (atLimit) badges?.append(make('span', 'emotion-system-badge', `${atLimit} 项情绪达到强度上限`));
         const aftershockCount = selected.emotions.filter((emotion) => emotion.aftershock).length;
-        if (pendingCount) badges?.append(make('span', 'emotion-system-badge is-critical', `${pendingCount} 项待释放`));
         if (aftershockCount) badges?.append(make('span', 'emotion-system-badge is-aftershock', `${aftershockCount} 项余波`));
-        if (!pendingCount && !aftershockCount) badges?.append(make('span', 'emotion-system-badge', '无临界标记'));
 
         const padList = byId('emotion-system-pad-list');
         padList?.replaceChildren();
@@ -304,19 +338,22 @@ export function createEmotionPanelController({
 
         renderBriefStates('immediate', selected.immediateEmotions);
         renderBriefStates('impulse', selected.impulses);
+        renderBriefStates('legacy', [
+            ...selected.legacyEmotions.flatMap((emotion) => emotion.roots.map((root) => ({ ...root, label: `${emotion.label} · 持续` }))),
+            ...selected.legacyImmediateEmotions.map((emotion) => ({ ...emotion, label: `${emotion.label} · 即时` })),
+        ]);
         const emotions = byId('emotion-system-emotion-list');
         emotions?.replaceChildren();
         if (!selected.emotions.length) {
-            emotions?.append(make('div', 'emotion-system-empty', showAll ? '当前角色还没有情绪数据。' : '当前没有已激活情绪，可切换“全部 26 条”查看。'));
+            emotions?.append(make('div', 'emotion-system-empty', showAll ? '当前角色还没有情绪数据。' : '当前没有已激活情绪，可切换“全部 29 条”查看。'));
         }
         for (const emotion of selected.emotions) {
             const item = make('article', 'emotion-system-emotion-item');
             const heading = make('div', 'emotion-system-emotion-title');
             heading.append(make('strong', '', emotion.label));
-            if (emotion.pendingRelease) heading.append(make('span', 'emotion-system-badge is-critical', '下一回合处理释放'));
             if (emotion.aftershock) heading.append(make('span', 'emotion-system-badge is-aftershock', '余波'));
             heading.append(make('span', 'emotion-system-emotion-weight', emotion.weight), make('span', 'emotion-system-emotion-number', `${emotion.value}/100`));
-            const tone = emotion.group === '愉悦与修复' ? 'is-positive' : emotion.group === '关系与趋近' ? 'is-relation' : 'is-negative';
+            const tone = { positive: 'is-positive', negative: 'is-negative', mixed: 'is-relation' }[emotion.valence];
             item.append(heading, meter('', emotion.value, { display: '', tone }));
             if (emotion.roots.length > 1) {
                 const details = make('details', 'emotion-system-emotion-roots');
@@ -324,8 +361,7 @@ export function createEmotionPanelController({
                 for (const root of emotion.roots) {
                     const line = [`${root.cause || root.rootId} · ${root.value}/100`];
                     if (root.unresolvedFloor > 0) line.push(`余留下限 ${root.unresolvedFloor}`);
-                    if (root.pendingRelease) line.push('待释放');
-                    else if (root.aftershock) line.push('余波');
+                    if (root.aftershock) line.push('余波');
                     details.append(make('p', 'emotion-system-emotion-cause', line.join(' · ')));
                 }
                 item.append(details);
@@ -376,7 +412,7 @@ export function createEmotionPanelController({
         container.replaceChildren();
         for (const character of filtered) {
             const saved = state.characters[character.characterId];
-            const emotions = Object.values(saved?.emotions || {}).filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length;
+            const emotions = Object.entries(saved?.emotions || {}).filter(([id, emotion]) => EMOTION_BY_ID[id] && !EMOTION_BY_ID[id].legacy && emotion.value > 0).length;
             const desires = Object.values(saved?.desires || {}).filter((desire) => desire.status === 'active').length;
             const row = make('article', 'emotion-system-roster-row');
             const identity = make('div', 'emotion-system-roster-identity');
@@ -574,10 +610,11 @@ export function createEmotionPanelController({
             for (const reaction of character.includedImmediateEmotions || []) {
                 item.append(make('small', '', `即时情绪：${EMOTION_BY_ID[reaction.emotionId]?.label || reaction.emotionId} ${Math.round(reaction.value)}`));
             }
-            item.append(make('small', '', `欲望：${character.includedDesires.map((desire) => `${desire.label}（执着 ${desire.strength}／迫切 ${desire.urgency}／受挫 ${desire.frustration}）`).join('、') || '无'}`));
+            item.append(make('small', '', `欲望：${character.includedDesires.map((desire) => `${desire.label}（执着 ${desire.strength}／当前迫切 ${round(desire.urgency)}／冲动 ${round(desire.impulse)}／受挫 ${desire.frustration}）`).join('、') || '无'}`));
             for (const drive of character.includedDrives || []) {
                 const target = drive.target ? `（${drive.target}）` : '';
-                item.append(make('small', '', `${drive.label}${target} ${Math.round(drive.value)}`));
+                const values = drive.rule === 'inactive' ? Math.round(drive.value) : `当前迫切 ${round(drive.urgency)}／冲动 ${round(drive.impulse)}`;
+                item.append(make('small', '', `${drive.label}${target} · ${values}${drive.ruleLabel && drive.rule !== 'inactive' ? ' · ' + drive.ruleLabel : ''}`));
             }
             for (const emotion of character.excludedEmotions) {
                 item.append(make('small', '', `排除情绪：${emotion.label} ${emotion.value}——${emotion.reason}`));
