@@ -19,10 +19,13 @@ function timestamp(options) {
     return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
 }
 
-function backupState(raw) {
+function backupState(raw, includeWorldInfo) {
     const state = isRecord(raw) ? clone(raw) : ensureChatState(raw);
     // Debug logs have a separate export. Keeping them out prevents rolling backups
     // from multiplying prompt and response payload storage inside every chat.
+    // Rolling copies share a chat with the live source snapshots. Only explicit
+    // exports carry these potentially long background excerpts to another file.
+    if (!includeWorldInfo) state.worldInfoSnapshots = [];
     for (const field of DEBUG_LOG_FIELDS) state[field] = [];
     return state;
 }
@@ -32,6 +35,8 @@ function hasStateContent(raw) {
     const state = ensureChatState(raw);
     return (isRecord(raw.characters) && Object.keys(raw.characters).length > 0)
         || state.processedTurns.length > 0 || state.eventLog.length > 0 || state.snapshots.length > 0
+        || state.worldbookPreferences.mode === 'manual' || state.worldbookPreferences.books.length > 0
+        || state.worldbookPreferences.pins.length > 0 || state.worldbookPreferences.animaHistory === 'ignore'
         || state.injection.mode === 'custom' || state.injection.characterIds.length > 0;
 }
 
@@ -49,7 +54,7 @@ export function createStateBackup(rawState, options = {}) {
         characterCount: Object.keys(normalized.characters).length,
         // Preserve the original fields for future migrations, rather than washing
         // an older chat through today's schema before a backup has been captured.
-        state: backupState(rawState),
+        state: backupState(rawState, options.reason === 'manual-export' || options.includeWorldInfo === true),
     };
 }
 

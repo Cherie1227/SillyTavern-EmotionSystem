@@ -2,7 +2,7 @@ import { DEFAULT_SETTINGS, EMOTION_BANDS, EMOTION_BY_ID } from './constants.js';
 import { clamp, clone, createCharacterState, createEmotionState, ensureChatState, refreshEmotionSummary, round } from './state.js';
 import { applyMotivationUpdates } from './motivation.js';
 import { applyDesireUpdates, decayDesireState } from './desire.js';
-import { normalizeEmotionUpdate, normalizeImmediateEmotion, normalizeReleaseUpdate } from './schema.js';
+import { EVIDENCE_CONTRACT, normalizeEmotionUpdate, normalizeImmediateEmotion, normalizeReleaseUpdate } from './schema.js';
 
 export function getEmotionBand(value) {
     const normalized = clamp(value, 0, 100);
@@ -236,6 +236,29 @@ function applyEmotionUpdates(character, update, minutes, sceneTransition, newEve
     character.processedEmotionEvidence = [...processed].slice(-600);
 }
 
+// All effects of one verified fact settle together. A later delivery of the same
+// fact must not restore an immediate peak, reopen a decision, or reapply a load.
+function freshCharacterFacts(update, processedFactIds) {
+    if (!update) return null;
+    const prior = new Set(processedFactIds);
+    const facts = update.facts.filter((fact) => !prior.has(fact.evidenceId));
+    if (!facts.length) return null;
+    if (facts.length === update.facts.length) return update;
+    const fresh = new Set(facts.map((fact) => fact.evidenceId));
+    const result = { ...update, facts };
+    for (const key of ['emotionUpdates', 'immediateEmotionUpdates', 'releaseUpdates', 'desireUpdates', 'driveUpdates', 'motivationUpdates']) {
+        result[key] = update[key].filter((entry) => fresh.has(entry.evidenceId));
+    }
+    if (!fresh.has(update.stateEvidenceId)) {
+        result.stateEvidenceId = '';
+        result.stateEvidenceQuote = '';
+        result.padDelta = { P: 0, A: 0, D: 0 };
+        result.stressDelta = 0;
+        result.fatigueDelta = 0;
+    }
+    return result;
+}
+
 export function applyAppraisal(currentState, appraisal, options = {}) {
     const next = ensureChatState(clone(currentState));
     const turnId = String(appraisal.turnId);
@@ -265,13 +288,18 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
         }
     }
 
+    const grounded = appraisal.contractVersion === EVIDENCE_CONTRACT;
     for (const characterId of ids) {
-        const update = updatesById.get(characterId);
+        const proposed = updatesById.get(characterId);
         const existing = Object.hasOwn(next.characters, characterId) ? next.characters[characterId] : null;
+        const update = grounded ? freshCharacterFacts(proposed, existing?.processedFactIds || []) : proposed;
+        if (!existing && !update) continue;
         const character = existing || createCharacterState(characterId, update.characterName, update.characterKind);
         const newEvent = Boolean(update) && !character.processedEvents.includes(update.eventId);
         const eventId = update?.eventId || '';
         const before = JSON.stringify(character);
+        if (grounded && update) character.processedFactIds.push(...update.facts.map((fact) => fact.evidenceId));
+        const applyLoad = grounded ? Boolean(update?.stateEvidenceId) : newEvent;
         const changes = [];
         advanceImmediateEmotionTime(character, minutes, options, changes);
         const desireChanges = minutes ? decayDesireState(character, minutes) : [];
@@ -279,11 +307,13 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             character.characterName = update.characterName || character.characterName;
             character.characterKind = ['npc', 'user'].includes(update.characterKind) ? update.characterKind : 'card';
             if (!existing && character.characterKind === 'npc') character.profileSource = 'narrative';
+            character.processedEvents.push(eventId);
+            character.processedEvents = character.processedEvents.slice(-300);
+        }
+        if (applyLoad) {
             for (const axis of ['P', 'A', 'D']) applyDelta(character.pad, axis, update.padDelta?.[axis], -1, 1);
             applyDelta(character, 'stress', update.stressDelta, 0, 100);
             applyDelta(character, 'fatigue', update.fatigueDelta, 0, 100);
-            character.processedEvents.push(eventId);
-            character.processedEvents = character.processedEvents.slice(-300);
         }
         applyEmotionUpdates(character, update, minutes, appraisal.sceneTransition, newEvent, changes, settings.aftershockMultiplier);
 
@@ -309,7 +339,7 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
         }
         const emotionIds = [...new Set(changes.filter((change) => change.type === 'emotion').map((change) => change.emotionId))];
         const releaseIds = [...new Set(changes.filter((change) => change.type === 'release').map((change) => change.emotionId))];
-        if (newEvent || (changed && (emotionIds.length || releaseIds.length || fastUpdates.length || driveUpdates.length || desireResult.desireIds.length || motivationChanges.length))) {
+        if (newEvent || applyLoad || (changed && (emotionIds.length || releaseIds.length || fastUpdates.length || driveUpdates.length || desireResult.desireIds.length || motivationChanges.length))) {
             appliedCharacterIds.push(characterId);
         }
         if (!changed) continue;
@@ -319,9 +349,10 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             emotionIds,
             releaseIds,
             desireIds: desireResult.desireIds, desireChanges, changes,
-            padDelta: newEvent ? clone(update.padDelta) : { P: 0, A: 0, D: 0 },
-            stressDelta: newEvent ? update.stressDelta : 0,
-            fatigueDelta: newEvent ? update.fatigueDelta : 0,
+            ...(grounded && update ? { facts: clone(update.facts) } : {}),
+            padDelta: applyLoad ? clone(update.padDelta) : { P: 0, A: 0, D: 0 },
+            stressDelta: applyLoad ? update.stressDelta : 0,
+            fatigueDelta: applyLoad ? update.fatigueDelta : 0,
             appliedAt: settings.appliedAt,
         });
     }

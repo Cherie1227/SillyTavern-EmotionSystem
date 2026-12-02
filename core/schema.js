@@ -1,3 +1,4 @@
+import { verifyAppraisalEvidence } from './evidence.js';
 import { APPRAISAL_FIELDS, EMOTION_BY_ID, EMOTION_IDS } from './constants.js';
 import { clamp, DESIRE_DOMAINS, DESIRE_HORIZONS, DRIVE_KINDS, describeDrive, normalizeDesireDomains } from './state.js';
 import { DESIRE_DIRECTIONS, DESIRE_EVENT_TYPES, DESIRE_POLARITIES, DESIRE_ROOT_CATEGORIES, DESIRE_STATUSES } from './desire.js';
@@ -151,6 +152,29 @@ const motivationUpdateSchema = {
         'relevance', 'readiness', 'opportunity', 'response', 'evidenceId', 'cause'],
 };
 
+export const EVIDENCE_CONTRACT = 'evidence.v1';
+
+const factSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        evidenceId: { type: 'string' },
+        type: { type: 'string', enum: ['present', 'recall', 'reinterpretation', 'first_learning', 'background'] },
+        anchorQuote: { type: 'string' },
+        reactionQuote: { type: 'string' },
+        connection: { type: 'string' },
+    },
+    required: ['evidenceId', 'type', 'anchorQuote', 'reactionQuote', 'connection'],
+};
+
+function groundedRow(schema) {
+    return {
+        ...schema,
+        properties: { ...schema.properties, evidenceId: { type: 'string' }, evidenceQuote: { type: 'string' } },
+        required: [...new Set([...schema.required, 'evidenceId', 'evidenceQuote'])],
+    };
+}
+
 const characterUpdateSchema = {
     type: 'object',
     additionalProperties: false,
@@ -159,22 +183,26 @@ const characterUpdateSchema = {
         characterName: { type: 'string' },
         characterKind: { type: 'string', enum: ['card', 'npc', 'user'] },
         eventId: { type: 'string' },
+        facts: { type: 'array', items: factSchema },
+        stateEvidenceId: { type: 'string' },
+        stateEvidenceQuote: { type: 'string' },
         appraisal: appraisalSchema,
         padDelta: padSchema,
         stressDelta: { type: 'number', minimum: -100, maximum: 100 },
         fatigueDelta: { type: 'number', minimum: -100, maximum: 100 },
-        emotionUpdates: { type: 'array', items: emotionUpdateSchema },
-        immediateEmotionUpdates: { type: 'array', items: immediateEmotionUpdateSchema },
-        releaseUpdates: { type: 'array', items: releaseUpdateSchema },
-        desireUpdates: { type: 'array', items: desireUpdateSchema },
-        driveUpdates: { type: 'array', items: driveUpdateSchema },
-        motivationUpdates: { type: 'array', items: motivationUpdateSchema },
+        emotionUpdates: { type: 'array', items: groundedRow(emotionUpdateSchema) },
+        immediateEmotionUpdates: { type: 'array', items: groundedRow(immediateEmotionUpdateSchema) },
+        releaseUpdates: { type: 'array', items: groundedRow(releaseUpdateSchema) },
+        desireUpdates: { type: 'array', items: groundedRow(desireUpdateSchema) },
+        driveUpdates: { type: 'array', items: groundedRow(driveUpdateSchema) },
+        motivationUpdates: { type: 'array', items: groundedRow(motivationUpdateSchema) },
     },
     required: [
         'characterId',
         'characterName',
         'characterKind',
         'eventId',
+        'facts', 'stateEvidenceId', 'stateEvidenceQuote',
         'appraisal',
         'padDelta',
         'stressDelta',
@@ -197,12 +225,15 @@ export const EMOTION_APPRAISAL_SCHEMA = {
         type: 'object',
         additionalProperties: false,
         properties: {
+            contractVersion: { type: 'string', enum: [EVIDENCE_CONTRACT] },
             turnId: { type: 'string' },
+            timeQuote: { type: 'string' },
+            sceneQuote: { type: 'string' },
             storyTimeAdvanceMinutes: { type: 'number', minimum: 0 },
             sceneTransition: { type: 'boolean' },
             characters: { type: 'array', items: characterUpdateSchema },
         },
-        required: ['turnId', 'storyTimeAdvanceMinutes', 'sceneTransition', 'characters'],
+        required: ['contractVersion', 'turnId', 'timeQuote', 'sceneQuote', 'storyTimeAdvanceMinutes', 'sceneTransition', 'characters'],
     },
 };
 
@@ -442,6 +473,11 @@ export function normalizeAppraisal(input, options = {}) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Error('判定结果必须是 JSON 对象。');
     }
+    const live = Object.hasOwn(options, 'targetText');
+    if (live && input.contractVersion !== EVIDENCE_CONTRACT) {
+        throw new Error('判定返回了缺少本楼逐项证据的旧格式，已取消结算；请用当前判定模板重试。');
+    }
+    const proofText = (value) => typeof value === 'string' ? value.trim() : '';
     const turnId = text(input.turnId, '', 200);
     if (!turnId) throw new Error('判定结果缺少 turnId。');
     if (!Array.isArray(input.characters)) throw new Error('判定结果缺少 characters 数组。');
@@ -495,12 +531,25 @@ export function normalizeAppraisal(input, options = {}) {
         const supported = (update, immediate = false) => update && (
             !EMOTION_BY_ID[update.emotionId].legacy || hasSavedRoot(state, update.emotionId, update.rootId, immediate)
         );
+        function rows(key, normalize) {
+            return (Array.isArray(character[key]) ? character[key] : []).map((raw) => {
+                const item = normalize(raw);
+                if (!item || !live) return item;
+                return { ...item, evidenceId: text(raw.evidenceId, '', 200), evidenceQuote: proofText(raw.evidenceQuote) };
+            });
+        }
         const appraisal = Object.fromEntries(APPRAISAL_FIELDS.map((field) => [field, text(character?.appraisal?.[field])]));
         return {
             characterId,
             characterName,
             characterKind,
             eventId,
+            ...(live ? {
+                facts: (Array.isArray(character.facts) ? character.facts : [])
+                    .filter((fact) => fact && typeof fact === 'object' && typeof fact.evidenceId === 'string' && fact.evidenceId.trim().length <= 200),
+                stateEvidenceId: text(character.stateEvidenceId, '', 200),
+                stateEvidenceQuote: proofText(character.stateEvidenceQuote),
+            } : {}),
             appraisal,
             padDelta: {
                 P: clamp(character.padDelta?.P ?? 0, -1, 1),
@@ -509,33 +558,31 @@ export function normalizeAppraisal(input, options = {}) {
             },
             stressDelta: clamp(character.stressDelta ?? 0, -100, 100),
             fatigueDelta: clamp(character.fatigueDelta ?? 0, -100, 100),
-            emotionUpdates: (Array.isArray(character.emotionUpdates) ? character.emotionUpdates : [])
-                .map(normalizeEmotionUpdate)
+            emotionUpdates: rows('emotionUpdates', normalizeEmotionUpdate)
                 .filter((item) => supported(item) && (!options.currentStates || (item.rootId && item.evidenceId))),
-            immediateEmotionUpdates: (Array.isArray(character.immediateEmotionUpdates) ? character.immediateEmotionUpdates : [])
-                .map(normalizeImmediateEmotion)
+            immediateEmotionUpdates: rows('immediateEmotionUpdates', normalizeImmediateEmotion)
                 .filter((item) => supported(item, true)),
-            releaseUpdates: (Array.isArray(character.releaseUpdates) ? character.releaseUpdates : [])
-                .map(normalizeReleaseUpdate)
+            releaseUpdates: rows('releaseUpdates', normalizeReleaseUpdate)
                 // An ordered release can address a root established earlier in this message.
                 // Its existence is checked against the live state when the step is reached.
                 .filter((item) => supported(item) && (!options.currentStates || item.sequence !== undefined
                     || hasSavedRoot(state, item.emotionId, item.rootId, false))),
-            desireUpdates: (Array.isArray(character.desireUpdates) ? character.desireUpdates : [])
-                .map(normalizeDesireUpdate)
+            desireUpdates: rows('desireUpdates', normalizeDesireUpdate)
                 .filter(Boolean),
-            driveUpdates: (Array.isArray(character.driveUpdates) ? character.driveUpdates : [])
-                .map(normalizeDriveUpdate)
+            driveUpdates: rows('driveUpdates', normalizeDriveUpdate)
                 .filter(Boolean),
-            motivationUpdates: (Array.isArray(character.motivationUpdates) ? character.motivationUpdates : [])
-                .map(normalizeMotivationUpdate)
+            motivationUpdates: rows('motivationUpdates', normalizeMotivationUpdate)
                 .filter(Boolean),
         };
     });
-    return {
+    const appraisal = {
         turnId,
         storyTimeAdvanceMinutes: clamp(input.storyTimeAdvanceMinutes ?? 0, 0, 5256000),
         sceneTransition: bool(input.sceneTransition),
-        characters: characters.slice(0, Math.max(1, Math.min(20, Math.floor(Number(options.maxUpdatedCharacters ?? 20) || 20)))),
+        characters,
+        ...(live ? { contractVersion: EVIDENCE_CONTRACT, timeQuote: proofText(input.timeQuote), sceneQuote: proofText(input.sceneQuote) } : {}),
     };
+    const verified = live ? verifyAppraisalEvidence(appraisal, options) : appraisal;
+    const limit = Math.max(1, Math.min(20, Math.floor(Number(options.maxUpdatedCharacters ?? 20) || 20)));
+    return { ...verified, characters: verified.characters.slice(0, limit) };
 }
