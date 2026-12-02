@@ -36,11 +36,14 @@ test('读取预览不改写原始聊天，下一次结算前保留更新前的�
         setExtensionPrompt: () => {},
         saveMetadata: async () => { saves += 1; }, saveSettingsDebounced: () => {},
         generateRaw: async () => JSON.stringify({
+            contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
             turnId, storyTimeAdvanceMinutes: 0, sceneTransition: false,
             characters: [{
                 characterId: 'A.png', characterName: '角色 A', eventId: 'backup-event', appraisal: {},
+                facts: [{ evidenceId: 'goodbye', type: 'present', anchorQuote: message.mes, reactionQuote: '', connection: '' }],
+                stateEvidenceId: 'goodbye', stateEvidenceQuote: message.mes,
                 padDelta: { P: 0, A: 0, D: 0 }, stressDelta: 5, fatigueDelta: 0,
-                emotionUpdates: [{ emotionId: 'sadness', S: 10, R: 0, cause: '再次离开', rootId: 'goodbye', evidenceId: 'goodbye', importantUnresolved: true }],
+                emotionUpdates: [{ emotionId: 'sadness', S: 10, R: 0, cause: '再次离开', rootId: 'goodbye', evidenceId: 'goodbye', evidenceQuote: message.mes, importantUnresolved: true }],
                 releaseUpdates: [], desireUpdates: [],
             }],
         }),

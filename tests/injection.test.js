@@ -29,10 +29,11 @@ function stateWithEmotions() {
 test('注入包含状态语义，不包含具体行为命令', () => {
     const prompt = buildInjection(stateWithEmotions());
     assert.match(prompt, /角色 A/);
-    assert.match(prompt, /压力 70/);
-    assert.match(prompt, /疲惫 65/);
-    assert.match(prompt, /嫉妒 60/);
-    assert.match(prompt, /安心 60/);
+    assert.match(prompt, /<身心状态>[^<]*压力[^<]*强烈/);
+    assert.match(prompt, /<身心状态>[^<]*疲惫[^<]*强烈/);
+    assert.match(prompt, /<情绪[^>]*名称="嫉妒"[^>]*延续="明确"/);
+    assert.match(prompt, /<情绪[^>]*名称="安心"[^>]*延续="明确"/);
+    assert.equal((prompt.match(/<情绪 /g) || []).length, 2);
     assert.match(prompt, /可共存/);
     assert.doesNotMatch(prompt, /摔门|冷战|哭泣|停下休息/);
 });

@@ -29,13 +29,15 @@ test('默认构建文本保持原接口，手动模式不受自动角色上限�
 });
 
 test('预览列出情绪上限排除与最终字符截断', () => {
-    const plan = buildInjectionPlan(fixture(), { maxCharacters: 4, maxEmotions: 1, maxChars: 66 });
+    const state = fixture();
+    const maxChars = buildInjectionPlan(state, { maxCharacters: 1, maxEmotions: 1 }).text.length;
+    const plan = buildInjectionPlan(state, { maxCharacters: 4, maxEmotions: 1, maxChars });
     assert.equal(plan.includedCharacters[0].includedEmotions.length, 1);
     assert.equal(plan.includedCharacters[0].excludedEmotions[0].label, '愉悦');
     assert.ok(plan.includedCharacters[0].excludedEmotions[0].reason.includes('上限'));
     assert.equal(plan.truncated, true);
-    assert.ok(plan.text.length > 0 && plan.text.length <= 66);
-    assert.match(plan.text, /甲｜持续情绪：愤怒 70/);
+    assert.ok(plan.text.length > 0 && plan.text.length <= maxChars);
+    assert.match(plan.text, /<角色 名称="甲"[^>]*>[\s\S]*?<情绪[^>]*名称="愤怒"[^>]*延续="强烈"/);
     assert.ok(plan.excludedCharacters.some((item) => item.reason.includes('字符上限')));
     assert.ok(plan.fullLength > plan.text.length);
 });
@@ -72,12 +74,12 @@ test('即时感受与持续情绪共用条数预算，吸引按方向和当前�
     };
     const options = { maxEmotions: 1, maxDesires: 1 };
     const away = buildInjectionPlan(state, options);
-    assert.match(away.text, /即时感受.*恐惧 65/);
-    assert.match(away.text, /当下性欲 12/);
-    assert.doesNotMatch(away.text, /持续性吸引|持续情绪：愉悦/);
+    assert.match(away.text, /<情绪[^>]*名称="恐惧"[^>]*即时="强烈"/);
+    assert.match(away.text, /<亲密感受[^>]*类型="当下性欲"[^>]*强度="背景"/);
+    assert.doesNotMatch(away.text, /类型="持续吸引"|名称="愉悦"/);
     const together = buildInjectionPlan(state, { ...options, currentSpeakerNames: ['甲', '乙'] });
-    assert.match(together.text, /持续性吸引.*乙.*80/);
-    assert.doesNotMatch(together.text, /当下性欲 12/);
+    assert.match(together.text, /<亲密感受[^>]*类型="持续吸引"[^>]*对象="乙"[^>]*强度="强烈"/);
+    assert.doesNotMatch(together.text, /<亲密感受[^>]*类型="当下性欲"[^>]*强度="背景"/);
     assert.equal(together.includedCharacters[0].includedDrives.length, 1);
     assert.equal(together.includedCharacters[0].includedImmediateEmotions.length, 1);
     assert.equal(together.includedCharacters[0].excludedEmotions[0].label, '愉悦');

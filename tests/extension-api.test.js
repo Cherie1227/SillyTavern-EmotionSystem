@@ -62,19 +62,23 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
             return { ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
         }
         apiCalls.push('emotion');
-        assert.match(body.messages[0].content, /"required":\["turnId","storyTimeAdvanceMinutes","sceneTransition","characters"\]/);
+        assert.match(body.messages[0].content, /"contractVersion"/);
+        assert.match(body.messages[0].content, /"evidenceQuote"/);
         return {
             ok: true,
             status: 200,
             text: async () => JSON.stringify({
                 choices: [{ message: { content: JSON.stringify({
+                    contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
                     turnId,
                     storyTimeAdvanceMinutes: 0,
                     sceneTransition: false,
                     characters: [{
                         characterId: 'A.png', characterName: '角色 A', eventId: 'event-apology', appraisal: {},
+                        facts: [{ evidenceId: 'apology', type: 'present', anchorQuote: message.mes, reactionQuote: '', connection: '' }],
+                        stateEvidenceId: 'apology', stateEvidenceQuote: message.mes,
                         padDelta: { P: 0.2, A: -0.1, D: 0.1 }, stressDelta: -10, fatigueDelta: 0,
-                        emotionUpdates: [{ emotionId: 'security', S: 50, R: 0, cause: '对方道歉', rootId: 'apology', evidenceId: 'apology', importantUnresolved: false }],
+                        emotionUpdates: [{ emotionId: 'security', S: 50, R: 0, cause: '对方道歉', rootId: 'apology', evidenceId: 'apology', evidenceQuote: message.mes, importantUnresolved: false }],
                         releaseUpdates: [],
                     }],
                 }) } }],

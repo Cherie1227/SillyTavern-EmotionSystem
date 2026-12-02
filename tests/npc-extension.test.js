@@ -26,11 +26,14 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
         generateRaw: async ({ prompt }) => {
             judgePrompt = JSON.stringify(prompt);
             return JSON.stringify({
+                contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
                 turnId, storyTimeAdvanceMinutes: 0, sceneTransition: false,
                 characters: [{
                     characterId: 'npc:酒馆老板', characterName: '酒馆老板', characterKind: 'npc', eventId: 'broken-promise', appraisal: {},
+                    facts: [{ evidenceId: 'promise', type: 'present', anchorQuote: message.mes, reactionQuote: '', connection: '' }],
+                    stateEvidenceId: 'promise', stateEvidenceQuote: message.mes,
                     padDelta: { P: -0.2, A: 0.2, D: 0 }, stressDelta: 10, fatigueDelta: 0,
-                    emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: '旅人失约', rootId: 'promise', evidenceId: 'promise', importantUnresolved: true }],
+                    emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: '旅人失约', rootId: 'promise', evidenceId: 'promise', evidenceQuote: message.mes, importantUnresolved: true }],
                     releaseUpdates: [],
                 }],
             });
@@ -49,5 +52,5 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
     assert.equal(npc.emotions.anger.value, 30);
     assert.match(judgePrompt, /旅人是医师/);
     assert.match(judgePrompt, /经营街角酒馆/);
-    assert.match(injections.at(-1)[1], /酒馆老板｜持续情绪：愤怒 30/);
+    assert.match(injections.at(-1)[1], /<角色 名称="酒馆老板"[^>]*>[\s\S]*?<情绪[^>]*名称="愤怒"[^>]*延续="背景"/);
 });
