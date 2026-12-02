@@ -12,7 +12,7 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
     let saves = 0;
     let judgePrompt = '';
     const context = {
-        extensionSettings: { [STORAGE_KEY]: { enabled: true, trackNarrativeNpcs: true, injectionEnabled: true } },
+        extensionSettings: { [STORAGE_KEY]: { enabled: true, relationshipAutoAnalysis: false, trackNarrativeNpcs: true, injectionEnabled: true } },
         chatMetadata: {}, chat: [message], characterId: undefined, characters: [], name1: '旅人',
         powerUserSettings: { persona_description: '旅人是医师' },
         event_types: {
