@@ -237,6 +237,11 @@ function applyDriveUpdates(character, updates, settledUrgency, changes, desireId
         drive.label = incoming.label;
         drive.goalRef = incoming.goalRef;
         drive.cause = incoming.cause;
+        if (incoming.kind === 'sexualUrge') {
+            // Only a quotation accepted by the current evidence gate belongs to this observation.
+            if (facts) drive.evidenceQuote = update.evidenceQuote.trim();
+            else delete drive.evidenceQuote;
+        }
         drive.lastChangedTurn = turnId;
         drive.lastEventId = eventId;
         if (!existing) character.drives.push(drive);

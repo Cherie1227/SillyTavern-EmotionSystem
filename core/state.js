@@ -327,6 +327,8 @@ export function ensureCharacterState(raw, fallbackId = '') {
             const value = clamp(stored?.value, 0, 100);
             if (drive && (value > 0 || (stored.inferred && stored.motivation?.sources?.length))) base.drives.push({
                 ...drive, value, id: getDriveId(stored),
+                ...(drive.kind === 'sexualUrge' && typeof stored.evidenceQuote === 'string' && stored.evidenceQuote.trim()
+                    ? { evidenceQuote: stored.evidenceQuote.trim() } : {}),
                 ...(stored.inferred === true ? { inferred: true } : {}),
                 ...(Number.isFinite(stored.lastSalience) ? { lastSalience: clamp(stored.lastSalience, 0, 100) } : {}),
                 goalRef: drive.kind !== 'attraction' && Object.hasOwn(base.desires, stored.goalRef) ? stored.goalRef : '',

@@ -2,7 +2,7 @@ import { DEFAULT_API_TIMEOUT_MS } from './api-profiles.js';
 
 export const STORAGE_KEY = 'emotion_system_v1';
 export const SCHEMA_VERSION = 2;
-export const EXTENSION_VERSION = '0.6.2';
+export const EXTENSION_VERSION = '0.6.3';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
