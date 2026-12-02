@@ -1,3 +1,4 @@
+import { appraisalJson } from './appraisal-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STORAGE_KEY } from '../core/constants.js';
@@ -37,7 +38,7 @@ async function host(name, messages, chatMetadata = {}) {
         generateRaw: ({ prompt }) => {
             const payload = JSON.parse(prompt[1].content.slice(prompt[1].content.indexOf('{')));
             const quote = payload.targetMessage.text;
-            return new Promise((resolve) => calls.push({ id: payload.turnId, finish: () => resolve(JSON.stringify({
+            return new Promise((resolve) => calls.push({ id: payload.turnId, finish: () => resolve(appraisalJson({
                 contractVersion: 'evidence.v1', storyTimeAdvanceMinutes: 0, sceneTransition: false, timeQuote: '', sceneQuote: '',
                 turnId: payload.turnId, characters: [{ characterId: 'a.png', characterName: '甲',
                     eventId: payload.turnId, stateEvidenceId: payload.turnId, stateEvidenceQuote: quote,

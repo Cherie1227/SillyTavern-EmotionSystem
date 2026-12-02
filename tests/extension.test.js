@@ -1,3 +1,4 @@
+import { appraisalJson } from './appraisal-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STORAGE_KEY } from '../core/constants.js';
@@ -41,7 +42,7 @@ test('酒馆事件完成判定、聊天保存与下一轮注入闭环', async ()
         setExtensionPrompt: (...args) => injections.push(args),
         saveMetadata: async () => { saves += 1; },
         saveSettingsDebounced: () => {},
-        generateRaw: async () => JSON.stringify({
+        generateRaw: async () => appraisalJson({
             contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
             turnId,
             storyTimeAdvanceMinutes: 0,
