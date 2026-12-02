@@ -42,10 +42,11 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
     globalThis.SillyTavern = { getContext: () => context };
     globalThis.document = { getElementById: () => null };
     onActivate();
+    handlers.get('GENERATION_AFTER_COMMANDS')();
     handlers.get('WORLD_INFO_ACTIVATED')([{ uid: 7, comment: '老板', key: ['酒馆老板'], content: '经营街角酒馆' }]);
     handlers.get('MESSAGE_RECEIVED')();
-    for (let attempt = 0; attempt < 30 && saves === 0; attempt += 1) await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(saves, 1);
+    for (let attempt = 0; attempt < 30 && !context.chatMetadata[STORAGE_KEY]?.processedTurns.includes(turnId); attempt += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(saves, 2);
     const npc = context.chatMetadata[STORAGE_KEY].characters['npc:酒馆老板'];
     assert.equal(npc.characterKind, 'npc');
     assert.equal(npc.profileSource, 'narrative');
