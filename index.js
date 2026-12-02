@@ -2,8 +2,9 @@ import { DEFAULT_SETTINGS, EXTENSION_VERSION, STORAGE_KEY } from './core/constan
 import { BACKUP_STORAGE_KEY, addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
 import { clone, createCharacterState, createChatState, ensureChatState } from './core/state.js';
 import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
+import { getDriveId, getMotivationView } from './core/motivation.js';
 import { deletedRange, reindexChatHistory } from './core/chat-history.js';
-import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
+import { getEmotionAppraisalSchema, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
 import { buildInjectionPlan } from './core/injection.js';
 import { buildJudgeMessages, createTurnId } from './core/prompt.js';
 import { fetchIndependentModels, requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
@@ -209,6 +210,41 @@ function knownCharacters(state, candidates) {
     return [...known.values()].filter((character) => character.trackingEnabled !== false);
 }
 
+function judgeMotivationState(character, item, kind) {
+    const { motivation } = item;
+    const shared = { label: item.label, target: item.target, cause: item.cause };
+    const record = kind === 'drive' ? {
+        ...shared, id: getDriveId(item), kind: item.kind, value: item.value, goalRef: item.goalRef,
+        inferred: item.inferred === true, lastEventId: item.lastEventId,
+    } : {
+        ...shared, id: item.id, rootId: item.rootId, polarity: item.polarity, direction: item.direction,
+        horizon: item.horizon, domains: item.domains, status: item.status, strength: item.strength,
+        urgency: item.urgency, urgencyCue: item.urgencyCue, frustration: item.frustration,
+        successCriteria: item.successCriteria, lastOutcome: item.lastOutcome,
+    };
+    if (item.kind === 'attraction') return record;
+    const view = getMotivationView(character, item, kind);
+    const history = (item.goalRef && character.desires[item.goalRef]?.motivation) || motivation;
+    const recentEvidence = (history?.evidenceIds || []).slice(-4).map((key) => {
+        try {
+            const entry = JSON.parse(key);
+            return Array.isArray(entry) && typeof entry[0] === 'string' ? entry[0] : key;
+        } catch {
+            return key;
+        }
+    });
+    return {
+        ...record,
+        motivation: {
+            baseUrgency: view.baseUrgency, urgency: view.urgency, impulse: view.impulse,
+            rule: view.rule, response: view.response, opportunity: view.opportunity,
+            cause: view.cause, responseCause: view.responseCause,
+            sources: history?.sources || [],
+            recentEvidence: [...new Set(recentEvidence)],
+        },
+    };
+}
+
 function promptStates(state, candidates) {
     const known = knownCharacters(state, candidates);
     return Object.fromEntries(known.map(({ characterId }) => {
@@ -223,15 +259,16 @@ function promptStates(state, candidates) {
             fatigue: character.fatigue,
             immediateEmotions: character.immediateEmotions,
             emotions: character.emotions,
-            desires: character.desires,
-            drives: character.drives,
+            desires: Object.fromEntries(Object.entries(character.desires).map(
+                ([id, desire]) => [id, judgeMotivationState(character, desire, 'desire')],
+            )),
+            drives: character.drives.map((drive) => judgeMotivationState(character, drive, 'drive')),
             processedEvents: character.processedEvents.slice(-60),
         } : null];
     }));
 }
 
-function relevantCharacterIds(state = getChatState(), candidates = getCandidates()) {
-    const index = latestCharacterMessageIndex();
+function relevantCharacterIds(state = getChatState(), candidates = getCandidates(), index = latestCharacterMessageIndex()) {
     const name = index >= 0 ? context.chat[index]?.name : '';
     return knownCharacters(state, candidates)
         .filter((candidate) => candidate.characterName === name)
@@ -241,14 +278,17 @@ function relevantCharacterIds(state = getChatState(), candidates = getCandidates
 function getInjectionPreview(rawState = getChatState()) {
     const settings = getSettings();
     const candidates = getCandidates();
+    const index = latestCharacterMessageIndex();
+    const latestNarrativeTurnId = index >= 0 ? createTurnId(index, context.chat[index]) : '';
     const plan = buildInjectionPlan(rawState, {
+        latestNarrativeTurnId,
         maxCharacters: settings.maxInjectedCharacters,
         currentSpeakerNames: (context.chat || []).slice(-2).filter((message) => !message?.is_system)
             .map((message) => message?.name).filter(Boolean),
         maxEmotions: settings.maxInjectedEmotions,
         maxDesires: settings.maxInjectedDesires,
         maxChars: settings.maxInjectionChars,
-        relevantCharacterIds: relevantCharacterIds(rawState, candidates),
+        relevantCharacterIds: relevantCharacterIds(rawState, candidates, index),
         availableCharacters: candidates,
     });
     return { ...plan, enabled: settings.injectionEnabled };
@@ -314,18 +354,24 @@ function independentApiOptions(settings) {
     };
 }
 
-async function requestAppraisal(prompt, settings) {
+async function requestAppraisal(prompt, settings, jsonSchema) {
     if (settings.independentApiEnabled) {
         return requestIndependentAppraisal({
             ...independentApiOptions(settings),
             messages: prompt,
-            jsonSchema: EMOTION_APPRAISAL_SCHEMA,
+            jsonSchema,
         });
     }
     if (typeof context.generateRaw !== 'function') {
         throw new Error('当前酒馆版本不支持 generateRaw；也可以改用独立判定 API。');
     }
-    return context.generateRaw({ prompt, jsonSchema: EMOTION_APPRAISAL_SCHEMA });
+    // SillyTavern only forwards structured output for the chat-completions API.
+    // Its JSON extractor returns an empty object for text-completion backends.
+    if (context.mainApi && context.mainApi !== 'openai') {
+        const instruction = { role: 'system', content: `只输出一个符合此 Schema 的 JSON 对象。\n${JSON.stringify(jsonSchema.value)}` };
+        return context.generateRaw({ prompt: [instruction, ...prompt] });
+    }
+    return context.generateRaw({ prompt, jsonSchema });
 }
 
 async function testApiConnection() {
@@ -433,12 +479,13 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
         if (!judgeInput.targetMessage.text) {
             throw new Error('最新正文经过预处理后为空，已取消判定。请检查提取／排除规则。');
         }
+        const currentStates = promptStates(state, candidates);
         const prompt = buildJudgeMessages({
             turnId,
             targetMessage: judgeInput.targetMessage,
             contextMessages: judgeInput.contextMessages,
             candidates,
-            currentStates: promptStates(state, candidates),
+            currentStates,
             trackNarrativeNpcs: settings.trackNarrativeNpcs,
             excludedCharacterNames: excludedCharacterNames(),
             maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
@@ -446,9 +493,10 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
             userPersona: getUserPersona(),
             activatedWorldInfoEntries,
         });
-        const raw = await requestAppraisal(prompt, settings);
+        const raw = await requestAppraisal(prompt, settings, getEmotionAppraisalSchema(currentStates));
         if (!current()) return;
         const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
+            currentStates,
             allowedCharacterIds: known.map((candidate) => candidate.characterId),
             knownCharacters: known,
             allowNarrativeNpcs: settings.trackNarrativeNpcs,

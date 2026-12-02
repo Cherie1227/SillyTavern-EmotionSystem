@@ -1,7 +1,7 @@
 <div id="emotion-system-floating-panel" class="emotion-system-floating" role="dialog" aria-modal="false" aria-labelledby="emotion-system-floating-title" hidden>
     <header id="emotion-system-drag-handle" class="emotion-system-floating-header">
         <div class="emotion-system-title-group">
-            <span class="emotion-system-eyebrow">长线情绪与欲望 · v0.3.0</span>
+            <span class="emotion-system-eyebrow">长线情绪与欲望 · v0.4.0</span>
             <h2 id="emotion-system-floating-title">角色状态面板</h2>
         </div>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
@@ -61,18 +61,23 @@
                 <section class="emotion-system-card emotion-system-emotions-card">
                     <div class="emotion-system-card-heading">
                         <div><span class="emotion-system-section-index">持续状态</span><h4>情绪</h4><span id="emotion-system-emotion-count"></span></div>
-                        <select id="emotion-system-emotion-filter" aria-label="情绪显示范围"><option value="active">仅已激活</option><option value="all">全部 26 条</option></select>
+                        <select id="emotion-system-emotion-filter" aria-label="情绪显示范围"><option value="active">仅已激活</option><option value="all">全部 29 条</option></select>
                     </div>
-                    <div class="emotion-system-scale">微弱 1–10 · 背景 11–30 · 明确 31–60 · 强烈 61–80 · 接近临界 81–99 · 临界 100</div>
+                    <div class="emotion-system-scale">微弱 1–10 · 背景 11–30 · 明确 31–60 · 强烈 61–80 · 极强 81–99 · 强度上限 100</div>
                     <div id="emotion-system-emotion-list" class="emotion-system-emotion-list"></div>
                 </section>
+
+                <details id="emotion-system-legacy-card" class="emotion-system-card emotion-system-events-card" hidden>
+                    <summary>旧版情绪记录</summary>
+                    <div id="emotion-system-legacy-list" class="emotion-system-emotion-list"></div>
+                </details>
 
                 <section class="emotion-system-card emotion-system-desires-card">
                     <div class="emotion-system-card-heading">
                         <div><span class="emotion-system-section-index">持续目标</span><h4>欲望</h4><span id="emotion-system-desire-count"></span></div>
                         <select id="emotion-system-desire-filter" aria-label="欲望显示范围"><option value="active">活跃与潜伏</option><option value="all">包含历史记录</option></select>
                     </div>
-                    <div class="emotion-system-scale">执着＝长期重要性 · 迫切＝当前激活 · 受挫＝实际受阻压力；三项独立，不自动决定行为。</div>
+                    <div class="emotion-system-scale">执着反映目标的重要性，迫切和冲动影响回应时机，受挫记录目标遭遇的阻力。</div>
                     <div id="emotion-system-desire-list" class="emotion-system-desire-list"></div>
                 </section>
 
@@ -127,7 +132,7 @@
             <section class="emotion-system-card emotion-system-config-section">
                 <div class="emotion-system-card-heading"><div><h4>注入哪些角色</h4><span>按当前聊天保存</span></div></div>
                 <div class="emotion-system-mode-picker" role="radiogroup" aria-label="注入范围模式">
-                    <label><input type="radio" name="emotion-system-injection-mode" value="auto" data-injection-mode /><span><strong>自动筛选</strong><small>优先最近发言、待释放和高强度状态</small></span></label>
+                    <label><input type="radio" name="emotion-system-injection-mode" value="auto" data-injection-mode /><span><strong>自动筛选</strong><small>优先最近发言和当前状态较强的角色</small></span></label>
                     <label><input type="radio" name="emotion-system-injection-mode" value="custom" data-injection-mode /><span><strong>手动选择</strong><small>只注入勾选角色，仍受条数与字符上限约束</small></span></label>
                 </div>
                 <div id="emotion-system-injection-characters" class="emotion-system-injection-characters"></div>
@@ -173,7 +178,7 @@
                     <label for="emotion-system-depth">注入深度<input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" /></label>
                     <label for="emotion-system-max-chars">注入字符总上限<input id="emotion-system-max-chars" data-setting="maxInjectionChars" type="number" min="500" max="8000" step="100" /></label>
                     <label for="emotion-system-max-characters">自动注入角色上限<input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" /></label>
-                    <label for="emotion-system-max-emotions">每角色注入情绪上限<input id="emotion-system-max-emotions" data-setting="maxInjectedEmotions" type="number" min="1" max="26" step="1" /><small>不是更新上限；全部实际情绪变化仍会保存</small></label>
+                    <label for="emotion-system-max-emotions">每角色注入情绪上限<input id="emotion-system-max-emotions" data-setting="maxInjectedEmotions" type="number" min="1" max="29" step="1" /><small>不是更新上限；全部实际情绪变化仍会保存</small></label>
                     <label for="emotion-system-max-desires">每角色注入欲望上限<input id="emotion-system-max-desires" data-setting="maxInjectedDesires" type="number" min="1" max="3" step="1" /><small>不是更新上限；只自动注入活跃目标</small></label>
                 </div>
             </section>
