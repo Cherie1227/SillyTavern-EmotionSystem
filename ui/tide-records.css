@@ -26,7 +26,7 @@
 #emotion-system-floating-panel .es-record-heading h4 {
     margin: 0;
     color: var(--es-heading);
-    font: 640 1.07rem/1.4 var(--es-serif, serif);
+    font: 640 calc(1.07 * var(--es-type-size, 14px))/1.4 var(--es-serif, serif);
     letter-spacing: .05em;
 }
 #emotion-system-floating-panel .es-record-mark {
@@ -91,7 +91,7 @@
 #emotion-system-floating-panel .es-record-group-heading h5 {
     margin: 0;
     color: var(--es-text);
-    font-size: .87rem;
+    font-size: calc(.87 * var(--es-type-size, 14px));
     line-height: 1.5;
     font-weight: 600;
     overflow-wrap: anywhere;
@@ -99,12 +99,12 @@
 #emotion-system-floating-panel .es-record-group-heading small {
     color: var(--record-ink);
     flex-shrink: 0;
-    font-size: .73rem;
+    font-size: calc(.73 * var(--es-type-size, 14px));
     font-variant-numeric: tabular-nums;
 }
 #emotion-system-floating-panel .es-record-panel :is(.es-record-empty, .es-record-explanation) {
     color: var(--es-muted);
-    font-size: .81rem;
+    font-size: calc(.81 * var(--es-type-size, 14px));
     line-height: 1.6;
     overflow-wrap: anywhere;
     margin: .35rem 0 0;
@@ -131,14 +131,14 @@
 }
 #emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary::-webkit-details-marker { display: none; }
 #emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary strong {
-    font-size: .87rem;
+    font-size: calc(.87 * var(--es-type-size, 14px));
     font-weight: 540;
     line-height: 1.55;
 }
 #emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary small {
     margin: .14rem 0 0;
     color: var(--record-ink);
-    font-size: .7rem;
+    font-size: calc(.7 * var(--es-type-size, 14px));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -159,7 +159,7 @@
     grid-template-columns: minmax(4em, auto) 1fr;
     gap: .55rem;
     margin: 0;
-    font-size: .79rem;
+    font-size: calc(.79 * var(--es-type-size, 14px));
     line-height: 1.6;
 }
 #emotion-system-floating-panel .es-record-fact dt { color: var(--es-muted); }
@@ -172,7 +172,7 @@
     border-radius: 0 6px 6px 0;
     color: var(--es-text);
     background: color-mix(in srgb, var(--record-glass) 9%, var(--es-bg));
-    font-size: .82rem;
+    font-size: calc(.82 * var(--es-type-size, 14px));
     line-height: 1.65;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -184,7 +184,7 @@
     border: 1px dashed var(--es-border);
     border-radius: 8px;
 }
-#emotion-system-floating-panel .es-persona-habit-history > summary { font-size: .79rem; }
+#emotion-system-floating-panel .es-persona-habit-history > summary { font-size: calc(.79 * var(--es-type-size, 14px)); }
 @container es-shell (max-width: 610px) {
     #emotion-system-floating-panel .es-record-groups { grid-template-columns: minmax(0, 1fr); }
 }

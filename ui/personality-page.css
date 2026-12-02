@@ -174,3 +174,36 @@
 .es-persona-habit-detail p, .es-persona-habit-detail blockquote { margin: .25rem 0 .55rem; }
 .es-persona-habit-detail blockquote { border-inline-start: 2px solid var(--es-border); padding-inline-start: .55rem; color: var(--es-muted); }
 .es-persona-habit-history > summary { cursor: pointer; color: var(--es-muted); }
+
+#emotion-system-personality-page .es-persona-readings-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    text-align: start;
+}
+#emotion-system-personality-page .es-persona-readings-table :is(th, td) {
+    padding: .38em .52em;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--es-border);
+}
+#emotion-system-personality-page .es-persona-readings-table thead th {
+    font-size: .84em;
+    color: var(--es-muted);
+    font-weight: 500;
+}
+#emotion-system-personality-page .es-persona-readings-table th:first-child { width: 42%; }
+#emotion-system-personality-page .es-persona-reading-origin,
+#emotion-system-personality-page .es-persona-rule-source {
+    display: block;
+    font-size: .85em;
+    color: var(--es-muted);
+    font-weight: 400;
+}
+#emotion-system-personality-page .es-persona-empty-value { color: var(--es-muted); }
+#emotion-system-personality-page .es-persona-threshold { margin: .6em 0; line-height: 1.5; }
+#emotion-system-personality-page .es-persona-threshold strong { margin-inline-end: .4em; }
+
+#emotion-system-personality-page .es-persona-facet[open] > summary .es-persona-no-reading { display: none; }

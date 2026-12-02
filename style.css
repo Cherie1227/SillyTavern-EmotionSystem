@@ -8,6 +8,11 @@
 @import url('./ui/tide-bottle.css');
 @import url('./ui/tide-controls.css');
 @import url('./ui/tide-records.css');
+@import url('./ui/tideline.css');
+@import url('./ui/worldbook-browser.css');
+@import url('./ui/manual-analysis.css');
+@import url('./ui/notebook-shell.css');
+@import url('./ui/persona-notebook.css');
 
 /* Shared extension tokens and the small settings entry. */
 .emotion-system-settings {
@@ -202,34 +207,11 @@
 }
 
 .es-orbit-symbol {
-    display: grid;
-    position: relative;
+    display: block;
     flex: 0 0 39px;
     width: 39px;
     height: 39px;
-    place-items: center;
-    color: #a8dec2;
-    transform: rotate(-22deg);
-}
-.es-orbit-symbol::before,
-.es-orbit-symbol::after {
-    content: "";
-    position: absolute;
-    width: 88%;
-    height: 53%;
-    border: 1px solid currentColor;
-    border-radius: 50%;
-}
-.es-orbit-symbol::after {
-    transform: rotate(90deg);
-    opacity: .69;
-}
-.es-orbit-symbol i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #e8ebcb;
-    box-shadow: 0 0 10px #8bcdb0;
+    pointer-events: none;
 }
 
 .emotion-system-title-group {

@@ -1,4 +1,4 @@
-import { normalizeWorldbookPreferences } from './worldbooks.js';
+import { classifyStoredSnapshot, normalizeWorldbookPreferences } from './worldbooks.js';
 import { readRelationship } from './relationship.js';
 import { normalizeRelationshipSettings } from './relationship-sources.js';
 import { unpackRelationshipSnapshots } from './relationship-storage.js';
@@ -133,8 +133,9 @@ export function readMotivation(raw = {}) {
         if (!Object.hasOwn(EMOTION_BY_ID, row?.emotionId) || !text(row.rootId, 160)
             || ![0.5, 1].includes(row.relevance)) continue;
         const rootId = text(row.rootId, 160);
-        sources.set(JSON.stringify([row.emotionId, rootId]), {
-            emotionId: row.emotionId, rootId, relevance: row.relevance, readiness: clamp(row.readiness, 0, 1),
+        const driveId = text(row.driveId);
+        sources.set(JSON.stringify([row.emotionId, rootId, driveId]), {
+            ...(driveId ? { driveId } : {}), emotionId: row.emotionId, rootId, relevance: row.relevance, readiness: clamp(row.readiness, 0, 1),
             channel: row.channel === 'immediate' ? 'immediate' : 'persistent',
         });
     }
@@ -150,6 +151,7 @@ export function readMotivation(raw = {}) {
         lastOutcomeEvidence: text(raw?.lastOutcomeEvidence), lastActionEvidence: text(raw?.lastActionEvidence),
         lastTurnId: text(raw?.lastTurnId), evidenceIds: retainMotivationEvidence(raw?.evidenceIds),
         observedZero: raw?.observedZero === true, observationTurn: text(raw?.observationTurn),
+        zeroDriveIds: [...new Set((Array.isArray(raw?.zeroDriveIds) ? raw.zeroDriveIds : []).map(id => text(id)).filter(Boolean))],
     };
 }
 
@@ -318,10 +320,15 @@ export function ensureCharacterState(raw, fallbackId = '') {
     }
     if (Array.isArray(raw?.drives)) {
         for (const stored of raw.drives) {
+            // Old inferred sexual urges have no verified sexual experience. The
+            // original settlements remain in the chat history and backups.
+            if (stored?.kind === 'sexualUrge' && stored.inferred) continue;
             const drive = describeDrive(stored);
             const value = clamp(stored?.value, 0, 100);
             if (drive && (value > 0 || (stored.inferred && stored.motivation?.sources?.length))) base.drives.push({
                 ...drive, value, id: getDriveId(stored),
+                ...(drive.kind === 'sexualUrge' && typeof stored.evidenceQuote === 'string' && stored.evidenceQuote.trim()
+                    ? { evidenceQuote: stored.evidenceQuote.trim() } : {}),
                 ...(stored.inferred === true ? { inferred: true } : {}),
                 ...(Number.isFinite(stored.lastSalience) ? { lastSalience: clamp(stored.lastSalience, 0, 100) } : {}),
                 goalRef: drive.kind !== 'attraction' && Object.hasOwn(base.desires, stored.goalRef) ? stored.goalRef : '',
@@ -340,6 +347,9 @@ export function ensureChatState(raw) {
     if (!raw || typeof raw !== 'object') return base;
     base.revision = Math.max(0, Math.floor(clamp(raw.revision ?? 0, 0, Number.MAX_SAFE_INTEGER)));
     base.processedTurns = stringArray(raw.processedTurns, 100);
+    if (Array.isArray(raw.messageHistory) && raw.messageHistory.every(id => typeof id === 'string')) {
+        base.messageHistory = raw.messageHistory.slice();
+    }
     const history = raw.affectHistory;
     if (history?.base && typeof history.base === 'object' && Array.isArray(history.rows)) {
         base.affectHistory = { frames: clone(history.frames || {}), base: clone(history.base), rows: clone(history.rows.filter(r =>
@@ -366,7 +376,7 @@ export function ensureChatState(raw) {
     base.worldbookPreferences = normalizeWorldbookPreferences(raw.worldbookPreferences);
     base.worldInfoSnapshots = Array.isArray(raw.worldInfoSnapshots)
         ? clone(raw.worldInfoSnapshots.filter((row) => row && typeof row.turnId === 'string'
-            && Array.isArray(row.entries) && Array.isArray(row.omitted) && row.status === 'captured').slice(-20)) : [];
+            && Array.isArray(row.entries) && Array.isArray(row.omitted) && row.status === 'captured').slice(-20).map(classifyStoredSnapshot)) : [];
     base.snapshots = Array.isArray(raw.snapshots) ? clone(raw.snapshots).slice(-10) : [];
     base.eventLog = Array.isArray(raw.eventLog) ? clone(raw.eventLog).slice(-100) : [];
     base.injectionLog = Array.isArray(raw.injectionLog) ? clone(raw.injectionLog).slice(-100) : [];

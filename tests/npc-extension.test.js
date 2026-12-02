@@ -1,3 +1,4 @@
+import { appraisalJson } from './appraisal-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STORAGE_KEY } from '../core/constants.js';
@@ -25,7 +26,7 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
         saveMetadata: async () => { saves += 1; }, saveSettingsDebounced: () => {},
         generateRaw: async ({ prompt }) => {
             judgePrompt = JSON.stringify(prompt);
-            return JSON.stringify({
+            return appraisalJson({
                 contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
                 turnId, storyTimeAdvanceMinutes: 0, sceneTransition: false,
                 characters: [{

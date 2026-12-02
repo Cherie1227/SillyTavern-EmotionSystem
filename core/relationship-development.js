@@ -168,38 +168,61 @@ export function resolveRelationshipStages(view, evaluate, context = { actorNames
     const stages = (view.stages || []).filter(row => !row.derived);
     const definitions = view.stageDefinitions || [];
     if (!definitions.length) return { ...view, stages, stageState: [] };
-    const inputs = { ...view, stages };
-    const state = [], candidates = new Map();
+    const slotKey = (key, scope) => JSON.stringify([key, scope || '']);
+    const groups = new Map();
+    for (const def of definitions) {
+        const key = slotKey(def.slot, def.scope);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(def);
+    }
     const identity = row => JSON.stringify([row.source,row.id,row.scope]);
     const previous = new Map((view.stageState || []).map(row => [identity(row),row.active]));
-    const all = conditions => {
-        const results = conditions.map(condition => evaluate(condition,inputs,context));
-        return results.includes(false) ? false : results.includes(null) ? null : true;
-    };
-    for (const def of definitions) {
-        const key = JSON.stringify([def.slot,def.scope]);
-        const enter = def.conditions.length ? all(def.conditions) : false;
-        const exit = def.exitConditions.length ? all(def.exitConditions) : false;
-        const wasActive = previous.get(identity(def)) ?? def.initialActive;
-        const active = exit !== true && (enter === true || def.latched && wasActive);
-        state.push({ id: def.id, source: def.source, scope: def.scope, active });
-        const certain = exit === false && active;
-        const unknown = exit === null && active || enter === null && !active && exit !== true;
-        if (!certain && !unknown) continue;
-        if (!candidates.has(key)) candidates.set(key,[]);
-        candidates.get(key).push({ def, certain });
-    }
-    const derived = new Map();
-    for (const [key,rows] of candidates) {
-        const overrides = new Set(rows.filter(r => r.certain).map(r => r.def.overrides).filter(Boolean));
-        const possible = rows.filter(r => !overrides.has(r.def.id));
-        const confirmed = possible.filter(r => r.certain);
-        if (!confirmed.length || new Set(possible.map(r => r.def.value)).size !== 1) continue;
-        const def = confirmed[0].def;
+    const state = [], derived = new Map(), resolved = new Set(), visiting = new Set(), cyclic = new Set();
+    const visible = () => [...stages.filter(row => !derived.has(slotKey(row.key || row.id,row.scope))), ...derived.values()];
+    function resolve(key, path) {
+        if (resolved.has(key)) return;
+        if (visiting.has(key)) {
+            for (const member of path.slice(path.indexOf(key))) cyclic.add(member);
+            return;
+        }
+        visiting.add(key);
+        const rows = groups.get(key);
+        for (const def of rows) {
+            for (const test of [...def.conditions, ...def.exitConditions]) {
+                if (test?.kind !== 'stage') continue;
+                const dependency = slotKey(test.key,test.scope);
+                const upstream = groups.get(dependency);
+                if (upstream && (!test.source || test.source === 'card' || upstream.some(row => row.source === test.source))) {
+                    resolve(dependency,[...path,key]);
+                }
+            }
+        }
+        visiting.delete(key);
+        resolved.add(key);
+        const inputs = { ...view, stages: visible() };
+        const all = conditions => {
+            const results = conditions.map(condition => evaluate(condition,inputs,context));
+            return results.includes(false) ? false : results.includes(null) ? null : true;
+        };
+        const candidates = [];
+        for (const def of rows) {
+            const enter = def.conditions.length ? all(def.conditions) : false;
+            const exit = def.exitConditions.length ? all(def.exitConditions) : false;
+            const wasActive = previous.get(identity(def)) ?? def.initialActive;
+            const active = !cyclic.has(key) && exit !== true && (enter === true || def.latched && wasActive);
+            state.push({ id:def.id, source:def.source, scope:def.scope, active });
+            const certain = exit === false && active;
+            if (certain || exit === null && active || enter === null && !active && exit !== true) candidates.push({ def, certain });
+        }
+        const overrides = new Set(candidates.filter(r => r.certain).map(r => r.def.overrides).filter(Boolean));
+        const possible = candidates.filter(r => !overrides.has(r.def.id));
+        const confirmed = possible.find(r => r.certain);
+        if (!confirmed || new Set(possible.map(r => r.def.value)).size !== 1) return;
+        const def = confirmed.def;
         derived.set(key,{ id: def.slot, key: def.slot, label: def.slot, value: def.value, scope: def.scope,
             definitionId: def.id, stageLabel: def.label, source: def.source, authority: 'card', quote: def.quote,
             turnId: '', eventId: '', initiator: '', recipient: '', derived: true });
     }
-    const explicit = stages.filter(row => !derived.has(JSON.stringify([row.key || row.id,row.scope || ''])));
-    return { ...view, stages: [...explicit,...derived.values()], stageState: state };
+    for (const key of groups.keys()) resolve(key,[]);
+    return { ...view, stages:visible(), stageState:state };
 }

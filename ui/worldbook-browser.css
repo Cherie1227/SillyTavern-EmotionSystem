@@ -1,0 +1,119 @@
+#emotion-system-wb-config .es-wb-search {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+#emotion-system-wb-config .es-wb-directory-bar,
+#emotion-system-wb-config .es-wb-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+#emotion-system-wb-config button.es-wb-text-button,
+#emotion-system-wb-config button.es-wb-open-book {
+    height: auto;
+    width: auto;
+    min-width: 0;
+    min-height: 40px;
+    margin: 0;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--es-heading, inherit);
+    font: inherit;
+    line-height: 1.3;
+    text-shadow: none;
+    cursor: pointer;
+}
+#emotion-system-wb-config .es-wb-directory-bar button,
+#emotion-system-wb-config .es-wb-pager button {
+    white-space: nowrap;
+}
+#emotion-system-wb-config .es-wb-directory-bar button:focus-visible,
+#emotion-system-wb-config :is(.es-wb-directory-group, .es-wb-pager) :is(button, summary):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+#emotion-system-wb-config button:disabled {
+    cursor: default;
+    opacity: .65;
+}
+#emotion-system-wb-config .es-wb-directory-group {
+    min-width: 0;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--es-border);
+    border-radius: 0;
+}
+#emotion-system-wb-config .es-wb-directory-group > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 3px 5px;
+    cursor: pointer;
+    list-style: none;
+}
+#emotion-system-wb-config .es-wb-directory-group > summary::-webkit-details-marker { display: none; }
+#emotion-system-wb-config .es-wb-directory-group > summary::before,
+#emotion-system-wb-config .es-wb-open-book::after {
+    content: '';
+    display: block;
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 1.5px 1.5px 0 0;
+    transform: rotate(45deg);
+}
+#emotion-system-wb-config .es-wb-directory-group[open] > summary::before,
+#emotion-system-wb-config .es-wb-open-book[aria-expanded="true"]::after { transform: rotate(135deg); }
+#emotion-system-wb-config .es-wb-directory-group > summary small { margin-left: auto; white-space: nowrap; }
+#emotion-system-wb-config .es-wb-directory-slice,
+#emotion-system-wb-config .es-wb-directory-row { min-width: 0; }
+#emotion-system-wb-config .es-wb-directory-row { border-top: 1px solid var(--es-line, var(--es-border)); }
+#emotion-system-wb-config .es-wb-directory-head { display: flex; min-width: 0; align-items: stretch; }
+#emotion-system-wb-config .es-wb-select-book {
+    display: grid;
+    place-items: center;
+    flex: 0 0 38px;
+    min-height: 44px;
+    cursor: pointer;
+}
+#emotion-system-wb-config .es-wb-select-book input { margin: 0; }
+#emotion-system-wb-config button.es-wb-open-book {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    gap: 12px;
+    text-align: left;
+    padding: 7px 10px;
+}
+#emotion-system-wb-config .es-wb-row-text { min-width: 0; }
+#emotion-system-wb-config .es-wb-row-text strong {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-weight: 550;
+    white-space: normal;
+}
+#emotion-system-wb-config .es-wb-open-book[aria-expanded="true"] .es-wb-row-text strong { display: block; }
+#emotion-system-wb-config .es-wb-row-text small,
+#emotion-system-wb-config .es-wb-pager span { color: var(--es-muted); }
+#emotion-system-wb-config .es-wb-rows {
+    gap: 0;
+    border-inline-start: 2px solid var(--es-border);
+    margin: 0 0 8px 8px;
+    padding-inline-start: 10px;
+}
+#emotion-system-wb-config .es-wb-pin { min-height: 44px; }
+#emotion-system-wb-config .es-wb-book-head span { min-width: 0; overflow-wrap: anywhere; }
+#emotion-system-wb-config .es-wb-pager span { white-space: nowrap; }

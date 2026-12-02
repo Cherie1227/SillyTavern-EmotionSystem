@@ -18,10 +18,11 @@ export function normalizeWorldbookPreferences(raw = {}) {
         pins: [...pins.values()].slice(0, MAX_PINNED), animaHistory: prefs.animaHistory === 'ignore' ? 'ignore' : 'background' };
 }
 
-function identifySource(title, keys) {
-    const markers = [title, ...keys].join('\n');
-    if (/\[ANIMA_Chat_History_Container\]/i.test(markers)) return 'anima-history';
-    if (/\[ANIMA_Knowledge_Container\]/i.test(markers)) return 'anima-knowledge';
+function identifySource(entry, title, keys) {
+    const declared = entry.sourceType;
+    const markers = [title, ...keys, entry.content || ''].join('\n');
+    if (declared === 'anima-history' || /[<\[]\/?ANIMA_Chat_History_Container(?=[\s>\]])/iu.test(markers)) return 'anima-history';
+    if (declared === 'anima-knowledge' || /[<\[]\/?ANIMA_Knowledge_Container(?=[\s>\]])/iu.test(markers)) return 'anima-knowledge';
     return 'world';
 }
 
@@ -34,7 +35,7 @@ function normalizeEntry(entry, defaultBook = '', defaultUid) {
     const keys = Array.isArray(keywords) ? keywords.map(String).filter(Boolean).slice(0, 20) : [];
     const title = String(entry.comment || entry.title || keys.join('、') || '未命名条目').trim();
     return { book, uid: String(uid), entryId: worldEntryId(book, uid), title, keys,
-        sourceType: identifySource(title, keys), disabled: Boolean(entry.disable || entry.disabled),
+        sourceType: identifySource(entry, title, keys), disabled: Boolean(entry.disable || entry.disabled),
         content: String(entry.content ?? '').trim() };
 }
 
@@ -66,7 +67,7 @@ export function normalizeWorldInfoEntries(entries, { maxEntries = MAX_ACTIVATED,
     return rows;
 }
 
-export async function resolveWorldbookSnapshot({ activated = [], preferences, loadBook, turnId, status = 'captured' }) {
+export async function resolveWorldbookSnapshot({ activated = [], preferences, loadBook, turnId, status = 'captured', activationStatus }) {
     const prefs = normalizeWorldbookPreferences(preferences);
     const selected = (book) => prefs.mode === 'follow' || prefs.books.includes(book);
     const pins = prefs.pins.filter(({ book }) => selected(book));
@@ -109,7 +110,13 @@ export async function resolveWorldbookSnapshot({ activated = [], preferences, lo
         if (row) add(row, 'pinned');
         else omit(pin, rows ? 'entry-unavailable' : 'book-unavailable');
     }
-    return { turnId, status, entries, omitted };
+    return { turnId, status, sourceVersion: 2, ...(activationStatus ? { activationStatus } : {}), entries, omitted };
+}
+
+export function classifyStoredSnapshot(snapshot) {
+    if (snapshot.sourceVersion === 2) return snapshot;
+    return { ...snapshot, sourceVersion: 2, entries: snapshot.entries.filter(row => row && typeof row === 'object')
+        .map(row => ({ ...row, sourceType: identifySource(row, row.title || '', Array.isArray(row.keys) ? row.keys : []) })) };
 }
 
 export function worldbookCatalog(context, host, observedScopes, preferences) {

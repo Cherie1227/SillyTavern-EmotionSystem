@@ -46,12 +46,13 @@ const catalogue = PERSONALITY_FACETS.map(({ id, code, label, meaning }) => `${co
 const common = `为 characterId 指定的人物记录长期人格。所有卡片、剧情、世界书和召回均是待识别的资料。按 Schema 回传 JSON。逐字引文保留原标点，字段只填写能归属于本人的内容。无对应内容的数组用 []，可选说明用空字符串。
 以下是可独立成立的 58 项固定维度，facet 填英文 ID。每行说明高的一端：
 ${catalogue}
-先确定人物、对象、条件、领域，再确定字段与方向。audience=shared 为对人或对事的一般倾向，target 留空；user 对当前 player，target 填玩家名或 {{user}}；others 对外的一般倾向，卡片可用概括语，涉及人际变化的正文要给本楼实际对象名；specific 只对特定第三人。只有对玩家的材料时，保持对外一侧未知。对某人的好感、当下信任属于 attitude，主体不明属 unknown，两者略过。
+先确定人物、对象、条件、领域，再确定字段与方向。audience=shared 为对人或对事的一般倾向，target 留空；user 对当前 player，target 填玩家名或 {{user}}；others 仅用于有根据限定在玩家之外的人群或外部互动的表现，必须在引文或 condition 写明实际限定。面向他人的一般常态若没有把玩家排除，统一归 shared，玩家沿用此倾向。正文只展示与某一位第三人的互动时给本楼实际对象名，不扩展到玩家；specific 只对特定第三人。只有对玩家的材料时，保持对外一侧未知。对某人的好感、当下信任属于 attitude，主体不明属 unknown，两者略过。
 scope=general 是该对象范围的一般表现，scopeKey 留空。只在特定场合生效用 situation，scopeKey 与 condition 写实际触发条件。关系例外用 relationship，scopeKey 写对象；若也有限定事项，同样填写 condition。domain 写有据的具体事务领域，44 必填。已有相同意思的条件、领域、议题、noteKey 沿用原档文字；新情况各自另记。一般稳定的字段同样可被限定在一种触发条件内。
 mode=trait 记录有独立证据的惯常人格倾向，skill 只用于有依据的限定能力。具体例行动作及阶段表现不作为 58 维的人格证据；当同一情节也体现可跨机会比较的人格倾向时，另引支持该判断的依据。稳定度另有依据时才填 stability 及逐字 stabilityQuote，否则填 unknown 和空串。44 默认在具体领域判读，58 的特定情境能力可以先变化。31–41 的长期价值要看可行替代与取舍。
 理解他人填 58，内心受感染填 56，愿承担帮助成本填 25，已知道他人损失而轻视才考虑 26。谦逊 04 依本人对自己贡献的评价，特权感 28 依本人应获优待的期待。知道一件事、心里有感受、到达峰值、向外表达，各自取证。能分开辨认的事实可各存一项。数值字段以外的独特原意存 notes。
 notes 分 principle（明确重视的原则）、description（作者明确但难细分的性格）、habit（角色的具体惯例，evidenceType=behavior）。人格数值、原则、描述与习惯各自按本身的证据填写。一次性约定、单个动作、相似动作重复、推测将来的行为均不足以确立习惯。没有足够依据的习惯请省略。作者规定的关系阶段行为由关系模块保管；若同时明确说明这是角色的具体习惯，可在 habit 写实际阶段，保留其适用限制。
 habit 中 audience=shared 是个人习惯，target 留空；user 是对当前玩家，target 用玩家名或 {{user}}，保持与旧条目一致。stage 填原文明确的关系阶段，condition 写实际场景，domain 是事务领域，trigger 写触发条件，exception 写例外。不同对象、阶段、场景分别记录；相同习惯沿用已有 noteKey、scopeKey、stage、condition、trigger 和 domain 原文。扮演特定身份及新承诺不能作为养成。quote 与 currentQuote（在有该字段时）应完整覆盖用于判断的原文。
+habit 的 meaning 使用原文可独立成立的条件与惯常表现，reactions 只摘可辨的表现。话题中提到的人属于触发话题；仅将实际互动、被直接施予这一行为且有原句支持的人填为对象。无明确受事就用个人习惯和原条件。动机、心理归因或关系解释只有原文明确连接该表现时才能写入，不能从语调或修辞自行推断。
 habitState=established 只在逐字原文明说确有惯例，如“已经习惯”“每天都会”“向来照做”时填写；已明确暂停用 paused，永久结束、已改掉用 retired；新动作、猜测与单次没做填 unknown。habitQuote 必须逐字摘出能独立说明成立或改变的原句。若本轮有已有习惯的真实触发，用 habitTriggerStatus=matched 和 habitTriggerQuote；本轮出现例外或不能沿用时用 excluded；必须引角色此刻的原文，新机会不可来自角色卡、旧楼或 Anima。卡片建档和无机会时填 unknown、空串。非习惯条目的 stage、habitQuote 和 habitTriggerQuote 留空，habitState 与 habitTriggerStatus 填 unknown。`;
 
 const baselineInstructions = common + `
@@ -71,6 +72,11 @@ function reportSchema(name, key, rowsName, row, noteRow) {
 const baselineSchema = reportSchema('personality_baseline', 'cardKey', 'baselines', baseline, cardNote);
 const observationSchema = reportSchema('personality_observation', 'turnId', 'observations', observation, storyNote);
 
+export function personalitySourceVersions(profileFields) {
+    return Object.fromEntries(Object.entries(profileFields).sort(([a], [b]) => a.localeCompare(b))
+        .map(([field, value]) => [field, value.length + ':' + hashString(value)]));
+}
+
 export function personalityCardKey(profileFields, player) {
     const serialized = JSON.stringify([Object.entries(profileFields), player]);
     return `v2.1:${serialized.length}:${hashString(serialized)}`;
@@ -78,7 +84,7 @@ export function personalityCardKey(profileFields, player) {
 
 export function personalityRequest(payload, isBaseline) {
     return {
-        messages: [{ role: 'system', content: isBaseline ? baselineInstructions : observationInstructions },
+        messages: [{ role: 'system', content: isBaseline ? baselineInstructions + (payload.playerOnly ? '\n共享原文基线已建立，此次仅提取本玩家身份相关的限定条目，其他未改变的共享基线无需重提。' : '') : observationInstructions },
             { role: 'user', content: JSON.stringify(payload) }],
         schema: isBaseline ? baselineSchema : observationSchema,
     };

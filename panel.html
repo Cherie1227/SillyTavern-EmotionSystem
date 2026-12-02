@@ -1,38 +1,70 @@
-<div id="emotion-system-floating-panel" class="emotion-system-floating" role="dialog" aria-modal="false" aria-labelledby="emotion-system-floating-title" hidden>
+<div id="emotion-system-floating-panel" class="emotion-system-floating fn-notebook" role="dialog" aria-modal="false" aria-labelledby="emotion-system-floating-title" data-fn-page="home" hidden>
     <header id="emotion-system-drag-handle" class="emotion-system-floating-header">
-        <div class="es-masthead">
-            <span class="es-orbit-symbol" aria-hidden="true"><i></i></span>
-            <div class="emotion-system-title-group">
-                <span class="emotion-system-eyebrow">长线情绪与欲望</span>
-                <h2 id="emotion-system-floating-title">角色状态面板</h2>
-            </div>
-        </div>
-        <span class="es-shell-version">v0.6.1</span>
-        <div class="es-bottle-dock">
-            <button id="es-tide-bottle-open" class="es-bottle-open" type="button" title="漂流瓶 · 最近变化" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false" aria-label="打开漂流瓶，查看当前角色最近变化">
-                <span class="es-bottle-art" aria-hidden="true"><i class="es-bottle-glass"><i class="es-bottle-scroll"></i></i><i class="es-bottle-neck"></i><i class="es-bottle-cork"></i></span>
-                <span>漂流瓶</span>
-            </button>
-        </div>
+        <h2 id="emotion-system-floating-title"><button id="es-notebook-home" type="button" data-notebook-open="home" aria-label="角色手记，返回目录"><svg class="fn-register" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M12 1v22M1 12h22M4 4l16 16M4 20 20 4"/><circle cx="12" cy="12" r="3.8"/></svg>角色手记</button></h2>
+        <button type="button" class="fn-settings-link" data-notebook-open="tools" title="管理与配置">设置</button>
+            <details class="es-type-picker">
+                <summary aria-label="阅读设置" title="阅读设置">阅读</summary>
+                <fieldset>
+                    <legend>阅读设置</legend>
+                    <div class="fn-reading-toggles"><button type="button" data-tide-toggle="light" aria-pressed="true">白纸</button><button type="button" data-tide-toggle="still" aria-pressed="false">静态</button></div>
+                    <div class="es-type-styles" role="group" aria-label="字体">
+                        <button type="button" data-tide-font="sans">黑体</button>
+                        <button type="button" data-tide-font="serif">宋体</button>
+                        <button type="button" data-tide-font="host">酒馆字体</button>
+                        <button type="button" data-tide-font="custom">自定义</button>
+                    </div>
+                    <label class="es-custom-font" hidden>本机或酒馆已加载的字体名<input type="text" data-tide-family maxlength="80" autocomplete="off" placeholder="字体名称"></label>
+                    <label class="es-size-picker">字号 <output for="es-panel-type-size">14 px</output>
+                        <input id="es-panel-type-size" type="range" min="12" max="20" step="1" value="14">
+                    </label>
+                    <button type="button" class="es-type-reset">还原默认</button>
+                </fieldset>
+            </details>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
+    <div class="fn-identity"><img id="es-notebook-portrait" alt="" hidden><strong id="es-notebook-actor"></strong><span id="es-notebook-heart"></span><span id="es-notebook-floor"></span></div>
     <div class="emotion-system-floating-body">
-        <div class="emotion-system-tabs" role="tablist" aria-label="角色状态面板页签">
-            <button id="emotion-system-tab-personality" class="emotion-system-tab is-active" data-emotion-tab="personality" role="tab" aria-selected="true" aria-controls="emotion-system-personality-page" type="button"><span>人格</span></button>
-            <button id="emotion-system-tab-relationship" class="emotion-system-tab" data-emotion-tab="relationship" role="tab" aria-selected="false" aria-controls="emotion-system-relationship-page" tabindex="-1" type="button"><span>关系</span></button>
-            <button id="emotion-system-tab-panel" class="emotion-system-tab" data-emotion-tab="panel" role="tab" aria-selected="false" aria-controls="emotion-system-panel-page" tabindex="-1" type="button"><span>情绪</span></button>
-            <button id="emotion-system-tab-desire" class="emotion-system-tab" data-emotion-tab="desire" role="tab" aria-selected="false" aria-controls="emotion-system-desire-page" tabindex="-1" type="button"><span>欲望</span></button>
-            <button id="emotion-system-tab-characters" class="emotion-system-tab" data-emotion-tab="characters" role="tab" aria-label="角色管理" title="角色管理" aria-selected="false" aria-controls="emotion-system-characters-page" tabindex="-1" type="button"><span class="es-tide-tab-full">角色管理</span><span class="es-tide-tab-short" aria-hidden="true">角色</span></button>
-            <button id="emotion-system-tab-settings" class="emotion-system-tab" data-emotion-tab="settings" role="tab" aria-label="API及相关设置" title="API及相关设置" aria-selected="false" aria-controls="emotion-system-settings-page" tabindex="-1" type="button"><span class="es-tide-tab-full">API及相关设置</span><span class="es-tide-tab-short" aria-hidden="true">设置</span></button>
-            <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" role="tab" aria-label="输入输出及注入配置" title="输入输出及注入配置" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span class="es-tide-tab-full"><span class="es-tab-word">输入输出</span><wbr><span class="es-tab-word">及注入配置</span></span><span class="es-tide-tab-short" aria-hidden="true">收发</span></button>
-        </div>
-
+        <section id="es-notebook-index" class="emotion-system-page fn-index" data-emotion-page="home" aria-label="角色状态目录">
+            <div class="fn-mast"><h3 lang="en"><span>[</span>Field<br><i>Notes.</i><span>]</span></h3><p>角色状态目录<small lang="en">Character index</small></p></div>
+            <nav class="fn-specimens" aria-label="角色状态章节">
+                <svg class="fn-paths" viewBox="0 0 340 420" preserveAspectRatio="none" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width=".7"><path stroke-dasharray="2 5" d="M0 27Q73 25 107 56T236 74Q272 7 340 23M224 22v77h88v156h-30v150"/><path d="M102 0q50 79 10 148t37 93q99 20 70 69t42 94"/><path stroke-dasharray="2 3" d="M105 4v62H37v136h73v79"/></g><g fill="currentColor"><circle cx="37" cy="202" r="2"/><circle cx="237" cy="74" r="3"/><circle cx="282" cy="409" r="2"/></g></svg>
+                <button type="button" class="fn-specimen" data-notebook-open="panel" aria-label="打开情绪"><span class="fn-plate"><img data-fn-art="moth" alt=""></span><span class="fn-caption"><strong>情绪</strong><i lang="en">Affect</i><b aria-hidden="true">↗</b></span></button>
+                <button type="button" class="fn-specimen" data-notebook-open="relationship" aria-label="打开关系"><span class="fn-plate"><img data-fn-art="birds" alt=""></span><span class="fn-caption"><strong>关系</strong><i lang="en">Bonds</i><b aria-hidden="true">↗</b></span></button>
+                <button type="button" class="fn-specimen" data-notebook-open="desire" aria-label="打开欲望"><span class="fn-plate"><img data-fn-art="match" alt=""></span><span class="fn-caption"><strong>欲望</strong><i lang="en">Desire</i><b aria-hidden="true">↗</b></span></button>
+                <button type="button" class="fn-specimen" data-notebook-open="personality" aria-label="打开人格"><span class="fn-plate"><img data-fn-art="sprig" alt=""></span><span class="fn-caption"><strong>人格</strong><i lang="en">Persona</i><b aria-hidden="true">↗</b></span></button>
+            </nav>
+            <nav class="fn-home-tools" aria-label="管理与配置"><button type="button" data-notebook-open="settings">API 与流程 ↗</button><button type="button" data-notebook-open="characters">角色管理 ↗</button><button type="button" data-notebook-open="injection">收发与注入 ↗</button></nav>
+        </section>
+        <div class="fn-chapter" hidden><div><button type="button" id="es-notebook-back">↖ 目录</button><i lang="en"></i></div><h3 tabindex="-1"></h3><img data-fn-art="key" alt="" hidden></div>
+        <section id="es-notebook-tools" class="emotion-system-page fn-tools" data-emotion-page="tools" aria-label="管理与配置" hidden>
+            <button type="button" data-notebook-open="settings"><span><strong>API 与流程</strong><small>模型、连接方案与自动判定</small></span><i aria-hidden="true">↗</i></button>
+            <button type="button" data-notebook-open="characters"><span><strong>角色管理</strong><small>档案、角色来源与跟踪</small></span><i aria-hidden="true">↗</i></button>
+            <button type="button" data-notebook-open="injection"><span><strong>收发与注入</strong><small>世界书、分析记录与正文提示</small></span><i aria-hidden="true">↗</i></button>
+        </section>
         <dialog id="es-tide-bottle-sheet" class="es-bottle-sheet" aria-labelledby="es-tide-bottle-title">
             <header class="es-bottle-sheet-head">
-                <div><span class="es-bottle-kicker">漂流瓶</span><h3 id="es-tide-bottle-title">最近变化</h3></div>
+                <div><h3 id="es-tide-bottle-title">最近变化</h3></div>
                 <button id="es-tide-bottle-back" class="es-bottle-back" type="button">返回</button>
             </header>
             <div id="es-tide-bottle-body" class="es-bottle-body" tabindex="0" role="region" aria-labelledby="es-tide-bottle-title"></div>
+        </dialog>
+
+        <dialog id="es-manual-analysis" aria-labelledby="es-manual-heading" aria-describedby="es-manual-target">
+            <h3 id="es-manual-heading">重新分析当前楼</h3>
+            <p id="es-manual-target"></p>
+            <fieldset>
+                <legend>选择重析模块</legend>
+                <label><input type="checkbox" value="emotion">情绪</label>
+                <label><input type="checkbox" value="desire">欲望</label>
+                <label><input type="checkbox" value="personality">人格</label>
+                <label><input type="checkbox" value="relationship">关系</label>
+            </fieldset>
+            <p class="es-manual-note">用这次判定替换所选模块在本楼的结果。</p>
+            <p id="es-manual-status" role="status" aria-live="polite"></p>
+            <div class="es-manual-actions">
+                <button id="es-manual-back" type="button" class="menu_button">返回</button>
+                <button id="es-manual-confirm" type="button" class="menu_button is-primary" disabled>开始重析</button>
+            </div>
         </dialog>
 
         <section id="emotion-system-panel-page" class="emotion-system-page" data-emotion-page="panel" role="tabpanel" aria-labelledby="emotion-system-tab-panel" hidden>
@@ -41,7 +73,7 @@
                 <div class="es-state-actions has-refresh">
                     <select id="emotion-system-character-tabs" aria-label="选择查看情绪的角色"></select>
                     <button id="emotion-system-panel-refresh" class="menu_button" type="button">刷新</button>
-                    <button id="emotion-system-panel-analyze" class="menu_button is-primary" type="button">分析最近正文</button>
+                    <button id="emotion-system-panel-analyze" data-manual-analysis="emotion" class="menu_button is-primary" type="button">分析最近正文</button>
                 </div>
             </div>
             <div id="emotion-system-character-empty" class="emotion-system-empty">还没有角色记录。可在角色管理页同步来源或建立档案，再分析最近正文。</div>
@@ -87,10 +119,6 @@
                     <summary>最近变化与判定原因</summary>
                     <div id="emotion-system-event-list" class="emotion-system-event-list"></div>
                 </details>
-                <details id="emotion-system-legacy-card" class="es-aff-aux emotion-system-card" hidden>
-                    <summary>旧版情绪记录</summary>
-                    <div id="emotion-system-legacy-list" class="es-aff-list"></div>
-                </details>
                 <details id="emotion-system-character-profile-section" class="es-aff-aux emotion-system-card emotion-system-profile-section">
                     <summary>人物档案与来源</summary>
                     <div class="es-aff-source"><strong id="emotion-system-character-name"></strong><span id="emotion-system-character-kind"></span></div>
@@ -100,10 +128,26 @@
         </section>
 
         <section id="emotion-system-relationship-page" class="emotion-system-page" data-emotion-page="relationship" role="tabpanel" aria-labelledby="emotion-system-tab-relationship" hidden>
-            <div class="emotion-system-page-heading es-state-heading">
-                <div><h3>对玩家的关系</h3><p id="emotion-system-rel-target"></p></div>
-                <div class="es-state-actions"><select id="emotion-system-rel-character" aria-label="查看谁的关系"></select>
-                    <button id="emotion-system-rel-analyze" class="menu_button is-primary" type="button">分析关系</button></div>
+            <div class="es-rel-cover">
+                <div class="es-rel-title"><h3>关系对象</h3><button id="emotion-system-rel-analyze" class="menu_button" type="button">分析关系</button></div>
+                <p id="emotion-system-rel-target" class="es-rel-sr"></p>
+                <select id="emotion-system-rel-character" aria-label="查看谁的关系" hidden></select>
+                <div id="emotion-system-rel-pair" class="es-rel-pair" hidden>
+                    <button type="button" id="emotion-system-rel-choose" class="es-rel-person" aria-haspopup="dialog" aria-controls="emotion-system-rel-picker">
+                        <span class="es-rel-portrait"></span><strong></strong><small>切换角色 ⌄</small>
+                    </button>
+                    <svg class="es-rel-thread" viewBox="0 0 160 58" preserveAspectRatio="none" aria-hidden="true" fill="none">
+                        <path class="es-rel-guide" d="M0 29h160m-80-18v37" stroke-dasharray="2 4"/>
+                        <path class="es-rel-ink" d="M2 37C34 46 49 16 78 23s47 23 77-1m-6 2 7-3-3 7"/>
+                        <path class="es-rel-echo" d="M2 40C34 49 49 19 78 26s47 23 77-1"/>
+                        <circle cx="78" cy="23" r="3" class="es-rel-pin"/>
+                    </svg>
+                    <div class="es-rel-person" id="emotion-system-rel-persona"><span class="es-rel-portrait"></span><strong></strong><small>当前人设</small></div>
+                </div>
+                <dialog id="emotion-system-rel-picker" class="es-rel-picker" aria-labelledby="emotion-system-rel-choice-title">
+                    <div class="es-rel-title"><h4 id="emotion-system-rel-choice-title">选择角色</h4><button type="button" id="emotion-system-rel-dismiss" aria-label="关闭角色选择">×</button></div>
+                    <div id="emotion-system-rel-choices"></div>
+                </dialog>
             </div>
             <p id="emotion-system-rel-status" class="emotion-system-api-status" role="status"></p>
             <div id="emotion-system-rel-body" class="es-rel-body" hidden>
@@ -121,18 +165,8 @@
             <div class="emotion-system-page-heading es-state-heading">
                 <div><h3>角色欲望</h3><p id="emotion-system-desire-overview"></p></div>
                 <div class="es-state-actions"><select id="emotion-system-desire-character" aria-label="查看谁的欲望"></select>
-                    <button id="emotion-system-desire-analyze" class="menu_button is-primary" type="button">分析最近正文</button></div>
+                    <button id="emotion-system-desire-analyze" data-manual-analysis="desire" class="menu_button is-primary" type="button">分析最近正文</button></div>
             </div>
-            <section id="emotion-system-libido-card" class="es-wants-section es-wants-libido" aria-labelledby="emotion-system-libido-label">
-                <div class="es-libido-heading">
-                    <span class="es-libido-symbol" aria-hidden="true">✧</span>
-                    <h4 id="emotion-system-libido-label">当下性欲</h4>
-                    <span class="es-libido-reading"><b id="emotion-system-libido-score">0</b><small> / 100</small></span>
-                </div>
-                <div id="emotion-system-libido-meter" class="es-libido-track" role="meter" aria-labelledby="emotion-system-libido-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
-                <p id="emotion-system-libido-note">暂无记录</p>
-                <div id="emotion-system-libido-list" class="es-wants-list"></div>
-            </section>
             <div id="emotion-system-desire-empty" class="emotion-system-empty">当前聊天还没有角色。可在角色管理中同步来源或建立档案。</div>
             <div id="emotion-system-desire-content" class="es-wants" hidden>
                 <button id="es-wants-latest" type="button" class="es-change-link" aria-controls="emotion-system-desire-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
@@ -170,9 +204,22 @@
                     <div id="emotion-system-desire-event-list" class="es-wants-history"></div>
                 </details>
             </div>
+            <details id="emotion-system-libido-card" class="es-wants-section es-wants-libido" aria-labelledby="emotion-system-libido-label">
+                <summary class="es-libido-envelope">
+                    <span class="es-libido-seal" aria-hidden="true"></span>
+                    <span class="es-libido-title"><small>私密夹页</small><strong id="emotion-system-libido-label">性欲</strong></span>
+                    <span class="es-libido-action"><span class="es-unseal">启封</span><span class="es-reseal">合上</span> ⌄</span>
+                </summary>
+                <div class="es-libido-leaf">
+                    <div class="es-libido-heading"><span>当前强度</span><span class="es-libido-reading"><b id="emotion-system-libido-score">0</b><small> / 100</small></span></div>
+                    <div id="emotion-system-libido-meter" class="es-libido-track" role="meter" aria-labelledby="emotion-system-libido-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+                    <p id="emotion-system-libido-note">暂无记录</p>
+                    <div id="emotion-system-libido-list" class="es-wants-list"></div>
+                </div>
+            </details>
         </section>
 
-        <section id="emotion-system-personality-page" class="emotion-system-page" data-emotion-page="personality" role="tabpanel" aria-labelledby="emotion-system-tab-personality">
+        <section id="emotion-system-personality-page" class="emotion-system-page" data-emotion-page="personality" role="tabpanel" aria-labelledby="emotion-system-tab-personality" hidden>
             <div class="emotion-system-page-heading">
                 <h3>人格画像</h3>
                 <div class="emotion-system-inline-buttons">
@@ -182,53 +229,60 @@
             </div>
             <p id="emotion-system-personality-status" class="emotion-system-api-status" role="status"></p>
             <div id="emotion-system-personality-body" hidden>
+                <nav class="es-note-tabs" aria-label="人格分区">
+                    <button type="button" data-persona-leaf="traits" aria-controls="es-persona-leaf-traits" aria-pressed="true">人格画像</button>
+                    <button type="button" data-persona-leaf="fields" aria-controls="es-persona-leaf-fields" aria-pressed="false">全部字段</button>
+                    <button type="button" data-persona-leaf="habits" aria-controls="es-persona-leaf-habits" aria-pressed="false">习惯</button>
+                    <button type="button" data-persona-leaf="promises" aria-controls="es-persona-leaf-promises" aria-pressed="false">承诺</button>
+                </nav>
+                <div id="es-persona-leaf-traits" data-persona-sheet="traits" aria-label="人格画像">
                 <div id="emotion-system-personality-lenses" class="es-persona-lenses" role="group" aria-label="人格画像的对象">
-                    <button id="emotion-system-personality-user" data-personality-lens="user" aria-pressed="false" type="button">对玩家</button>
+                    <button id="emotion-system-personality-user" data-personality-lens="user" aria-pressed="false" type="button">对你</button>
                     <button id="emotion-system-personality-others" data-personality-lens="others" aria-pressed="true" type="button">对外</button>
                 </div>
-                <section class="emotion-system-card">
-                    <div class="emotion-system-card-heading"><div><h4>HEXACO 六维画像</h4><span id="emotion-system-personality-caption"></span></div>
-                        <label class="es-persona-compare"><input id="emotion-system-personality-compare" type="checkbox"> 两侧对照</label>
+                <section class="emotion-system-card es-note-atlas">
+                    <div class="emotion-system-card-heading"><div><h4>六维画像</h4><span id="emotion-system-personality-caption"></span></div>
+                        <label class="es-persona-compare"><input id="emotion-system-personality-compare" type="checkbox" checked> 两侧对照</label>
                     </div>
-                    <div class="es-persona-legend"><span><i class="es-persona-open-dot"></i>初始</span><span><i class="es-persona-solid-dot"></i>当前</span><span id="emotion-system-personality-other-key" hidden><i class="es-persona-other-dot"></i><span>另一侧</span></span></div>
+                    <div class="es-persona-legend"><span><i class="es-persona-open-dot"></i>初始</span><span><i class="es-persona-solid-dot"></i>当前</span><button type="button" class="es-note-trace" id="emotion-system-personality-trace">描图对照 ↗</button><span id="emotion-system-personality-other-key" hidden><i class="es-persona-other-dot"></i><span>另一侧</span></span></div>
                     <div id="emotion-system-personality-chart" class="es-persona-chart" role="group" aria-label="选择人格维度"></div>
                     <p id="emotion-system-personality-chart-note" class="emotion-system-card-note">点击图中维度可查看对应的四个侧面。</p>
                 </section>
-                <section class="emotion-system-card">
+                <section class="emotion-system-card es-note-fold" id="emotion-system-personality-fold" hidden>
                     <div class="emotion-system-card-heading"><h4 id="emotion-system-personality-domain-title" tabindex="-1">人格侧面</h4><button type="button" id="emotion-system-personality-back" class="es-persona-back" hidden>回到六维图</button></div>
-                    <div class="es-persona-filter">
-                        <select id="emotion-system-personality-group" aria-label="人格字段类别"></select>
-                        <label><input id="emotion-system-personality-show-unknown" type="checkbox">显示未知字段</label>
-                    </div>
                     <div id="emotion-system-personality-facets" class="es-persona-facets"></div>
-                </section>
-                <details id="emotion-system-personality-dark" class="emotion-system-card" hidden>
-                    <summary>阴暗倾向与依据</summary>
-                    <div id="emotion-system-personality-dark-list" class="es-persona-facets"></div>
-                </details>
-                <details id="emotion-system-rel-persona-styles" class="emotion-system-card" hidden>
-                    <summary>当前关系阶段的表现</summary><div id="emotion-system-rel-persona-list"></div>
-                </details>
-                <section id="emotion-system-personality-habits" class="emotion-system-card es-record-panel es-record-habits" aria-labelledby="emotion-system-personality-habits-title">
-                    <div class="es-record-heading">
-                        <span class="es-record-mark" aria-hidden="true"></span>
-                        <h4 id="emotion-system-personality-habits-title">行为习惯</h4>
-                    </div>
-                    <div id="emotion-system-personality-habits-list" class="es-record-groups"></div>
-                </section>
-                <section id="emotion-system-personality-commitments" class="emotion-system-card es-record-panel es-record-pledges" aria-labelledby="emotion-system-personality-commitments-title">
-                    <div class="es-record-heading">
-                        <span class="es-record-mark" aria-hidden="true"></span>
-                        <h4 id="emotion-system-personality-commitments-title">承诺</h4>
-                    </div>
-                    <div id="emotion-system-personality-commitments-list">
-                        <p class="es-record-empty">暂无可核对的承诺记录。</p>
-                    </div>
                 </section>
                 <section id="emotion-system-personality-notes" class="emotion-system-card" hidden>
                     <div class="emotion-system-card-heading"><h4>原则与性格描述</h4></div>
                     <div id="emotion-system-personality-notes-list"></div>
                 </section>
+                <details id="emotion-system-rel-persona-styles" class="emotion-system-card" hidden>
+                    <summary>当前关系阶段的表现</summary><div id="emotion-system-rel-persona-list"></div>
+                </details>
+                </div>
+                <div id="es-persona-leaf-fields" data-persona-sheet="fields" aria-label="全部字段" hidden>
+<div id="emotion-system-personality-index"></div>
+                </div>
+                <div id="es-persona-leaf-habits" data-persona-sheet="habits" aria-label="习惯" hidden>
+                <section id="emotion-system-personality-habits" class="emotion-system-card es-record-panel es-record-habits" aria-labelledby="emotion-system-personality-habits-title">
+                    <div class="es-record-heading">
+                        <span class="es-record-mark" aria-hidden="true"></span>
+                        <h4 id="emotion-system-personality-habits-title">习惯便签</h4>
+                    </div>
+                    <div id="emotion-system-personality-habits-list" class="es-record-groups"></div>
+                </section>
+                </div>
+                <div id="es-persona-leaf-promises" data-persona-sheet="promises" aria-label="承诺" hidden>
+                <section id="emotion-system-personality-commitments" class="emotion-system-card es-record-panel es-record-pledges" aria-labelledby="emotion-system-personality-commitments-title">
+                    <div class="es-record-heading">
+                        <span class="es-record-mark" aria-hidden="true"></span>
+                        <h4 id="emotion-system-personality-commitments-title">承诺手账</h4>
+                    </div>
+                    <div id="emotion-system-personality-commitments-list">
+                        <p class="es-record-empty">暂无可核对的承诺记录。</p>
+                    </div>
+                </section>
+                </div>
             </div>
         </section>
 
@@ -236,7 +290,10 @@
         <section id="emotion-system-characters-page" class="emotion-system-page" data-emotion-page="characters" role="tabpanel" aria-labelledby="emotion-system-tab-characters" hidden>
             <div class="emotion-system-page-heading">
                 <div><h3>角色管理</h3><p>管理当前聊天的角色来源与追踪范围。</p></div>
-                <button id="emotion-system-roster-refresh" class="menu_button" type="button">同步角色来源</button>
+                <div class="emotion-system-inline-buttons">
+                    <button id="emotion-system-roster-refresh" class="menu_button" type="button">同步角色来源</button>
+                    <button data-manual-analysis="" class="menu_button" type="button">分析最近正文</button>
+                </div>
             </div>
             <div id="emotion-system-roster-status" class="emotion-system-api-status" role="status"></div>
 
@@ -281,11 +338,12 @@
                             <label>Anima 历史记忆<select id="emotion-system-wb-anima"><option value="background">作为历史背景</option><option value="ignore">忽略</option></select></label>
                         </div>
                         <p class="emotion-system-card-note" id="emotion-system-wb-scope-note"></p>
-                        <div class="es-wb-controls">
-                            <label>搜索书名<input id="emotion-system-wb-search" type="search" placeholder="输入书名" autocomplete="off"></label>
-                            <label>显示书籍<select id="emotion-system-wb-scope"><option value="all">全部已导入</option><option value="related">当前聊天关联</option></select></label>
+                        <label class="es-wb-search">搜索全部书名<input id="emotion-system-wb-search" type="search" placeholder="输入书名" autocomplete="off" aria-controls="emotion-system-wb-books"></label>
+                        <div class="es-wb-directory-bar">
+                            <button id="emotion-system-wb-scope" class="es-wb-text-button" type="button" aria-pressed="false" aria-controls="emotion-system-wb-books">浏览全部书库</button>
+                            <button id="emotion-system-wb-refresh" class="es-wb-text-button" type="button">同步目录</button>
                         </div>
-                        <div class="emotion-system-inline-buttons"><button id="emotion-system-wb-refresh" class="menu_button" type="button">同步世界书目录</button><span id="emotion-system-wb-count"></span></div>
+                        <p id="emotion-system-wb-count" class="emotion-system-card-note" aria-live="polite"></p>
                         <p id="emotion-system-wb-status" class="emotion-system-api-status" role="status"></p>
                         <div id="emotion-system-wb-books" class="es-wb-books"></div>
                         <details id="emotion-system-wb-pin-box" class="es-wb-actual" hidden><summary>已固定条目</summary><div id="emotion-system-wb-pins"></div></details>
@@ -311,6 +369,7 @@
                     <label>状态<select id="emotion-system-io-state"><option value="all">全部状态</option><option value="error">错误</option><option value="pending">等待返回</option><option value="received">已完成</option></select></label>
                 </div>
                 <label class="es-io-picker" for="emotion-system-io-record">选择记录<select id="emotion-system-io-record"></select></label>
+                <button id="emotion-system-io-cancel" class="menu_button" type="button" hidden>取消这次判定</button>
                 <p id="emotion-system-io-status" class="emotion-system-api-status" role="status"></p>
                 <div id="emotion-system-io-detail" class="es-io-detail" hidden>
                     <section id="emotion-system-io-error-section" class="es-io-error" hidden><h4>错误信息</h4><pre id="emotion-system-io-error" class="es-io-text" tabindex="0" aria-label="错误信息"></pre></section>
@@ -381,15 +440,17 @@
                     <label for="emotion-system-api-endpoint">API 地址<input id="emotion-system-api-endpoint" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>
                     <div class="emotion-system-form-grid">
                         <label for="emotion-system-api-model">模型名称（可直接填写）<input id="emotion-system-api-model" type="text" placeholder="your-model" autocomplete="off" /></label>
-                        <label for="emotion-system-api-timeout">超时（毫秒）<input id="emotion-system-api-timeout" type="number" min="1000" max="300000" step="1000" /></label>
+                        <label for="emotion-system-api-timeout">单次判定等待时间（秒，0 为持续等待）<input id="emotion-system-api-timeout" type="number" min="0" step="0.001" inputmode="decimal" /></label>
                     </div>
+                    <div class="emotion-system-inline-buttons"><button id="emotion-system-api-long-timeout" class="menu_button" type="button">切换为持续等待</button></div>
                     <div class="emotion-system-model-tools"><button id="emotion-system-fetch-models" class="menu_button" type="button">从当前方案拉取模型</button><label for="emotion-system-model-search">搜索已拉取的模型<input id="emotion-system-model-search" type="search" placeholder="输入名称的一部分" autocomplete="off" /></label></div>
                     <div id="emotion-system-model-results" class="emotion-system-model-results" aria-label="模型搜索结果"></div>
                     <div id="emotion-system-model-status" class="emotion-system-api-status" role="status">模型列表按首字母及自然数字顺序排列；拉取失败不影响手填。</div>
                     <label for="emotion-system-api-key">当前方案的 API Key<input id="emotion-system-api-key" type="password" placeholder="留空可连接无需密钥的本机服务" autocomplete="new-password" spellcheck="false" /></label>
                     <label class="checkbox_label" for="emotion-system-remember-key"><input id="emotion-system-remember-key" type="checkbox" /><span>保存当前方案的 API Key 到酒馆扩展配置</span></label>
                     <p class="emotion-system-card-note">勾选保存后，密钥会写入酒馆扩展配置。未勾选时，填写的密钥仅在本次运行使用。独立服务会收到判定所需的正文、档案和状态。</p>
-                    <div class="emotion-system-inline-buttons"><button id="emotion-system-test-api" class="menu_button" type="button">测试当前方案连接</button></div>
+                    <p class="emotion-system-note">短请求连接测试最多等待 60 秒。关系建档和逐楼判定分别使用上方的等待时间。可在「输入输出」按记录取消正在等待的判定。</p>
+                    <div class="emotion-system-inline-buttons"><button id="emotion-system-test-api" class="menu_button" type="button">测试短请求连接</button></div>
                     <div id="emotion-system-api-status" class="emotion-system-api-status" role="status"></div>
                 </div>
             </section>
@@ -425,15 +486,19 @@
             </div></details>
 
             <details class="emotion-system-card es-settings-disclosure" id="emotion-system-chat-options"><summary>分析、撤销与重置</summary><div class="es-settings-content">
-                <div class="emotion-system-buttons"><button id="emotion-system-analyze" class="menu_button" type="button">分析最近正文</button><button id="emotion-system-view" class="menu_button" type="button">原始 JSON</button><button id="emotion-system-undo" class="menu_button" type="button">撤销最近结算</button><button id="emotion-system-reset" class="menu_button danger_button" type="button">重置当前聊天</button></div>
+                <div class="emotion-system-buttons"><button id="emotion-system-analyze" data-manual-analysis="" class="menu_button" type="button">分析最近正文</button><button id="emotion-system-view" class="menu_button" type="button">原始 JSON</button><button id="emotion-system-undo" class="menu_button" type="button">撤销最近结算</button><button id="emotion-system-reset" class="menu_button danger_button" type="button">重置当前聊天</button></div>
                 <pre id="emotion-system-state" class="emotion-system-state" hidden></pre>
             </div></details>
         </section>
-    </div>
-    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div>
-        <div class="es-tide-preferences" role="group" aria-label="潮汐外观">
-            <button type="button" data-tide-toggle="light" aria-pressed="false" title="切换浅沙与夜海配色">浅色</button>
-            <button type="button" data-tide-toggle="still" aria-pressed="false" title="暂停水纹、星光与漂流瓶动效">静态</button>
+        <div class="emotion-system-tabs" role="tablist" aria-label="手记页签" hidden>
+            <button id="emotion-system-tab-panel" class="emotion-system-tab" data-emotion-tab="panel" data-fn-tabgroup="chapters" role="tab" aria-selected="false" aria-controls="emotion-system-panel-page" tabindex="-1" type="button"><span>情绪</span></button>
+            <button id="emotion-system-tab-relationship" class="emotion-system-tab" data-emotion-tab="relationship" data-fn-tabgroup="chapters" role="tab" aria-selected="false" aria-controls="emotion-system-relationship-page" tabindex="-1" type="button"><span>关系</span></button>
+            <button id="emotion-system-tab-desire" class="emotion-system-tab" data-emotion-tab="desire" data-fn-tabgroup="chapters" role="tab" aria-selected="false" aria-controls="emotion-system-desire-page" tabindex="-1" type="button"><span>欲望</span></button>
+            <button id="emotion-system-tab-personality" class="emotion-system-tab" data-emotion-tab="personality" data-fn-tabgroup="chapters" role="tab" aria-selected="false" aria-controls="emotion-system-personality-page" tabindex="-1" type="button"><span>人格</span></button>
+            <button id="emotion-system-tab-characters" class="emotion-system-tab" data-emotion-tab="characters" data-fn-tabgroup="tools" role="tab" aria-selected="false" aria-controls="emotion-system-characters-page" tabindex="-1" type="button"><span>角色管理</span></button>
+            <button id="emotion-system-tab-settings" class="emotion-system-tab" data-emotion-tab="settings" data-fn-tabgroup="tools" role="tab" aria-selected="false" aria-controls="emotion-system-settings-page" tabindex="-1" type="button"><span>API 与流程</span></button>
+            <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" data-fn-tabgroup="tools" role="tab" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span>收发与注入</span></button>
         </div>
-    </footer>
+    </div>
+    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.3</span></footer>
 </div>

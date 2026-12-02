@@ -66,3 +66,41 @@
 @container es-shell (max-width: 640px) {
     .es-rel-fields { grid-template-columns: 1fr; }
 }
+
+/* The relationship header belongs to the selected pair. */
+#emotion-system-relationship-page .es-rel-cover {border-block:1px solid var(--es-border);padding-block:.6em 1em}
+.es-rel-title,.es-rel-choice{display:flex;align-items:center;gap:.75em}
+.es-rel-title{justify-content:space-between}
+.es-rel-title :is(h3,h4){margin:0;font-family:var(--es-serif,serif)}
+.es-rel-sr{position:absolute;width:1px;height:1px;margin:-1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+#emotion-system-relationship-page .es-rel-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(34px,.9fr) minmax(0,1fr);align-items:center;gap:8px;margin:.9em auto .3em;max-width:35em}
+#emotion-system-relationship-page [hidden]{display:none!important}
+#emotion-system-relationship-page .es-rel-person{display:grid;align-content:start;justify-items:center;gap:4px;align-self:start;min-width:0;text-align:center;color:inherit;background:none;border:0;padding:3px;margin:0;font:inherit}
+.es-rel-person:not(:disabled):is(button){cursor:pointer}
+.es-rel-person:focus-visible,.es-rel-choice:focus-visible{outline:2px solid var(--es-accent);outline-offset:2px}
+.es-rel-person small,.es-rel-choice small{color:var(--es-muted);font-size:.78em}
+.es-rel-person strong,.es-rel-choice strong{overflow-wrap:anywhere;font-family:var(--es-serif,serif)}
+.es-rel-portrait{box-sizing:border-box;width:clamp(44px,12vw,61px);aspect-ratio:1;border:1px solid var(--es-border);border-radius:50%;display:grid;place-items:center;overflow:hidden;color:var(--es-text);font:.84em/1.25 var(--es-serif,serif);background:color-mix(in srgb,var(--es-relation) 9%,transparent)}
+.es-rel-portrait img{width:100%;height:100%;object-fit:cover}
+.es-rel-person.is-name .es-rel-portrait{font-size:0;background:repeating-linear-gradient(120deg,transparent 0 5px,color-mix(in srgb,var(--es-relation) 10%,transparent) 5px 6px);position:relative}
+.es-rel-person.is-name .es-rel-portrait::after{content:attr(data-monogram);font:1.1rem/1 var(--es-serif,serif)}
+.es-rel-thread{width:100%;height:56px;align-self:start;overflow:visible;color:var(--es-accent)}
+.es-rel-guide,.es-rel-echo{stroke:var(--es-muted);opacity:.4;stroke-width:.8}.es-rel-ink{stroke:currentColor;stroke-width:1.6}.es-rel-pin{fill:currentColor}
+#emotion-system-floating-panel dialog.es-rel-picker{color:var(--es-text);background:var(--es-panel);background-color:var(--es-bg,#262624);padding:15px;border:1px solid var(--es-border);width:min(90%,24em);max-height:75dvh;overflow:auto;margin:auto;box-shadow:3px 4px 0 var(--es-border)}
+.es-rel-picker:not([open]){display:none!important}.es-rel-picker::backdrop{background:#1113}
+#emotion-system-rel-dismiss{font:inherit;font-size:1.4em;width:40px;min-height:40px;background:transparent;border:0;color:inherit}
+#emotion-system-rel-choices .es-rel-choice{width:100%;min-height:46px;text-align:start;border:none;border-top:1px dotted var(--es-border);border-radius:0;justify-content:start;background:transparent;color:inherit;padding:.4em 0}
+#emotion-system-rel-choices .es-rel-choice[aria-pressed=true]{box-shadow:inset 2px 0 var(--es-accent);padding-inline-start:.5em}
+.es-rel-choice .es-rel-portrait{width:32px;font-size:0}.es-rel-choice.is-name .es-rel-portrait::after{content:attr(data-monogram);font:.8rem/1 var(--es-serif,serif)}
+.es-rel-choice small{margin-left:auto}
+#emotion-system-floating-panel #emotion-system-relationship-page .es-rel-fields{display:grid;grid-template-columns:1fr;gap:0}
+#emotion-system-floating-panel #emotion-system-relationship-page .es-rel-field{background:transparent;border:0;border-bottom:1px solid var(--es-border);border-radius:0;box-shadow:none}
+#emotion-system-relationship-page .es-rel-field>summary{padding:.75em .25em;gap:.35em}
+#emotion-system-floating-panel #emotion-system-relationship-page .es-rel-field .es-rel-meter i{background:linear-gradient(90deg,var(--bond-ink,#8b9fb3),var(--bond-end,#aeafa2))}
+#emotion-system-relationship-page [data-field=liking]{--bond-ink:#b98979;--bond-end:#cdb27f}
+#emotion-system-relationship-page [data-field=trust]{--bond-ink:#6c9384;--bond-end:#97afb2}
+#emotion-system-relationship-page [data-field=care]{--bond-ink:#97849d;--bond-end:#cba9a9}
+#emotion-system-relationship-page [data-field=romance]{--bond-ink:#ae7185;--bond-end:#d4aa94}
+#emotion-system-relationship-page [data-field=resentment]{--bond-ink:#815e75;--bond-end:#b3817a}
+#emotion-system-floating-panel #emotion-system-relationship-page .es-rel-meter .is-negative{background:linear-gradient(90deg,#b18080,var(--bond-ink))}
+@media(prefers-reduced-motion:no-preference){#emotion-system-floating-panel:not([data-tide-still]) .es-rel-picker[open]{animation:es-bond-appear .18s ease-out} @keyframes es-bond-appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}}

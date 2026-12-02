@@ -1,3 +1,4 @@
+import { appraisalJson } from './appraisal-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STORAGE_KEY } from '../core/constants.js';
@@ -35,7 +36,7 @@ test('读取预览不改写原始聊天，下一次结算前保留更新前的�
         extension_prompt_types: { IN_CHAT: 1 }, extension_prompt_roles: { SYSTEM: 0 },
         setExtensionPrompt: () => {},
         saveMetadata: async () => { saves += 1; }, saveSettingsDebounced: () => {},
-        generateRaw: async () => JSON.stringify({
+        generateRaw: async () => appraisalJson({
             contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
             turnId, storyTimeAdvanceMinutes: 0, sceneTransition: false,
             characters: [{

@@ -61,6 +61,8 @@ function explicitOpening(habit, sentence, character, context) {
         !presentInvitation.test(sentence) || differentActor.test(sentence)) return false;
     const actor = normalized(character.characterName);
     const cue = literalCue(habit.trigger || habit.condition);
+    // A model's unsourced trigger must not open this routine on a player's message.
+    if (habit.displayConditions && !habit.displayConditions.some(value => literalCue(value) === cue)) return false;
     if (!actor || !cue || !sentence.includes(cue) || habit.exception) return false;
     const beforeCue = sentence.slice(0, sentence.indexOf(cue));
     if (/(?:不|别|莫|没)$/u.test(beforeCue.trim())) return false;
@@ -86,14 +88,18 @@ function explicitOpening(habit, sentence, character, context) {
     return true;
 }
 
-function ownedByAuthor(habit, view) {
+function ownedByAuthor(habit, view, currentText) {
     const actions = [habit.meaning,...(habit.reactions || [])].map(normalized).filter(Boolean);
     const describesAction = value => actions.some(action => action === value ||
         (Math.min(action.length, value.length) >= 4 && (value.includes(action) || action.includes(value))));
     if ((view?.rules || []).some(rule => {
-        // Inactive author rules also own the behavior. A habit must not
-        // introduce a second route around a stage or a prohibition.
+        // The same author clause owns the behavior even while waiting for
+        // its condition. Another clause can independently use the same words.
         if (habit.source !== 'story' && habit.quote && normalized(rule.quote) === normalized(habit.quote)) return true;
+        const contexts = [currentText, habit.scopeKey, habit.trigger, habit.condition, habit.domain].map(normalized);
+        const scopedFacts = (rule.conditions || []).filter(test => test?.kind === 'fact' && test.scope);
+        if (scopedFacts.some(test => !contexts.some(value => value.includes(normalized(test.scope))))
+            && !(view.authorEntries || []).some(entry => entry.action === rule.action && entry.text === rule.text)) return false;
         return [rule.text, rule.action].map(normalized).filter(Boolean).some(describesAction);
     })) return true;
     return (view?.stages || []).some(row => row.value != null && row.value !== false &&
@@ -144,7 +150,7 @@ export function selectCurrentHabits(records, character, context, scene, relation
     for (const group of topics.values()) {
         const winners = group.filter(habit => !group.some(other => moreSpecific(other, habit)));
         const meanings = new Set(winners.map(habit => normalized(habit.meaning)));
-        if (meanings.size !== 1 || winners.some(habit => ownedByAuthor(habit, relationship))) continue;
+        if (meanings.size !== 1 || winners.some(habit => ownedByAuthor(habit, relationship, currentUser ? sentences.join(' ') : sourceText))) continue;
         if (winners.some(habit => habit.status !== 'established')) continue;
         for (const habit of winners) {
             const key = JSON.stringify([normalized(habit.meaning), normalized(habit.target)]);

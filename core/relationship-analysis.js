@@ -25,7 +25,7 @@ const baseMetric = object({
 });
 const fact = {
     ...provenance, key: text, label: text, scope: text, value: { anyOf: [{type:'boolean'},{type:'number'},{type:'string'}] },
-    initiator: text, recipient: text, opportunityId: text,
+    initiator: text, recipient: text, opportunityId: text, lifetime: choice('scene','persistent'),
 };
 const baselineFact = object(fact);
 const storyFact = object({ ...fact, ...moment });
@@ -64,18 +64,18 @@ const common = `分析 characterId 对当前 player 的关系。输出 JSON。�
 const baselineGuide = `${common}
 从 profileFields 的当前有效作者资料抽取起点、已有明确事实、规则。historyRows 是已发生的当前分支楼层，可补充到建档截止时的关系水平和事实。每条 source 精确填引文所在的 profileFields 键或 historyRows.turnId。区分卡的整张阶段表与当前已生效的阶段。缺少当前读数，仅存条件定义；保留作者的 >、>=、原尺度和锁定。卡有初始值可明确使用；外部变量的当下值由程序自己读取，不从例子、模板占位符或生成的提示推断。历史角色只需要按自己当时知道的经历建档。身份证明依契约、双方确认或正文事实，不凭恋慕推断双方交往。scope 只涵盖本条原义。初值未知、仅知方向时 value=null。通用明确档位：双向按幅度选有据的 10、34、64、90，0 为明确中立；单向按 10、30、50、67、82、95，明确为无选 0。精确的作者量表保留原值，只有作者明确 50 为中立时才用 center50；明确以 0 为无怨恨、−100 为最强的作者刻度用 negative100，保留原始负数、增量及阈值。通用怨恨的 scale 用 signed、数值为正；其他非同义刻度用 raw。
 每个字段一个 owner：generic 通用、card 作者锁定或作者公式、external 已绑定的宿主变量。源未知不能冒充绑定；bindings 提供的字段键与范围原样使用。作者明确的可执行增量存 increments，每项 id 唯一、delta 原样；没有精确增量就留空。速度仅取有原文字面依据的对应方向，另在 speedQuote 摘引，speedSource 标注原文所在来源；speedUp/speedDown 使用通用强度的上升/下降方向，未写快慢时填 null。从起点、表达方式和数值强弱均不能推知攻略速度。速度与起点来自不同句子时可分别提供同一字段有据的行。min/max 只填写作者定义的量表端点；rangeMin/rangeMax 只填写正文明确的当前取值区间，跨档不猜点数。历史已确定的新水平与卡的开场值分别引用。
-角色和玩家明确成立的当前身份放在 facts，统一 key=identity，value 为具体关系。剧情条件、实际阶段分别写到 facts/stages。建档时原文已说明正在发生并可利用的独立机会，可给确定事实稳定 opportunityId；条件规则本身不证明机会已发生。
+facts 的 lifetime 用 scene（当前在场、临时机会等）或 persistent（身份、已知事实、承诺与完成记录）；stages 用 persistent。角色和玩家明确成立的当前身份放在 facts，统一 key=identity，value 为具体关系。剧情条件、实际阶段分别写到 facts/stages。建档时原文已说明正在发生并可利用的独立机会，可给确定事实稳定 opportunityId；条件规则本身不证明机会已发生。
 stageDefinitions 存作者明定“条件→阶段名”的每一档。把同一互斥阶段表使用相同 slot；id 为该档唯一稳定键，label/value 为作者阶段原名/原值，缺少独立原值用原名。跨场景独立表用不同 slot 或 scope。上下边界 >、>=、<、<= 按原文，无明文不补阈值、区间、优先级。引用作者原分需以 binding 为条件 key 或 source；决策针对该档的条件引用 kind=stage、key=slot、value=原值。conditions 一组全部满足后进入；通常随条件进退 latched=false，明确锁阶段/独立退出才 latched=true 并按作者原文列 exitConditions。只有同一来源明确当前已处于该阶段，才填 initialActive=true 并在 initialQuote 另摘依据。overrides 仅填作者明确替代的另一个阶段 id。自然语言设定没有可判条件时只提取其有据的当前阶段或风格；同一阶段表的所有档名不能一起写入当前 stages。含义可单独检验的字段使用稳定 key；可逆状态结束时 value=false。保留泛指事实与特定人的选择的区别，initiator/recipient 填 actor、user 或实际第三人，角色不明确留空。
 rules：逐条从作者原文提取实际行动条款。source 精确填作者字段；id 是来源内稳定的规则键，slot 是跨来源同一作用位置。gate=只有满足 conditions 才允许该具体做法，明确“条件成立时禁止”用 prohibit=true；exceptions 为满足即可豁免的一组条件。timing 仅用于作者明定某目标何时必须权衡，targetGoal 匹配目标，已有 goalId 才填。exclusive 区分“只有此时”和“此时也可”。style=风格／条件人格，required=独立明定须发生的作者行动，chance=抽取机会。action 是具体动作，关乎单个动作的 gate 不阻塞整个目标。conditions 与 exceptions 各自为全部同时成立；比较符照作者原意。条件 key 为对应 field/fact/stage 的实际稳定键；读取自绑定变量时 source 与 binding.key 对应；原尺度变量使用其键。保留提议者/接收者；角色与玩家互换不可触发。一次性机会或抽取需指出独立当前事实 opportunityKey，required 的完成事实 fulfillmentKey；外部抽取用 drawKey 和 chanceOwner=external。若作者明确一条覆盖另一条，overrides 填所覆盖的规则 id；无明文优先关系填空。只有作者给出的明确概率才填 probability 0..1，按来源决定 chanceOwner，请勿捏造概率。`;
 
 const storyGuide = `${common}
 本轮唯一新故事是 targetMessage。背景、历史、角色卡、Anima、worldInfo、已经存在的关系/情绪/人格/目标不是本轮事件。认出是否只是回顾；本楼首次获知或受眼前触发形成了新判断时，可用 first_learning／reinterpretation／recall。currentQuote 摘眼前触发，quote 摘当前判断或有辨别力的反应，reason 交代联系；回忆型证据需要两处不同引文。source 填 story。current=true 只用于当前发生之事。相同事实共用 eventId，跨楼复述或同一次饭换个段落仍用原 eventId（参照 history）；新的独立机会即使措辞相同也另起，优先 turnId 加序号。sequence 是同楼的事实先后序号。行动、角色何时知晓外部反应可分两件事。绝不把想象、愿望或决策提示当已执行。
 effects 依证据只选一条：absolute 是本楼关系本身已经明确为某新水平，relative 是角色对 U 的稳定态度相对以前明确改变但未知绝对水平，inferred 是独立有后果的评价证据，weak 是一次普通相处中的薄弱但可辨方向的线索。estimated 只在正文给出明确的实际数值时填 false；绝对水平的自然语言按通用档位代表数估计并填 true。relative/weak/inferred 的 value=null，由程序按力度/速度计算；grade 从 light、meaningful、major、decisive 选择。grade 取本次为何触及此角色及其关系预期。人格已成立且有单独原文直接说明此项在当前条件下改变难易时，才给 inferred/weak 填 eventSpeed=0.65/1/1.35，speedSource 与 speedQuote 必须对应 currentPersonality.speedSources 的键和逐字引文。若同一证据已决定本次触动或卡速度，或只写人格特征而没写改变态度的难易，eventSpeed 填 null，只用基础速度。没有新判断且没有可用线索就跳过该字段。日常客套、职责或仅同场不足以为好感留票；不同独立场合的自然相处、自在或回避可以各留一条 weak。depth 仅按有据的 ordinary/preferences（填 preference）/deep 选，反复日常也可以有深层意义。matter 填同一未解决事项稳定键，真正不同的风险/结果留空。类型 author_delta 只在对应作者 increments.id 的触发事件确实发生时采用；外部现值、外部抽签结果由宿主读取，模型不得代填数值或补掷。
-用当前 facts/stages 的 key 延续关系事实、人物所知或当前场合；双方身份的建立、转换或解除统一使用事实 key=identity。查看 rules，按各条 opportunityKey/fulfillmentKey/条件 key 正确写入本楼确证的状态，离开条件场景就停用相应状态；人物仅表示想做、出现提示或被邀不等于已采取行动。机会仅在该角色知道并能利用时标记；已完成、已拒绝或已过期时写明受影响的具体机会及其关闭事实，一次性、独立行动不可凭重复描述再触发。相同独立机会共用唯一 opportunityId=该机会的 eventId，后来的完成事实指向这次机会。initiator/recipient 按该事件各方真实角色分别填 actor、user 或第三人，缺证据留空。名字的出现不能代替提议方向；满足概率资格不能代表已中奖。EXTERNAL 的楼末状态只作变量供程序结算，不提前用于解释本楼较早事件。`;
+facts 的 lifetime=scene 表示在场、此刻的机会或仅限眼前场景的条件。每个新的叙事楼，只有正文证实同一条件延续时才重报；沉默、换场、纯回忆都不续期。稳定的身份、知识、承诺及履行记录用 persistent，直到正文明确改变。stages 默认 persistent。用当前 facts/stages 的 key 延续关系事实、人物所知或当前场合；双方身份的建立、转换或解除统一使用事实 key=identity。查看 rules，按各条 opportunityKey/fulfillmentKey/条件 key 正确写入本楼确证的状态，离开条件场景就停用相应状态；人物仅表示想做、出现提示或被邀不等于已采取行动。机会仅在该角色知道并能利用时标记；已完成、已拒绝或已过期时写明受影响的具体机会及其关闭事实，一次性、独立行动不可凭重复描述再触发。相同独立机会共用唯一 opportunityId=该机会的 eventId，后来的完成事实指向这次机会。initiator/recipient 按该事件各方真实角色分别填 actor、user 或第三人，缺证据留空。名字的出现不能代替提议方向；满足概率资格不能代表已中奖。EXTERNAL 的楼末状态只作变量供程序结算，不提前用于解释本楼较早事件。`;
 
 export function relationshipCardKey(fields, player, bindings = []) {
     const serialize = JSON.stringify([Object.entries(fields).sort(([a],[b]) => a.localeCompare(b)), player.key, bindings]);
-    return `r1:${serialize.length}:${hashString(serialize)}`;
+    return `r2:${serialize.length}:${hashString(serialize)}`;
 }
 
 export function relationshipRequest(payload, isBaseline) {

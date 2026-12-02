@@ -1,3 +1,4 @@
+import { appraisalJson } from './appraisal-fixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STORAGE_KEY } from '../core/constants.js';
@@ -68,7 +69,7 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
             ok: true,
             status: 200,
             text: async () => JSON.stringify({
-                choices: [{ message: { content: JSON.stringify({
+                choices: [{ message: { content: appraisalJson({
                     contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
                     turnId,
                     storyTimeAdvanceMinutes: 0,

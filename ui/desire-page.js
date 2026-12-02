@@ -24,7 +24,7 @@ function fold(key, title, meta, label, value, tone, prefs) {
     const lead = make('span', 'es-wants-item-lead');
     lead.append(make('strong', '', title), make('small', '', meta.filter(Boolean).join(' · ')));
     const reading = make('span', 'es-wants-reading');
-    reading.append(make('small', '', label), make('b', '', String(round(value))));
+    reading.append(make('small', '', label), make('b', '', Number.isFinite(value) ? String(round(value)) : '未知'));
     summary.append(lead, reading);
     const body = make('div', 'es-wants-item-body');
     item.append(summary, body);
@@ -41,11 +41,12 @@ function scores(values) {
     for (const [label, value, modifier] of values) {
         const wrap = make('div', 'es-wants-score ' + (modifier || ''));
         wrap.title = explanatoryText[label] || label;
-        wrap.append(make('dt', '', label), make('dd', '', String(round(value))));
+        wrap.dataset.metric = label;
+        wrap.append(make('dt', '', label), make('dd', '', Number.isFinite(value) ? String(round(value)) : '未知'));
         const track = make('span', 'es-wants-score-track');
         track.setAttribute('aria-hidden', 'true');
         const fill = make('i');
-        fill.style.width = Math.min(100, Math.max(0, value)) + '%';
+        fill.style.width = (Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0) + '%';
         track.append(fill);
         wrap.append(track);
         grid.append(wrap);
@@ -110,6 +111,22 @@ function jumpLink(label, onClick, goalRef) {
     return button;
 }
 
+function impulseDial(value) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 108 63');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const kind of ['track', 'level']) {
+        const path = document.createElementNS(svg.namespaceURI, 'path');
+        path.setAttribute('d', 'M8 55a46 46 0 0 1 92 0');
+        path.setAttribute('fill', 'none');
+        path.setAttribute('pathLength', '100');
+        path.setAttribute('class', 'es-dial-' + kind);
+        if (kind === 'level') path.setAttribute('stroke-dasharray', Math.min(100, Math.max(0, value)) + ' 100');
+        svg.append(path);
+    }
+    return svg;
+}
+
 function driveCard(drive, prefs, goToGoal) {
     const view = drive.motivation;
     const isAttraction = drive.kind === 'attraction';
@@ -121,6 +138,11 @@ function driveCard(drive, prefs, goToGoal) {
     ], isAttraction ? '吸引强度' : isLibido ? '性欲强度' : '冲动',
     isAttraction || isLibido ? drive.value : view.impulse,
     isAttraction ? 'is-attraction' : 'is-drive', prefs);
+    if (drive.kind === 'impulse' && Number.isFinite(view.impulse)) {
+        const reading = item.querySelector('.es-wants-reading');
+        reading.classList.add('es-wants-dial');
+        reading.prepend(impulseDial(view.impulse));
+    }
     if (!isAttraction && view.rule !== 'inactive') {
         const impulseLabel = isLibido && drive.goalRef ? '关联目标的综合冲动' : '冲动';
         body.append(scores([['基础迫切', view.baseUrgency], ['当前迫切', view.urgency, 'is-hot'], [impulseLabel, view.impulse]]));
@@ -141,10 +163,37 @@ function renderLibido(selected, prefs, goToGoal) {
     const meter = node('libido-meter');
     meter.setAttribute('aria-valuenow', String(strength));
     meter.firstElementChild.style.width = strength + '%';
-    const note = !selected ? '暂无角色记录' : !urges.length ? '暂无记录'
+    const note = !selected ? '暂无角色记录' : !urges.length ? '当前没有已记录的性欲'
         : urges.length > 1 ? urges.length + ' 条当前记录 · 显示最高强度' : '1 条当前记录';
     text('emotion-system-libido-note', note);
-    node('libido-list').replaceChildren(...urges.map(drive => driveCard(drive, prefs, goToGoal)));
+    const list = node('libido-list');
+    list.replaceChildren();
+    const strongest = urges.find(drive => drive.value === strength);
+    for (const drive of urges) {
+        const card = driveCard(drive, prefs, goToGoal);
+        if (drive.evidenceQuote) {
+            const floor = /^m(\d+)-/.exec(drive.lastChangedTurn || '');
+            const source = make('blockquote', 'es-libido-source');
+            source.append(make('small', '', floor ? '第 ' + floor[1] + ' 楼 · 正文原句' : '正文原句'), make('p', '', drive.evidenceQuote));
+            if (drive === strongest) list.prepend(source);
+            else card.querySelector('.es-wants-item-body').append(source);
+        } else if (drive === strongest && drive.cause) {
+            list.prepend(make('p', 'es-libido-source', '判定缘由 · ' + drive.cause));
+        }
+        list.append(card);
+    }
+    const history = (selected?.recentDesireEvents || []).flatMap(event => event.desireChanges
+        .filter(change => change.field === 'sexualUrge').map(change => ({ change, floor: /^m(\d+)-/.exec(event.turnId || '')?.[1] })));
+    if (history.length) {
+        const archive = make('details', 'es-secret-history');
+        archive.append(make('summary', '', '最近性欲变化'));
+        for (const { change, floor } of history) {
+            const line = make('p', '', [floor && '第 ' + floor + ' 楼', change.label, change.before + ' → ' + change.after].filter(Boolean).join(' · '));
+            if (change.cause) line.append(make('small', '', change.cause));
+            archive.append(line);
+        }
+        list.append(archive);
+    }
 }
 
 function dateText(value) {
@@ -154,8 +203,13 @@ function dateText(value) {
         { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function renderHistory(selected) {
-    const events = selected.recentDesireEvents;
+function publicEvents(selected) {
+    return (selected?.recentDesireEvents || []).map(event => ({ ...event,
+        desireChanges: event.desireChanges.filter(change => change.field !== 'sexualUrge'),
+    })).filter(event => event.desireChanges.length || event.desireIds?.length);
+}
+
+function renderHistory(selected, events) {
     text('emotion-system-desire-history-count', events.length + ' 次结算');
     const list = node('desire-event-list');
     list.replaceChildren();
@@ -189,7 +243,12 @@ function statusMatches(goal, scope) {
     return scope === 'ongoing' ? ['active', 'dormant'].includes(goal.status) : goal.status === scope;
 }
 
-export function createDesirePage() {
+export function createDesirePage({ getFloorKey } = {}) {
+    let floorKey;
+    function closeSecret() {
+        const folio = node('libido-card');
+        if (folio?.open) folio.open = false;
+    }
     const preferences = new Map();
     let selected;
     let goalCards = new Map();
@@ -217,13 +276,17 @@ export function createDesirePage() {
     function render(value) {
         const list = node('desire-list');
         if (!list) return;
+        const nextFloor = getFloorKey?.() ?? value?.lastChangedTurn ?? '';
+        if (floorKey !== nextFloor || selected?.characterId !== value?.characterId) closeSecret();
+        floorKey = nextFloor;
         selected = value;
         const focused = document.activeElement;
         const focusedKey = focused?.closest?.('[data-want-key]')?.dataset.wantKey;
         const focusedLink = focused?.dataset?.goalRef;
         const prefs = selected ? prefsFor(selected.characterId) : null;
         renderLibido(selected, prefs, goToGoal);
-        const lastEvent = selected?.recentDesireEvents?.find((event) => event.desireChanges.some((c) => c.before !== c.after));
+        const events = publicEvents(selected);
+        const lastEvent = events.find((event) => event.desireChanges.some((c) => c.before !== c.after));
         const change = lastEvent?.desireChanges.find((c) => c.before !== c.after);
         showChangeLink(byId('es-wants-latest'), change && `${change.label} · ${change.fieldLabel}　${change.before} → ${change.after}`,
             lastEvent?.turnId, () => node('desire-history'), lastEvent?.eventId || lastEvent?.turnId);
@@ -233,7 +296,7 @@ export function createDesirePage() {
         }
         const { desires, impulses, intimateDrives } = selected;
         const archived = desires.filter((goal) => ['satisfied', 'abandoned'].includes(goal.status)).length;
-        text('emotion-system-desire-overview', `${selected.characterName} · ${impulses.length + intimateDrives.filter((d) => d.kind === 'sexualUrge').length} 项即时欲求 · ${desires.length - archived} 项持续中的目标`);
+        text('emotion-system-desire-overview', `${selected.characterName} · ${impulses.length} 项即时欲求 · ${desires.length - archived} 项持续中的目标`);
         text('emotion-system-impulse-count', impulses.length + ' 项');
         node('impulse-card').hidden = !impulses.length;
         node('impulse-list').replaceChildren(...impulses.map((drive) => driveCard(drive, prefs, goToGoal)));
@@ -310,7 +373,7 @@ export function createDesirePage() {
         }
         node('desire-history').open = prefs.open.has('history');
         node('desire-help').open = prefs.open.has('help');
-        renderHistory(selected);
+        renderHistory(selected, events);
         if (focusedKey || focusedLink) {
             const card = [...node('desire-page').querySelectorAll('[data-want-key]')].find((row) => row.dataset.wantKey === focusedKey);
             const scope = card || node('intimacy-list');
@@ -348,5 +411,5 @@ export function createDesirePage() {
         }
     }
 
-    return { render, bind, reset: () => { preferences.clear(); selected = null; goalCards.clear(); } };
+    return { render, bind, closeSecret, reset: () => { closeSecret(); floorKey = undefined; preferences.clear(); selected = null; goalCards.clear(); } };
 }

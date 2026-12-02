@@ -1,3 +1,4 @@
+import { applySplitAffect } from './selective-affect.js';
 import { clone, createCharacterState } from './state.js';
 import { hashString } from './prompt.js';
 import { applyAppraisal } from './update.js';
@@ -15,8 +16,9 @@ function affectCharacters(characters) {
 
 function overlay(characters, rebuilt) {
     for (const id of new Set([...Object.keys(characters), ...Object.keys(rebuilt)])) {
-        const c = characters[id] || (characters[id] = createCharacterState(id, rebuilt[id].characterName, rebuilt[id].characterKind));
         const from = rebuilt[id] || createCharacterState(id);
+        const c = characters[id] || (characters[id] = { ...createCharacterState(id, from.characterName, from.characterKind),
+            profile:from.profile, profileSource:from.profileSource, trackingEnabled:from.trackingEnabled });
         for (const key of fields) c[key] = clone(from[key]);
     }
 }
@@ -88,7 +90,11 @@ function replay(state, beforeId, persist) {
             const ids = new Set(row.tracked);
             for (const c of Object.values(characters)) c.trackingEnabled = ids.has(c.characterId);
         }
-        if (row.appraisal.characters.length || row.appraisal.storyTimeAdvanceMinutes || row.appraisal.sceneTransition) {
+        if (row.moduleAppraisals) {
+            const result = applySplitAffect(characters, row);
+            characters = result.characters;
+            events.push(...result.eventLog);
+        } else if (row.appraisal.characters.length || row.appraisal.storyTimeAdvanceMinutes || row.appraisal.sceneTransition) {
             const result = applyAppraisal({characters}, { ...row.appraisal, turnId: row.turnId }, row.options);
             characters = result.state.characters;
             events.push(...result.state.eventLog);
@@ -117,6 +123,7 @@ export function replaceAffectFloor(state, oldId, newId) {
     row.pending = true;
     for (const later of state.affectHistory.rows) if (floor(later.turnId) > floor(newId)) later.check = true;
     delete row.appraisal;
+    delete row.moduleAppraisals;
     replay(state, null, true);
     return true;
 }
@@ -126,11 +133,29 @@ export function settleAffectEdit(state, appraisal, input) {
     if (!row) return false;
     const before = affectBefore(state, row.turnId);
     Object.assign(row, sourceRow(before, appraisal, row.options, row.playerKey));
+    delete row.moduleAppraisals;
     if (input) Object.assign(row, { digest: input.digest });
     delete row.pending;
     delete row.check;
     replay(state, null, true);
     return true;
+}
+
+export function replaceAffectModules(state, appraisal, modules) {
+    const journal = state.affectHistory;
+    const row = journal?.rows.at(-1);
+    if (!row?.appraisal || row.turnId !== appraisal.turnId || row.pending || row.check)
+        throw new Error('该楼缺少可独立替换的原判定，或其后已有其他判定。');
+    const {turnId, ...report} = appraisal;
+    if (modules.includes('emotion') && modules.includes('desire')) {
+        row.appraisal = {...report, storyTimeAdvanceMinutes:row.appraisal.storyTimeAdvanceMinutes, sceneTransition:row.appraisal.sceneTransition};
+        delete row.moduleAppraisals;
+    } else {
+        row.moduleAppraisals ||= {};
+        row.moduleAppraisals[modules.includes('emotion') ? 'emotion' : 'desire'] = report;
+    }
+    replay(state, null, true);
+    return state;
 }
 
 export function keepAffectInput(state, turnId) {
@@ -155,6 +180,7 @@ export function checkAffectAfter(state, index) {
 // interpretations still take the ordinary context-dependency check.
 function onlyLocalLoad(row) {
     const a = row.appraisal;
+    if (row.moduleAppraisals) return false;
     if (!a?.characters?.length || a.sceneTransition || a.storyTimeAdvanceMinutes) return false;
     return a.characters.every(c => c.facts?.length === 1 && c.facts[0].type === 'present'
         && c.facts[0].anchorQuote === c.stateEvidenceQuote && !c.facts[0].connection

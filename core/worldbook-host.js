@@ -8,6 +8,11 @@ function worldModule() {
     return hostModule;
 }
 
+export async function worldbookCapabilities(context) {
+    return { dynamic: Boolean(context.event_types?.WORLD_INFO_ACTIVATED),
+        pinned: typeof (context.loadWorldInfo || (await worldModule()).loadWorldInfo) === 'function' };
+}
+
 export async function loadHostBook(context, name) {
     const read = context.loadWorldInfo || (await worldModule()).loadWorldInfo;
     if (!read) throw new Error('当前酒馆未提供世界书读取接口。');

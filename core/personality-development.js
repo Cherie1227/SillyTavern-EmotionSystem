@@ -32,10 +32,11 @@ function votes(row, code) {
 
 export function developPersonality(initial, facet, info, observations, inheritedAt) {
     const state = { ...initial, changes: [...initial.changes] };
-    let batch = [];
+    const batches = new Map();
+    let mode = info.mode;
     let ownsReading = initial.ownsReading;
     state.trend = initial.trend ?? null;
-    state.tier = tierFor(facet.code, info, state.stability);
+    state.tier = tierFor(facet.code, { ...info, mode }, state.stability);
     const directions = new Map();
     for (const row of observations) {
         if (!votes(row, facet.code)) continue;
@@ -48,12 +49,16 @@ export function developPersonality(initial, facet, info, observations, inherited
             if (state.stability !== 'core' || row.stability === 'core') {
                 state.stability = row.stability;
                 state.stabilityQuote = row.stabilityQuote;
-                state.tier = tierFor(facet.code, info, state.stability);
+                state.tier = tierFor(facet.code, { ...info, mode }, state.stability);
             }
         }
         if (!votes(row, facet.code) || directions.get(row.eventId) !== row.direction) continue;
         directions.delete(row.eventId);
         const direction = row.direction;
+        mode = facet.code === '58' && row.mode === 'skill' ? 'skill' : 'trait';
+        state.tier = tierFor(facet.code, { ...info, mode }, state.stability);
+        if (!batches.has(mode)) batches.set(mode, []);
+        const batch = batches.get(mode);
         const retained = state.tier === 'core' && row.retention
             && eligibility(batch, direction, 'general', facet.code, info);
         batch.push(row);
@@ -93,8 +98,9 @@ export function developPersonality(initial, facet, info, observations, inherited
             });
         }
         ownsReading = true;
-        batch = [];
+        batches.set(mode, []);
     }
+    state.mode = mode;
     state.ownsReading = ownsReading;
     state.offset = state.current === null || state.baseline === null ? 0 : state.current - state.baseline;
     return state;

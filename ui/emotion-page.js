@@ -1,3 +1,5 @@
+import { createEmotionDeck } from './emotion-page.deck.js';
+import { createHeartPage } from './heart-page.js';
 import { syncFilterButtons } from './tide-controls.js';
 import { EMOTION_BY_ID } from '../core/constants.js';
 import { emotionWeight } from '../core/injection.js';
@@ -5,7 +7,7 @@ import { round } from '../core/state.js';
 import { byId, make, showChangeLink, text } from './elements.js';
 
 const VALENCES = { positive: '愉快', negative: '不愉快', mixed: '视情境' };
-const AUXILIARY = ['es-aff-metrics', 'es-aff-history', 'emotion-system-legacy-card', 'emotion-system-character-profile-section'];
+const AUXILIARY = ['es-aff-metrics', 'es-aff-history', 'emotion-system-character-profile-section'];
 
 function cardKey(row, layer) {
     return JSON.stringify([layer, row.id || row.emotionId, row.rootId || '']);
@@ -65,6 +67,7 @@ function makeCard(row, layer, state) {
 export function createEmotionPage() {
     const byCharacter = new Map();
     let current = null;
+    let renderDeck, heartPage;
     let state = null;
     const page = () => byId('emotion-system-panel-page');
 
@@ -108,7 +111,7 @@ export function createEmotionPage() {
             : state.layer === 'persistent' ? '当前没有已激活的长线情绪。' : '尚无已激活的情绪记录。';
     }
 
-    function render(selected) {
+    function render(selected, context = {}) {
         if (!page() || !byId('es-aff-empty')) return;
         const focusedKey = current && current.characterId === selected?.characterId
             ? document.activeElement?.closest?.('summary')?.parentElement?.dataset.affKey : '';
@@ -120,6 +123,7 @@ export function createEmotionPage() {
             }
         }
         current = selected;
+        heartPage?.render(selected,context);
         const event = current?.recentEvents?.find((entry) => entry.changes.some((c) => c.before !== c.after));
         const change = event?.changes.find((c) => c.before !== c.after);
         const level = change?.type?.startsWith('immediate') ? '即时' : '长线起因';
@@ -128,23 +132,18 @@ export function createEmotionPage() {
             event?.turnId, () => byId('es-aff-history'), event?.eventId || event?.turnId);
         if (!current) {
             state = null;
-            for (const id of ['emotion-system-immediate-list', 'emotion-system-emotion-list', 'emotion-system-legacy-list']) {
+            renderDeck?.(null,context);
+            for (const id of ['emotion-system-immediate-list', 'emotion-system-emotion-list']) {
                 byId(id)?.replaceChildren();
             }
             return;
         }
         if (!byCharacter.has(current.characterId)) {
-            byCharacter.set(current.characterId, { layer: 'all', valence: 'all', range: 'active', expanded: new Set(), sections: new Set() });
+            byCharacter.set(current.characterId, { layer: 'all', valence: 'all', range: 'active', floors:new Map(), front:'', expanded: new Set(), sections: new Set() });
         }
         state = byCharacter.get(current.characterId);
+        if (!page().hidden) renderDeck?.(selected, context, state);
         renderRows();
-        const legacy = byId('emotion-system-legacy-list');
-        const legacyRows = [
-            ...current.legacyImmediateEmotions.map((row) => makeCard(row, 'immediate', state)),
-            ...current.legacyEmotions.map((row) => makeCard(row, 'persistent', state)),
-        ];
-        legacy.replaceChildren(...legacyRows);
-        byId('emotion-system-legacy-card').hidden = !legacyRows.length;
         for (const id of AUXILIARY) byId(id).open = state.sections.has(id);
         if (focusedKey && !page().hidden) {
             const focused = [...page().querySelectorAll('[data-aff-key]')].find((card) => card.dataset.affKey === focusedKey);
@@ -153,6 +152,27 @@ export function createEmotionPage() {
     }
 
     function bind() {
+        const content = byId('emotion-system-character-content');
+        const pad = byId('emotion-system-pad-list')?.closest('section');
+        const metrics = byId('es-aff-metrics');
+        if (content && pad && metrics && !renderDeck) {
+            const padHeader = pad.querySelector('h4');
+            if (padHeader) padHeader.textContent = '情绪底色 · PAD';
+            pad.classList.add('es-notes-pad');
+            const art=make('img','es-notes-tuning-fork');
+            art.alt='';art.src=new URL('./art/tuning-fork.webp',import.meta.url).href;
+            pad.append(art);
+            const deck=make('section','es-notes-deck');
+            deck.setAttribute('aria-label','情绪变化');deck.hidden=true;
+            content.prepend(pad,deck);
+            const loadSummary=metrics.querySelector('summary');
+            if(loadSummary) loadSummary.textContent='压力与精力';
+            const loadHeading=byId('emotion-system-load-list')?.previousElementSibling;
+            if(loadHeading)loadHeading.hidden=true;
+            const historyHost=make('div','es-notes-pulse-section');metrics.after(historyHost);
+            renderDeck=createEmotionDeck(deck);
+            heartPage=createHeartPage(historyHost);
+        }
         for (const button of page()?.querySelectorAll('[data-aff-layer], [data-aff-valence]') || []) {
             button.addEventListener('click', () => {
                 if (!state) return;
@@ -170,5 +190,5 @@ export function createEmotionPage() {
         });
     }
 
-    return { bind, render, reset() { current = state = null; byCharacter.clear(); } };
+    return { bind, render, reset() { current = state = null; byCharacter.clear(); heartPage?.reset(); } };
 }

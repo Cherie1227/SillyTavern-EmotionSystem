@@ -1,3 +1,5 @@
+import { confirmsElapsed } from './story-clock.js';
+
 const changeGroups = [
     'emotionUpdates', 'immediateEmotionUpdates', 'releaseUpdates',
     'desireUpdates', 'driveUpdates', 'motivationUpdates',
@@ -65,6 +67,21 @@ function makeVerifier(appraisal, options) {
             && !history.some((entry) => entry.includes(quote));
     }
 
+    function freshOccurrence(anchor, reaction) {
+        if (!currentQuote(anchor) || !inTarget(reaction) || !separateQuotes(target, anchor, reaction)
+            || isMemoryReference(anchor) || isMemoryReference(reaction) || framedAsPast(reaction, true)) return false;
+        for (let at = target.indexOf(anchor); at !== -1; at = target.indexOf(anchor, at + anchor.length)) {
+            const end = at + anchor.length;
+            const pos = target.indexOf(reaction, end);
+            if (pos < 0) continue;
+            const between = target.slice(end, pos);
+            // The new scene cue must introduce this occurrence locally, before the same words are spoken.
+            if (between.length <= 100 && (between.match(/[。.!！？?；;]/gu) || []).length <= 1
+                && !isMemoryReference(between) && !pastFrame.test(between)) return true;
+        }
+        return false;
+    }
+
     function framedAsPast(quote, includeRecall = false, extraPastFrame) {
         // A short excerpt may omit the explicit retrospective framing of the
         // sentence it came from. A later occurrence in a present scene is valid.
@@ -95,7 +112,8 @@ function makeVerifier(appraisal, options) {
         if (!evidenceId || reserved.has(evidenceId) || containerId.test(evidenceId) || !inTarget(anchorQuote)) return null;
         if (raw.type === 'present') {
             if (!currentQuote(anchorQuote) || isMemoryReference(anchorQuote) || framedAsPast(anchorQuote, true)
-                || (reactionQuote && (!currentQuote(reactionQuote) || isMemoryReference(reactionQuote) || framedAsPast(reactionQuote, true)))) return null;
+                || (reactionQuote && ((!currentQuote(reactionQuote) && !freshOccurrence(anchorQuote, reactionQuote))
+                    || isMemoryReference(reactionQuote) || framedAsPast(reactionQuote, true)))) return null;
         } else if (contextualTypes.has(raw.type)) {
             if (!currentQuote(reactionQuote) || onlyRecollects(reactionQuote) || !hasLinkExplanation(connection, anchorQuote, reactionQuote)
                 || !separateQuotes(target, anchorQuote, reactionQuote) || framedAsPast(reactionQuote)) return null;
@@ -105,13 +123,32 @@ function makeVerifier(appraisal, options) {
         } else {
             return null;
         }
-        return { evidenceId, type: raw.type, anchorQuote, reactionQuote, connection };
+        return { evidenceId, type: raw.type, anchorQuote, reactionQuote, connection,
+            ...(raw.subjectId ? { subjectId: raw.subjectId, awareness: raw.awareness } : {}) };
     }
 
     function currentClock(quote) {
         return currentQuote(quote) && !isMemoryReference(quote) && !framedAsPast(quote, true);
     }
-    return { currentQuote, currentClock, verifiedFact, framedAsPast };
+    function attributedElsewhere(quote, actor, otherNames) {
+        if (!quote || !otherNames.length) return false;
+        let at = target.indexOf(quote);
+        while (at !== -1) {
+            let first = 0, last = sentenceStarts.length;
+            while (first + 1 < last) {
+                const middle = (first + last) >>> 1;
+                if (sentenceStarts[middle] <= at) first = middle;
+                else last = middle;
+            }
+            const local = target.slice(sentenceStarts[first], at + quote.length);
+            const scene = target.slice(sentenceStarts[Math.max(0, first - 1)],
+                Math.max(at + quote.length, sentenceStarts[first + 2] ?? target.length));
+            if (!contradictsAttribution(local, actor, otherNames, scene)) return false;
+            at = target.indexOf(quote, at + quote.length);
+        }
+        return target.includes(quote);
+    }
+    return { currentQuote, currentClock, verifiedFact, framedAsPast, freshOccurrence, attributedElsewhere };
 }
 
 // The scene anchor can distinguish an actual new opportunity even when the
@@ -138,7 +175,27 @@ export function createPersonalityEvidenceGate(options) {
     };
 }
 
-function verifyCharacter(actor, verifier) {
+function contradictsAttribution(quote, actor, otherNames, scene) {
+    if (!quote) return false;
+    const feeling = /(?:吓(?:得|了)|紧张|害怕|恐惧|不安|焦虑|欣喜|愤怒|生气|伤心|高兴|担忧|慌张|悲伤|惭愧|难过|心酸|落泪|发抖|肩膀一缩|手心发|心头|\b(?:felt|feels|feared|trembled|panicked|rejoiced)\b)/iu;
+    const clauses = quote.split(/[，,。.!！？?；;]/u).map(clause => clause.trim().replace(/^[“「『"'‘]/u, ''));
+    const absence = /^(?:[此当这彼]时|人|依然|却|也|仍然?|尚且?|还|根本|并|完全|正|一直|那时)*[未没不](?:有)?(?:在场|到场|赶到|出现|知情|在现场|知[道晓])/u;
+    if (actor.characterName) {
+        if (clauses.some(line => line.startsWith(actor.characterName)
+            && !absence.test(line.slice(actor.characterName.length)))) return false;
+        const explicitlyAbsent = scene.split(actor.characterName).slice(1).some(rest => absence.test(rest));
+        if (explicitlyAbsent && otherNames.some(other => quote.includes(other))) return true;
+    }
+    return clauses.some(line => {
+        // Reject only a named experiencer, leaving indirect and pronominal attribution to the judge.
+        return otherNames.some(name => line.startsWith(name) && feeling.test(line.slice(name.length))
+            && !/对[他她我]|问[他她我]|看[见着]|听[见到]|转述|告诉|写道/u.test(line.slice(name.length)));
+    });
+}
+
+function verifyCharacter(actor, verifier, candidates) {
+    const otherNames = [...new Set(candidates.filter(c => c.characterId !== actor.characterId)
+        .map(c => c.characterName).filter(name => name && name !== actor.characterName))];
     const facts = new Map();
     const ids = new Set();
     for (const raw of actor.facts || []) {
@@ -149,6 +206,8 @@ function verifyCharacter(actor, verifier) {
             continue;
         }
         ids.add(id);
+        if (raw.subjectId !== undefined && (raw.subjectId !== actor.characterId || !['self','witnessed','learned'].includes(raw.awareness))) continue;
+        if (verifier.attributedElsewhere(text(raw.reactionQuote) || text(raw.anchorQuote), actor, otherNames)) continue;
         const fact = verifier.verifiedFact(raw);
         if (fact) facts.set(id, fact);
     }
@@ -156,7 +215,9 @@ function verifyCharacter(actor, verifier) {
     function supports(id, sourceQuote) {
         const fact = facts.get(id);
         const quote = text(sourceQuote);
-        if (!fact || !verifier.currentQuote(quote)) return false;
+        if (!fact || verifier.attributedElsewhere(quote, actor, otherNames)) return false;
+        if (!verifier.currentQuote(quote) && !(fact.type === 'present' && fact.reactionQuote.includes(quote)
+            && verifier.freshOccurrence(fact.anchorQuote, fact.reactionQuote))) return false;
         const containsQuote = (item) => item.reactionQuote.includes(quote)
             || (item.type === 'present' && item.anchorQuote.includes(quote));
         if (!containsQuote(fact)) return false;
@@ -192,14 +253,15 @@ export function verifyAppraisalEvidence(appraisal, options = {}) {
     const verifier = makeVerifier(appraisal, options);
     const timeQuote = text(appraisal.timeQuote);
     const sceneQuote = text(appraisal.sceneQuote);
-    const timeValid = verifier.currentClock(timeQuote);
+    const timeValid = verifier.currentClock(timeQuote) && confirmsElapsed(timeQuote, appraisal.storyTimeAdvanceMinutes);
     const sceneValid = verifier.currentClock(sceneQuote);
+    const candidates = [...(options.knownCharacters || []), ...(appraisal.characters || [])];
     return {
         ...appraisal,
         timeQuote: timeValid ? timeQuote : '',
         storyTimeAdvanceMinutes: timeValid ? appraisal.storyTimeAdvanceMinutes : 0,
         sceneQuote: sceneValid ? sceneQuote : '',
         sceneTransition: Boolean(sceneValid && appraisal.sceneTransition),
-        characters: (appraisal.characters || []).map((actor) => verifyCharacter(actor, verifier)).filter(Boolean),
+        characters: (appraisal.characters || []).map((actor) => verifyCharacter(actor, verifier, candidates)).filter(Boolean),
     };
 }

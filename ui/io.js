@@ -43,7 +43,7 @@ export async function copyPanelText(node, status) {
     }
 }
 
-export function createIoPage(getIORecords) {
+export function createIoPage(getIORecords,cancelIORequest) {
     let selectedId = '';
     let openPart = '';
     let relationshipActor = '';
@@ -59,6 +59,7 @@ export function createIoPage(getIORecords) {
             if (el(id)) el(id).textContent = '';
         }
         el('status')?.classList.remove('is-error');
+        if (el('cancel')) el('cancel').hidden = true;
         if (el('detail')) el('detail').hidden = true;
     }
 
@@ -84,6 +85,7 @@ export function createIoPage(getIORecords) {
             openPart = '';
             el('copy-status').textContent = '';
         }
+        if (el('cancel')) el('cancel').hidden = !(record?.canCancel && record.status === 'pending');
         el('status').classList.toggle('is-error', Boolean(record?.error));
         if (!record) {
             el('status').textContent = relationshipActor ? relationshipActor + ' 暂无符合筛选的关系记录。' : records.length ? '此筛选下没有记录。' : '本聊天还没有收发记录。';
@@ -96,15 +98,22 @@ export function createIoPage(getIORecords) {
         const available = { input: true, output: !injection && (record.status !== 'pending' || Boolean(contents.output)),
             raw: Boolean(record.modelText && record.output && record.modelText !== record.output) };
         if (!available[openPart]) openPart = '';
+        const timing = record.timing;
+        const seconds = ms => `${(ms / 1000).toFixed(1)} 秒`;
         el('status').textContent = [
             `${visible.length} 条`,
             relationshipActor,
-            injection ? '已记录' : STATUSES[record.status] || record.status,
+            injection ? (record.status === 'pending' ? '等待正文楼层' : '已归属正文楼层') : STATUSES[record.status] || record.status,
             injection ? '正文生成前' : (record.backend === 'independent' ? '独立 API' : '酒馆主连接'),
+            timing && timing.stage, timing && (timing.timeoutMs ? `上限 ${seconds(timing.timeoutMs)}` : '持续等待'),
+            timing?.httpStatus != null && `HTTP ${timing.httpStatus}`,
+            timing?.headersMs != null && `响应头 ${seconds(timing.headersMs)}`,
+            timing?.bodyMs != null && `接收正文 ${seconds(timing.bodyMs)}`,
+            timing && timing.outcome !== 'pending' && `总用时 ${seconds(timing.elapsedMs)}`,
         ].filter(Boolean).join(' · ');
         el('error-section').hidden = !record.error;
         el('error').textContent = record.error || '';
-        el('input-label').textContent = injection ? '实际注入' : '请求输入';
+        el('input-label').textContent = injection ? '本次生成的插件注册文本' : '请求输入';
         el('output-label').textContent = record.modelText ? '模型输出' : '接口输出';
         for (const part of parts) {
             const active = openPart === part;
@@ -122,6 +131,7 @@ export function createIoPage(getIORecords) {
     }
 
     function bind() {
+        el('cancel')?.addEventListener('click',() => cancelIORequest?.(selectedId));
         for (const id of ['kind', 'state', 'record']) {
             el(id)?.addEventListener('change', () => {
                 if (id === 'kind') relationshipActor = '';
