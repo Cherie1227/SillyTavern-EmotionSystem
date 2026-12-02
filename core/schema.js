@@ -20,6 +20,9 @@ const appraisalSchema = {
     required: [...APPRAISAL_FIELDS],
 };
 
+const emotionSequenceSchema = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
+const elapsedMinutesSchema = { type: ['number', 'null'], minimum: 0 };
+
 const emotionUpdateSchema = {
     type: 'object',
     additionalProperties: false,
@@ -30,9 +33,11 @@ const emotionUpdateSchema = {
         cause: { type: 'string' },
         rootId: { type: 'string' },
         evidenceId: { type: 'string' },
+        sequence: emotionSequenceSchema,
+        elapsedMinutes: elapsedMinutesSchema,
         importantUnresolved: { type: 'boolean' },
     },
-    required: ['emotionId', 'S', 'R', 'cause', 'rootId', 'evidenceId', 'importantUnresolved'],
+    required: ['emotionId', 'S', 'R', 'cause', 'rootId', 'evidenceId', 'sequence', 'elapsedMinutes', 'importantUnresolved'],
 };
 
 const immediateEmotionUpdateSchema = {
@@ -54,11 +59,13 @@ const releaseUpdateSchema = {
         emotionId: { type: 'string', enum: EMOTION_IDS },
         rootId: { type: 'string' },
         evidenceId: { type: 'string' },
+        sequence: emotionSequenceSchema,
+        elapsedMinutes: elapsedMinutesSchema,
         Q: { type: 'number', minimum: 0, maximum: 100 },
         importantUnresolved: { type: 'boolean' },
         note: { type: 'string' },
     },
-    required: ['emotionId', 'rootId', 'evidenceId', 'Q', 'importantUnresolved', 'note'],
+    required: ['emotionId', 'rootId', 'evidenceId', 'sequence', 'elapsedMinutes', 'Q', 'importantUnresolved', 'note'],
 };
 
 const desireUpdateSchema = {
@@ -260,10 +267,29 @@ function isIntensity(value) {
     return Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
+function validEmotionEvidence(update) {
+    if (update.rootId !== undefined && typeof update.rootId !== 'string') return false;
+    if (update.evidenceId !== undefined && typeof update.evidenceId !== 'string') return false;
+    // Unnumbered legacy responses may identify an unambiguous cause through the event.
+    if (update.sequence === undefined) return true;
+    return Number.isSafeInteger(update.sequence) && update.sequence > 0
+        && Boolean(update.rootId?.trim() && update.evidenceId?.trim());
+}
+
+function emotionTiming(update) {
+    if (update.sequence === undefined) return {};
+    const result = { sequence: update.sequence };
+    if (update.elapsedMinutes !== undefined) {
+        // A malformed anchor invalidates the timing, while the observed change remains usable.
+        const minutes = update.elapsedMinutes;
+        result.elapsedMinutes = minutes === null || (Number.isFinite(minutes) && minutes >= 0) ? minutes : -1;
+    }
+    return result;
+}
+
 export function normalizeEmotionUpdate(update) {
     if (!Object.hasOwn(EMOTION_BY_ID, update?.emotionId)) return null;
-    if (update.rootId !== undefined && typeof update.rootId !== 'string') return null;
-    if (update.evidenceId !== undefined && typeof update.evidenceId !== 'string') return null;
+    if (!validEmotionEvidence(update)) return null;
     const cause = typeof update.cause === 'string' ? update.cause.trim().slice(0, 500) : '';
     const S = update.S === undefined ? 0 : update.S;
     const R = update.R === undefined ? 0 : update.R;
@@ -275,6 +301,7 @@ export function normalizeEmotionUpdate(update) {
         cause,
         rootId: text(update.rootId, '', 160).trim(),
         evidenceId: text(update.evidenceId, '', 200).trim(),
+        ...emotionTiming(update),
         importantUnresolved: bool(update.importantUnresolved),
     };
 }
@@ -289,14 +316,14 @@ export function normalizeImmediateEmotion(update) {
 
 export function normalizeReleaseUpdate(update) {
     if (!Object.hasOwn(EMOTION_BY_ID, update?.emotionId) || !isIntensity(update.Q)) return null;
-    if (update.rootId !== undefined && typeof update.rootId !== 'string') return null;
-    if (update.evidenceId !== undefined && typeof update.evidenceId !== 'string') return null;
+    if (!validEmotionEvidence(update)) return null;
     const note = typeof update.note === 'string' ? update.note.trim().slice(0, 500) : '';
     if (!note) return null;
     return {
         emotionId: update.emotionId,
         rootId: text(update.rootId, '', 160).trim(),
         evidenceId: text(update.evidenceId, '', 200).trim(),
+        ...emotionTiming(update),
         Q: update.Q,
         importantUnresolved: bool(update.importantUnresolved),
         note,
@@ -490,7 +517,10 @@ export function normalizeAppraisal(input, options = {}) {
                 .filter((item) => supported(item, true)),
             releaseUpdates: (Array.isArray(character.releaseUpdates) ? character.releaseUpdates : [])
                 .map(normalizeReleaseUpdate)
-                .filter((item) => supported(item) && (!options.currentStates || hasSavedRoot(state, item.emotionId, item.rootId, false))),
+                // An ordered release can address a root established earlier in this message.
+                // Its existence is checked against the live state when the step is reached.
+                .filter((item) => supported(item) && (!options.currentStates || item.sequence !== undefined
+                    || hasSavedRoot(state, item.emotionId, item.rootId, false))),
             desireUpdates: (Array.isArray(character.desireUpdates) ? character.desireUpdates : [])
                 .map(normalizeDesireUpdate)
                 .filter(Boolean),
