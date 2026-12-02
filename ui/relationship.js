@@ -1,0 +1,375 @@
+import { getRelationshipView } from '../core/relationship.js';
+import { readRelationshipBindings } from '../core/relationship-sources.js';
+import { byId, make } from './elements.js';
+
+const el = (name) => byId('emotion-system-rel-' + name);
+const fieldNames = { liking: '好感', trust: '信任', care: '长期牵挂', romance: '恋慕', resentment: '长期怨恨', custom: '作者自定义' };
+const sources = { generic: '通用估算', external: '绑定读数', card: '角色卡', preset: '预设', profile: '角色档案', story: '正文', personality: '性格设定', description: '角色描述', scenario: '场景设定', mes_example: '卡片示例', conflict: '来源冲突' };
+const routes = { absolute: '明确水平', relative: '明确变化', inferred: '事件估计', weak: '日常积累', daily: '日常积累', baseline: '初始建档', external: '绑定读数', author_delta: '作者增量' };
+const outcomes = { active:'条件成立', inactive:'条件未到', conflict:'条款冲突', unknown:'条件未知', available:'机会已开放', fulfilled:'已发生', blocked:'做法受限', unresolved:'条件未确定', 'awaiting-external':'等待作者结果', 'not-drawn':'本次未抽中', 'no-opportunity':'尚无机会' };
+const kinds = { gate: '行动条件', timing: '决策时机', style: '阶段表现', required: '约定行动', chance: '概率机会' };
+const fmt = (value) => {
+    if (!Number.isFinite(value)) return '未知';
+    const a = Math.abs(value), rounded = Math.round(a * 100) / 100;
+    // A displayed score must remain on the same side of a stage boundary.
+    const safe = Math.floor(rounded) > Math.floor(a) ? Math.floor(a * 100) / 100 : rounded;
+    return value === 0 ? '0' : (value < 0 ? '−' : '+') + (safe === 0 ? '<0.01' : String(safe));
+};
+const turn = (id) => id ? String(id).replace(/^m(\d+)-.*$/, '第 $1 楼') : '';
+const join = (items) => items.filter((v) => v !== null && v !== undefined && v !== '').join(' · ');
+const note = (value) => make('p', 'emotion-system-card-note', value);
+
+function option(value, label) {
+    const node = make('option', '', label);
+    node.value = value;
+    return node;
+}
+
+function renderPicker(picker, roster, id) {
+    const options = roster.map((item) => option(item.characterId, item.characterName));
+    picker.replaceChildren(...options);
+    picker.value = id;
+    picker.disabled = !id;
+}
+
+function reading(row) {
+    if (Number.isFinite(row.value)) return fmt(row.value);
+    if (Number.isFinite(row.rawValue)) return String(row.rawValue);
+    if (Number.isFinite(row.rangeMin) && Number.isFinite(row.rangeMax)) return row.rangeMin + ' 至 ' + row.rangeMax;
+    if (row.trend) return row.trend > 0 ? '趋升 · 分数未知' : '趋降 · 分数未知';
+    if (row.direction) return row.direction > 0 ? '偏正 · 分数未知' : '偏负 · 分数未知';
+    return '未知';
+}
+
+function bar(row) {
+    const value = Math.min(100, Math.max(-100, row.value));
+    const meter = make('span', 'es-rel-meter');
+    meter.setAttribute('role', 'meter');
+    meter.setAttribute('aria-label', row.label || fieldNames[row.field]);
+    meter.setAttribute('aria-valuemin', '-100');
+    meter.setAttribute('aria-valuemax', '100');
+    meter.setAttribute('aria-valuenow', String(value));
+    const fill = make('i', value < 0 ? 'is-negative' : 'is-positive');
+    fill.style.width = Math.abs(value) / 2 + '%';
+    fill.style.left = (value < 0 ? 50 + value / 2 : 50) + '%';
+    meter.append(fill);
+    return meter;
+}
+
+function fieldCard(row, changes, open, cutoff) {
+    const card = make('details', 'es-rel-field');
+    const key = JSON.stringify([row.field, row.scope, row.binding]);
+    card.dataset.field = row.field;
+    card.dataset.identity = key;
+    card.open = open.has(key);
+    const head = make('summary');
+    const labels = make('span', 'es-rel-field-label');
+    labels.append(make('strong', '', row.label || fieldNames[row.field]), make('small', '', row.scope || '整体'));
+    const value = make('span', 'es-rel-value', reading(row));
+    if (Number.isFinite(row.value)) value.dataset.sign = String(Math.sign(row.value));
+    head.append(labels, value);
+    if (Number.isFinite(row.value)) head.append(bar(row));
+    const state = [];
+    if (Number.isFinite(row.rawValue) && !Number.isFinite(row.value)) state.push('作者原刻度');
+    if (row.stage && row.stage !== '未知') state.push(row.stage);
+    if (row.locked) state.push('作者锁定');
+    if (row.pendingCount) state.push('日常线索 ' + row.pendingCount + ' / 3');
+    if (state.length) head.append(make('small', 'es-rel-caption', join(state)));
+    card.append(head);
+    const contents = make('div', 'es-rel-field-detail');
+    const source = sources[row.owner] || sources[row.source] || row.source;
+    const provenance = [...new Set([source, row.binding, row.evidenceSource && (sources[row.evidenceSource] || row.evidenceSource), turn(row.turnId)].filter(Boolean))];
+    if (provenance.length) contents.append(note(join(provenance)));
+    if (Number.isFinite(row.openingValue) && row.openingValue !== row.baseline) contents.append(note('开场 ' + fmt(row.openingValue)));
+    else if (!Number.isFinite(row.openingValue) && Number.isFinite(row.openingRawValue)) contents.append(note('作者开场原值 ' + row.openingRawValue));
+    if (Number.isFinite(row.rangeMin) && Number.isFinite(row.rangeMax)) contents.append(note('作者区间 ' + row.rangeMin + ' 至 ' + row.rangeMax));
+    if (cutoff && Number.isFinite(row.baseline)) contents.append(note('建档截至' + turn(cutoff)));
+    if (Number.isFinite(row.baseline)) contents.append(note('初始 ' + fmt(row.baseline) + ' → 当前 ' + reading(row)));
+    if (row.scale !== 'signed' && Number.isFinite(row.rawValue) && Number.isFinite(row.value)) contents.append(note('来源原值 ' + row.rawValue));
+    if (row.reason) contents.append(make('p', '', row.reason));
+    if (row.quote) contents.append(make('blockquote', '', row.quote));
+    if (row.pendingCount) contents.append(note('日常线索按独立机会累积，形成同向趋势后结算。'));
+    for (const e of row.pendingEvidence || []) {
+        const item = make('div', 'es-rel-change');
+        item.append(make('small', '', join([turn(e.turnId), e.direction > 0 ? '上升线索' : '下降线索'])));
+        if (e.reason && e.reason !== row.reason) item.append(make('p', '', e.reason));
+        if (e.quote && e.quote !== row.quote) item.append(make('blockquote', '', e.quote));
+        contents.append(item);
+    }
+    const relevant = changes.filter((c) => c.field === row.field && (c.scope || '') === (row.scope || '') && (c.binding || '') === (row.binding || ''));
+    for (const c of relevant.slice().reverse()) {
+        const line = make('div', 'es-rel-change');
+        const before = c.before == null && Number.isFinite(c.beforeRaw) ? c.beforeRaw : fmt(c.before);
+        const after = c.after == null && Number.isFinite(c.afterRaw) ? c.afterRaw : fmt(c.after);
+        const change = c.before == null && c.after == null && c.beforeRaw == null && c.afterRaw == null
+            ? (c.direction > 0 ? '方向趋升' : '方向趋降') : before + ' → ' + after;
+        line.append(make('strong', '', change), make('small', '', join([turn(c.turnId), routes[c.route] || c.route])));
+        if (Number.isFinite(c.speed) || Number.isFinite(c.novelty)) line.append(note(join([Number.isFinite(c.speed) ? '速度 ' + c.speed : '', Number.isFinite(c.novelty) ? '新意 ' + c.novelty : ''])));
+        if (c.reason && c.reason !== row.reason) line.append(make('p', '', c.reason));
+        if (c.quote && c.quote !== row.quote) line.append(make('blockquote', '', c.quote));
+        contents.append(line);
+    }
+    card.append(contents);
+    return card;
+}
+
+function contextItem(row, kind) {
+    const box = make('div', 'es-rel-context-item');
+    const value = row.value === true ? '已成立' : row.value === false ? '已失效' : row.value;
+    box.append(make('strong', '', row.label || row.key || row.text), make('span', '', join([kind, value, turn(row.turnId)])));
+    if (row.source) box.append(note('出处 · ' + (sources[row.source] || row.source)));
+    if (row.scope || row.initiator || row.recipient) box.append(note(join([row.scope, row.initiator && '发起 ' + row.initiator, row.recipient && '接收 ' + row.recipient])));
+    if (row.quote) box.append(make('blockquote', '', row.quote));
+    return box;
+}
+
+function bindingEditor(binding = {}) {
+    const row = make('fieldset', 'es-rel-binding');
+    row.append(make('legend', '', '读取来源'));
+    const controls = {};
+    function add(key, label, choices, initial) {
+        const wrap = make('label', '', label);
+        const input = make(choices ? 'select' : 'input');
+        if (choices) input.append(...Object.entries(choices).map(([v, l]) => option(v, l)));
+        else input.type = 'text';
+        input.dataset.bindingInput = key;
+        input.value = initial ?? '';
+        wrap.append(input);
+        row.append(wrap);
+        controls[key] = input;
+        return input;
+    }
+    const kind = add('kind', '读取位置', { local: '聊天变量', global: '全局变量', status: '正文状态栏' }, binding.kind || 'local');
+    add('key', '规则引用键', null, binding.key);
+    const name = add('name', '酒馆变量名', null, binding.name);
+    const tag = add('tag', '状态栏标签名', null, binding.tag);
+    const label = add('label', '状态栏字段名', null, binding.label);
+    const field = add('field', '关系分项', { '': '仅作为决策条件', liking:'好感', trust:'信任', care:'长期牵挂', romance:'恋慕', resentment:'长期怨恨' }, binding.field);
+    const scale = add('scale', '来源刻度', { native: '保留作者刻度', signed: '带符号的关系分', legacy_50_neutral: '0–100，50 为中立' }, binding.scale || 'native');
+    const scope = add('scope', '适用事项（可空）', null, binding.scope);
+    const advanced = make('details', 'es-rel-binding-extra');
+    advanced.append(make('summary', '', '机会与参与人（可选）'));
+    const additional = [['opportunity', '机会编号'], ['initiator', '发起人'], ['recipient', '接收人']];
+    for (const [key, title] of additional) {
+        for (const [suffix, suffixTitle] of [['Name', '变量名'], ['Label', '状态栏字段名']]) {
+            const id = key + suffix;
+            const input = add(id, title + suffixTitle, null, binding[id]);
+            advanced.append(input.parentElement);
+            if (binding[id]) advanced.open = true;
+        }
+    }
+    row.append(advanced);
+    function show() {
+        for (const [key] of additional) {
+            controls[key + 'Name'].parentElement.hidden = kind.value === 'status';
+            controls[key + 'Label'].parentElement.hidden = kind.value !== 'status';
+        }
+        name.parentElement.hidden = kind.value === 'status';
+        tag.parentElement.hidden = label.parentElement.hidden = kind.value !== 'status';
+        scale.parentElement.hidden = scope.parentElement.hidden = !field.value;
+    }
+    kind.addEventListener('change', show);
+    field.addEventListener('change', show);
+    show();
+    const remove = make('button', 'menu_button', '移除此来源');
+    remove.type = 'button';
+    remove.addEventListener('click', () => { row.remove(); el('bind-add')?.focus(); });
+    row.append(remove);
+    return { node: row, read(actor, playerKey) {
+        const next = { ...binding, actor, playerKey };
+        for (const [key, input] of Object.entries(controls)) {
+            const value = input.value.trim();
+            if (!input.parentElement.hidden && value) next[key] = value;
+            else delete next[key];
+        }
+        return next;
+    } };
+}
+
+export function createRelationshipPage({ getChatState, getRoster, getPersonalityPlayer, onRelationshipAnalyze,
+    getRelationshipSources, getRelationshipPrompts, onRelationshipSourcesChange, getPreview, selectCharacter, openIo }) {
+    let actor = '';
+    let pair = '';
+    let sourcePair = '';
+    let version = 0;
+    const pending = new Set();
+    const notices = new Map();
+    let editors = [];
+    const roster = () => (getRoster?.()?.characters || Object.values(getChatState().characters)).filter((r) => r.characterKind !== 'user');
+    const player = () => getPersonalityPlayer?.() || {};
+    const identity = (id) => JSON.stringify([id, player().key || '']);
+
+    const diagnostics = (id) => getPreview?.()?.includedCharacters?.find((c) => c.characterId === id)?.relationshipDiagnostics || [];
+    function renderPersonaStyles() {
+        const box = el('persona-styles');
+        if (!box) return;
+        const id = byId('emotion-system-personality-character')?.value;
+        const userView = byId('emotion-system-personality-user')?.getAttribute('aria-pressed') === 'true';
+        const active = userView && id ? diagnostics(id).filter((r) => r.kind === 'style' && r.status === 'active') : [];
+        const rules = active.length ? getRelationshipView(getChatState().characters[id]?.relationship, player().key).rules : [];
+        const styles = rules.filter((r) => active.some((d) => d.ruleId === r.id && d.source === r.source));
+        box.hidden = !styles.length;
+        el('persona-list').replaceChildren(...styles.map((r) => contextItem({ ...r, label:r.text || r.action }, '对玩家的阶段表现')));
+    }
+    function render(preferred) {
+        const picker = el('character');
+        if (!picker) return;
+        const list = roster();
+        const item = list.find((c) => c.characterId === preferred) || list.find((c) => c.characterId === actor) || list[0];
+        actor = item?.characterId || '';
+        renderPicker(picker, list, actor);
+        const key = identity(actor);
+        const same = key === pair;
+        pair = key;
+        if (!same) {
+            el('unknown').checked = false;
+            el('rules').open = false;
+        }
+        el('target').textContent = actor ? item.characterName + ' → ' + (player().name || '玩家') : '';
+        el('body').hidden = !actor;
+        el('analyze').disabled = !actor || !onRelationshipAnalyze || pending.has(key);
+        el('analyze').textContent = pending.has(key) ? '分析中…' : '分析关系';
+        const status = el('status');
+        status.classList.toggle('is-error', Boolean(notices.get(key)?.error));
+        status.textContent = actor ? notices.get(key)?.text || '' : '当前聊天没有角色。可在角色管理页同步来源。';
+        if (!actor) return;
+        const view = getRelationshipView(getChatState().characters[actor]?.relationship, player().key);
+        const fields = el('fields');
+        const open = new Set(same ? [...fields.querySelectorAll('details[open]')].map((n) => n.dataset.identity) : []);
+        const focus = same && fields.contains(document.activeElement) ? document.activeElement.closest('details')?.dataset.identity : '';
+        const shown = view.fields.filter((r) => (Number.isFinite(r.rangeMin) && Number.isFinite(r.rangeMax)) || el('unknown').checked || Number.isFinite(r.value) || Number.isFinite(r.rawValue) || r.direction || r.trend || r.pendingCount || r.quote || r.locked);
+        const nodes = shown.map((r) => fieldCard(r, view.changes, open, view.cutoffTurnId));
+        fields.replaceChildren(...(nodes.length ? nodes : [note('还没有可显示的关系依据。可分析当前资料，或勾选「显示未知项」查看各分项。')]));
+        if (focus) nodes.find((n) => n.dataset.identity === focus)?.querySelector('summary')?.focus({ preventScroll: true });
+        const facts = [...view.facts.map((r) => contextItem(r, '关系事实')), ...view.stages.map((r) => contextItem(r, '卡片阶段'))];
+        el('context').hidden = !facts.length;
+        el('context-list').replaceChildren(...facts);
+        const definitions = view.stageDefinitions || [];
+        el('rules').hidden = !(view.rules.length || definitions.length);
+        const current = diagnostics(actor);
+        el('rule-list').replaceChildren(...definitions.map((r) => contextItem(r, '作者阶段定义')), ...view.rules.map((r) => {
+            const active = current.find((d) => d.ruleId === r.id && d.source === r.source);
+            const label = join([kinds[r.kind] || '作者规则', active && '当前决策预览 · ' + (outcomes[active.status] || active.status)]);
+            return contextItem({ ...r, label:r.text || r.action || r.id }, label);
+        }));
+    }
+
+    function addBinding(binding) {
+        const editor = bindingEditor(binding);
+        editors.push(editor);
+        el('bindings').append(editor.node);
+        return editor.node;
+    }
+
+    function renderSources(preferred, force = false) {
+        const box = el('sources');
+        if (!box?.open) return;
+        const list = roster();
+        const picker = el('bind-character');
+        const id = [preferred, picker.value, actor].find((key) => list.some((r) => r.characterId === key)) || list[0]?.characterId || '';
+        renderPicker(picker, list, id);
+        const key = identity(id);
+        if (sourcePair === key && !force) return;
+        sourcePair = key;
+        const config = (id && getRelationshipSources?.(id)) || {};
+        el('bind-target').textContent = id ? '此聊天 · 对 ' + (player().name || '玩家') : '本聊天暂无可配置角色。';
+        el('rule-text').value = config.relationshipRuleText || '';
+        el('auto').checked = config.relationshipAutoRules !== false;
+        const ids = new Set(config.relationshipPromptIds || []);
+        const prompts = getRelationshipPrompts?.() || [];
+        const entries = [...prompts];
+        for (const uid of ids) if (!entries.some((p) => p.id === uid)) entries.push({id: uid, name: uid, active: false});
+        const checks = entries.map((p) => {
+            const wrap = make('label', 'es-rel-toggle');
+            const check = make('input');
+            check.type = 'checkbox';
+            check.value = p.id;
+            check.checked = ids.has(p.id);
+            check.disabled = !p.active && !check.checked;
+            wrap.append(check, document.createTextNode((p.name || p.id) + (p.active ? '' : '（未启用）')));
+            return wrap;
+        });
+        el('prompts').replaceChildren(...(checks.length ? checks : [note('当前没有可选的预设条目。')]));
+        editors = [];
+        el('bindings').replaceChildren();
+        for (const binding of config.relationshipBindings || []) addBinding(binding);
+        el('bind-status').textContent = '';
+        el('bind-status').classList.remove('is-error');
+        el('bind-save').disabled = !id || !onRelationshipSourcesChange;
+        el('bind-add').disabled = !id;
+    }
+
+    async function save() {
+        const id = el('bind-character').value;
+        if (!id || !onRelationshipSourcesChange) return;
+        const key = sourcePair;
+        const token = version;
+        if (key !== identity(id)) { renderSources(id, true); return; }
+        const status = el('bind-status');
+        const saveButton = el('bind-save');
+        saveButton.disabled = true;
+        try {
+            const rows = editors.filter((e) => el('bindings').contains(e.node)).map((e) => e.read(id, player().key));
+            const next = { relationshipBindings: readRelationshipBindings(rows), relationshipRuleText: el('rule-text').value.trim(),
+                relationshipAutoRules: el('auto').checked, relationshipPromptIds: [...el('prompts').querySelectorAll('input:checked')].map((input) => input.value) };
+            await onRelationshipSourcesChange(id, next);
+            if (key !== sourcePair || token !== version) return;
+            status.classList.remove('is-error');
+            status.textContent = '已保存当前角色与玩家的关系来源。';
+        } catch (error) {
+            if (key !== sourcePair || token !== version) return;
+            status.classList.add('is-error');
+            status.textContent = '保存失败：' + error.message;
+        } finally {
+            if (key === sourcePair && token === version) saveButton.disabled = false;
+        }
+    }
+
+    async function analyze() {
+        const key = pair, id = actor, token = version;
+        if (!id || !onRelationshipAnalyze || pending.has(key)) return;
+        pending.add(key);
+        notices.delete(key);
+        render();
+        try {
+            const result = await onRelationshipAnalyze(id);
+            const message = [result?.baseline && '已更新关系基线', result?.observed && '已分析正文'].filter(Boolean).join('，');
+            if (token === version) notices.set(key, {text:message || '当前没有新的关系依据需要分析。'});
+        } catch (error) {
+            if (token === version) notices.set(key, {error:true, text:'分析失败：' + error.message});
+        } finally {
+            if (token === version) {
+                pending.delete(key);
+                if (key === pair) render();
+            }
+        }
+    }
+
+    function bind() {
+        byId('emotion-system-personality-character')?.addEventListener('change', renderPersonaStyles);
+        byId('emotion-system-personality-lenses')?.addEventListener('click', renderPersonaStyles);
+        el('character')?.addEventListener('change', (e) => { selectCharacter(e.target.value); render(e.target.value); });
+        el('unknown')?.addEventListener('change', () => render());
+        el('analyze')?.addEventListener('click', analyze);
+        el('io')?.addEventListener('click', () => openIo(actor));
+        el('config')?.addEventListener('click', () => {
+            openIo(actor);
+            el('sources').open = true;
+            renderSources(actor);
+            el('bind-character').focus();
+        });
+        el('sources')?.addEventListener('toggle', () => renderSources());
+        el('bind-character')?.addEventListener('change', (e) => renderSources(e.target.value));
+        el('bind-add')?.addEventListener('click', () => addBinding().querySelector('select').focus());
+        el('bind-save')?.addEventListener('click', save);
+    }
+    function reset() {
+        version++;
+        actor = pair = sourcePair = '';
+        pending.clear();
+        notices.clear();
+        editors = [];
+        if (el('sources')) el('sources').open = false;
+    }
+    return { bind, render, renderSources, renderPersonaStyles, reset };
+}

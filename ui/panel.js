@@ -6,6 +6,7 @@ import { round } from '../core/state.js';
 import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } from '../core/input-filter.js';
 
 import { byId, make, text } from './elements.js';
+import { createRelationshipPage } from './relationship.js';
 import { createPersonalityPage } from './personality.js';
 import { createWorldbookPage } from './worldbook.js';
 import { createEmotionPage } from './emotion-page.js';
@@ -54,6 +55,7 @@ export function createEmotionPanelController({
     saveSettings,
     onAnalyze,
     onPersonalityAnalyze,
+    onRelationshipAnalyze, getRelationshipSources, getRelationshipPrompts, onRelationshipSourcesChange,
     getIORecords,
     getPersonalityPlayer,
     onUndo,
@@ -77,6 +79,7 @@ export function createEmotionPanelController({
     onRestoreBackup,
 }) {
     let selectedCharacterId = '';
+    let relationshipPreview = null;
     const emotionPage = createEmotionPage();
     const desirePage = createDesirePage();
     let bound = false;
@@ -96,15 +99,34 @@ export function createEmotionPanelController({
         selectCharacter: (id) => { selectedCharacterId = id; },
     });
     const io = createIoPage(getIORecords);
+    const relationship = createRelationshipPage({
+        getChatState, getRoster, getPersonalityPlayer, onRelationshipAnalyze, getRelationshipSources,
+        getRelationshipPrompts, onRelationshipSourcesChange,
+        getPreview: () => relationshipPreview,
+        selectCharacter: (id) => { selectedCharacterId = id; },
+        openIo: (id) => {
+            switchTab('io');
+            io.openRelationship(id);
+            byId('emotion-system-io-record')?.focus();
+        },
+    });
     const worldbook = createWorldbookPage({ getWorldbookSources, getWorldbookRows, onWorldbookPreferencesChange });
 
     function renderPersonality() {
-        if (currentTab === 'personality' && !root()?.hidden) personality.render(selectedCharacterId);
+        if (currentTab === 'personality' && !root()?.hidden) {
+            personality.render(selectedCharacterId);
+            relationship.renderPersonaStyles();
+        }
+    }
+
+    function renderRelationship() {
+        if (currentTab === 'relationship' && !root()?.hidden) relationship.render(selectedCharacterId);
     }
 
     function renderIO() {
         if (currentTab === 'injection' && ioSection === 'records' && !root()?.hidden) {
             io.render();
+            relationship.renderSources();
             if (worldbook.isOpen()) worldbook.observe(getIORecords?.() || []);
         }
     }
@@ -146,6 +168,7 @@ export function createEmotionPanelController({
             page.hidden = page.dataset.emotionPage !== name;
         });
         if (name === 'personality') renderPersonality();
+        else if (name === 'relationship') renderRelationship();
         else if (name === 'injection') showIoSection(ioSection);
         else if (name === 'characters') renderRoster();
         else if (name === 'settings') {
@@ -192,11 +215,12 @@ export function createEmotionPanelController({
 
     function render() {
         renderPersonality();
+        renderRelationship();
         renderIO();
         const summary = byId('emotion-system-panel-summary');
         if (!summary) return;
         const model = buildPanelModel(getChatState(), selectedCharacterId, { showAll: true });
-        selectedCharacterId = model.selectedCharacterId;
+        if (currentTab !== 'relationship' || !selectedCharacterId) selectedCharacterId = model.selectedCharacterId;
         const emotionPicker = byId('emotion-system-character-tabs');
         if (emotionPicker) {
             emotionPicker.replaceChildren(...model.characters.map((character) => {
@@ -335,7 +359,7 @@ export function createEmotionPanelController({
             tracking.append(checkbox, make('span', '', '参与判定'));
             const actions = make('div', 'es-roster-actions');
             const destinations = [['panel', '情绪'], ['desire', '欲望']];
-            if (character.characterKind !== 'user') destinations.push(['personality', '人格']);
+            if (character.characterKind !== 'user') destinations.push(['personality', '人格'], ['relationship', '关系']);
             for (const [tab, label] of destinations) {
                 const view = make('button', 'menu_button', label);
                 view.type = 'button';
@@ -469,6 +493,9 @@ export function createEmotionPanelController({
     }
 
     function renderInjectionPreview(preview = getInjectionPreview?.()) {
+        relationshipPreview = preview;
+        if (currentTab === 'personality' && !root()?.hidden) relationship.renderPersonaStyles();
+        if (currentTab === 'relationship' && !root()?.hidden) renderRelationship();
         const output = byId('emotion-system-injection-text');
         if (!output || !preview) return;
         for (const radio of document.querySelectorAll('[data-injection-mode]')) {
@@ -517,6 +544,12 @@ export function createEmotionPanelController({
             item.append(make('small', '', `情绪：${character.includedEmotions.map((emotion) => `${emotion.label} ${emotion.value}`).join('、') || '无'}`));
             for (const reaction of character.includedImmediateEmotions || []) {
                 item.append(make('small', '', `即时情绪：${EMOTION_BY_ID[reaction.emotionId]?.label || reaction.emotionId} ${Math.round(reaction.value)}`));
+            }
+            for (const row of character.includedRelationship || []) {
+                item.append(make('small', '', [row.type, row.label, row.scope, row.value].filter(Boolean).join(' · ')));
+            }
+            for (const rule of character.includedAuthorRules || []) {
+                item.append(make('small', '', [rule.type, rule.action || rule.targetGoal, rule.text].filter(Boolean).join(' · ')));
             }
             for (const desire of character.includedDesires) {
                 const timing = desire.decisionWindow ? ` · ${desire.decisionWindow}` : '';
@@ -1011,6 +1044,7 @@ export function createEmotionPanelController({
         bound = true;
         emotionPage.bind();
         personality.bind();
+        relationship.bind();
         desirePage.bind();
         io.bind();
         worldbook.bind();
@@ -1309,6 +1343,7 @@ export function createEmotionPanelController({
         render,
         renderInjectionPreview,
         renderPersonality,
+        renderRelationship,
         renderIO,
         renderBackups,
         switchTab,
@@ -1322,6 +1357,8 @@ export function createEmotionPanelController({
             selectedCharacterId = '';
             emotionPage.reset();
             personality.reset();
+            relationship.reset();
+            relationshipPreview = null;
             desirePage.reset();
             io.reset();
             worldbook.reset();
