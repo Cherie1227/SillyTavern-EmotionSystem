@@ -9,7 +9,7 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
     const message = { name: '角色 A', mes: '她听见对方终于道歉。', is_user: false, swipe_id: 0 };
     const turnId = createTurnId(0, message);
     let saves = 0;
-    let apiCalls = 0;
+    const apiCalls = [];
     const context = {
         extensionSettings: {
             [STORAGE_KEY]: {
@@ -49,11 +49,19 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
     globalThis.SillyTavern = { getContext: () => context };
     globalThis.document = { getElementById: () => null };
     globalThis.fetch = async (url, options) => {
-        apiCalls += 1;
         assert.equal(url, 'https://api.example.com/v1/chat/completions');
         assert.equal(options.headers.Authorization, 'Bearer mock-key-only');
         const body = JSON.parse(options.body);
         assert.equal(body.model, 'emotion-judge');
+        const payload = JSON.parse(body.messages.at(-1).content.replace(/^[^{]*/, ''));
+        if (payload.cardKey || Object.hasOwn(payload, 'history')) {
+            const answer = payload.cardKey
+                ? { characterId: payload.characterId, cardKey: payload.cardKey, baselines: [] }
+                : { characterId: payload.characterId, turnId: payload.turnId, observations: [] };
+            apiCalls.push(payload.cardKey ? 'baseline' : 'observation');
+            return { ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
+        }
+        apiCalls.push('emotion');
         assert.match(body.messages[0].content, /"required":\["turnId","storyTimeAdvanceMinutes","sceneTransition","characters"\]/);
         return {
             ok: true,
@@ -76,10 +84,10 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
 
     onActivate();
     handlers.get('MESSAGE_RECEIVED')();
-    for (let attempt = 0; attempt < 30 && saves === 0; attempt += 1) await new Promise((resolve) => setImmediate(resolve));
+    for (let attempt = 0; attempt < 30 && !context.chatMetadata[STORAGE_KEY]?.characters['A.png']?.personalityProcessedTurns?.includes(turnId); attempt += 1) await new Promise((resolve) => setImmediate(resolve));
 
-    assert.equal(apiCalls, 1);
-    assert.equal(saves, 1);
+    assert.deepEqual(apiCalls, ['emotion', 'baseline', 'observation']);
+    assert.equal(saves, 3);
     assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.security.value, 30);
     assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].stress, 0);
 });
