@@ -80,13 +80,21 @@ export function listStateBackups(metadata) {
 export function addRollingStateBackup(metadata, rawState, options = {}) {
     if (!isRecord(metadata) || !hasStateContent(rawState)) return false;
     const backup = createStateBackup(rawState, { ...options, reason: options.reason || 'before-save' });
-    const existing = Array.isArray(metadata[BACKUP_STORAGE_KEY])
-        ? metadata[BACKUP_STORAGE_KEY].filter((entry) => isRecord(entry) && isRecord(entry.state))
-        : [];
+    let migrated = false;
+    const existing = (Array.isArray(metadata[BACKUP_STORAGE_KEY]) ? metadata[BACKUP_STORAGE_KEY] : [])
+        .filter((entry) => isRecord(entry) && isRecord(entry.state)).slice(-MAX_ROLLING_BACKUPS).map(entry => {
+            const packed = packRelationshipState(entry.state);
+            if (packed === entry.state) return entry;
+            migrated = true;
+            return { ...entry, state: packed };
+        });
     // Debug-only writes still increment the chat revision. They must not evict
     // restore points by filling all three slots with the same character state.
     const lastState = existing.at(-1)?.state;
-    if (lastState && JSON.stringify({ ...lastState, revision: 0 }) === JSON.stringify({ ...backup.state, revision: 0 })) return false;
+    if (lastState && JSON.stringify({ ...lastState, revision: 0 }) === JSON.stringify({ ...backup.state, revision: 0 })) {
+        if (migrated) metadata[BACKUP_STORAGE_KEY] = existing;
+        return false;
+    }
     metadata[BACKUP_STORAGE_KEY] = [...existing, backup].slice(-MAX_ROLLING_BACKUPS);
     return true;
 }
