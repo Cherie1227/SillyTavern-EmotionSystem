@@ -1,0 +1,168 @@
+#emotion-system-desire-page {
+    --w-ink: var(--es-text, #eeeef8);
+    --w-muted: var(--es-muted, #aaaac2);
+    --w-line: var(--es-line, #393c56);
+    --w-violet: var(--es-accent, #baaaff);
+    --w-ochre: var(--es-relation, #edc687);
+    --w-rose: var(--es-negative, #ed9aab);
+    --w-surface: var(--es-panel, #22253b);
+    color: var(--w-ink);
+}
+#emotion-system-desire-page [hidden] { display: none !important; }
+#emotion-system-desire-page .es-wants { display: grid; gap: 16px; min-width: 0; }
+#emotion-system-desire-page .es-wants-section,
+#emotion-system-desire-page .es-wants-fold {
+    min-width: 0;
+    margin: 0;
+    border: 1px solid var(--w-line);
+    border-radius: 16px;
+    padding: clamp(12px, 2.5vw, 21px);
+    background: var(--w-surface);
+    color: var(--w-ink);
+}
+#emotion-system-desire-page .es-wants-now {
+    border-color: color-mix(in srgb, var(--w-ochre) 31%, var(--w-line));
+    background: linear-gradient(120deg, color-mix(in srgb, var(--w-ochre) 9%, var(--w-surface)), var(--w-surface) 68%);
+}
+#emotion-system-desire-page .es-wants-heading,
+#emotion-system-desire-page .es-wants-fold > summary {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+}
+#emotion-system-desire-page .es-wants-heading h4,
+#emotion-system-desire-page .es-wants-fold > summary > span {
+    margin: 0; color: var(--w-ink); font: 600 1.14rem/1.45 var(--es-serif, 'Songti SC', 'Noto Serif CJK SC', serif);
+}
+#emotion-system-desire-page .es-wants-count,
+#emotion-system-desire-page .es-wants-fold > summary > small {
+    color: var(--w-muted); font-weight: 500; line-height: 1.5; font-size: .78rem;
+    font-variant-numeric: tabular-nums; margin-left: auto;
+}
+#emotion-system-desire-page .es-wants-periods {
+    margin: 15px 0 10px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 4px; gap: 3px; border-radius: 11px; background: rgb(6 8 22 / 34%);
+}
+#emotion-system-desire-page .es-wants-periods button {
+    appearance: none; background: transparent; color: var(--w-muted); border: 1px solid transparent;
+    padding: 6px 3px; min-height: 34px; min-width: 0; margin: 0; border-radius: 8px; cursor: pointer;
+    font: inherit; font-size: .84rem; line-height: 1.35;
+}
+#emotion-system-desire-page .es-wants-periods button[aria-pressed="true"] {
+    color: var(--w-ink); background: color-mix(in srgb, var(--w-violet) 21%, var(--w-surface));
+    border-color: color-mix(in srgb, var(--w-violet) 40%, var(--w-line));
+}
+#emotion-system-desire-page .es-wants-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+#emotion-system-desire-page .es-wants-filters label { width: auto; display: flex; align-items: center; gap: 6px; color: var(--w-muted); font-size: .76rem; }
+#emotion-system-desire-page .es-wants-filters select {
+    font-size: .8rem; color: var(--w-ink); border: 1px solid var(--w-line);
+    min-height: 32px; width: auto; max-width: 100%; margin: 0; border-radius: 7px;
+    background-color: var(--w-surface);
+}
+#emotion-system-desire-page .es-wants-list,
+#emotion-system-desire-page .es-wants-group,
+#emotion-system-desire-page .es-wants-history { display: grid; gap: 8px; min-width: 0; }
+#emotion-system-desire-page .es-wants-group + .es-wants-group { margin-top: 9px; }
+#emotion-system-desire-page .es-wants-group-title {
+    display: flex; align-items: center; gap: 8px; margin: 4px 0 1px; font-size: .88rem; font-weight: 600;
+}
+#emotion-system-desire-page .es-wants-group-title::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; background: var(--w-violet); border-radius: 50%;
+}
+#emotion-system-desire-page .is-long > .es-wants-group-title::before { background: var(--w-ochre); }
+#emotion-system-desire-page .is-unspecified > .es-wants-group-title::before { background: var(--w-muted); }
+#emotion-system-desire-page .es-wants-group-title small {
+    font-size: .78rem; color: var(--w-muted); font-weight: 450; font-variant-numeric: tabular-nums;
+}
+#emotion-system-desire-page .es-wants-now .es-wants-list,
+#emotion-system-desire-page .es-wants-fold[open] > :is(.es-wants-list,.es-wants-history) { margin-top: 12px; }
+#emotion-system-desire-page .es-wants-item {
+    min-width: 0; padding: 0; margin: 0; border: 1px solid var(--w-line); border-radius: 11px;
+    background: color-mix(in srgb, var(--w-surface) 92%, white);
+}
+#emotion-system-desire-page .es-wants-item[open] { border-color: color-mix(in srgb,var(--w-violet) 46%,var(--w-line)); }
+#emotion-system-desire-page summary { list-style: none; cursor: pointer; }
+#emotion-system-desire-page summary::-webkit-details-marker { display: none; }
+#emotion-system-desire-page .es-wants-item-head {
+    display: grid; grid-template-columns: minmax(0,1fr) max-content 9px;
+    align-items: center; gap: 11px; padding: 12px 14px; border-radius: 10px;
+}
+#emotion-system-desire-page .es-wants-item-head::after,
+#emotion-system-desire-page .es-wants-fold > summary::after {
+    content: ""; width: 6px; height: 6px; flex: 0 0 6px; border: solid var(--w-muted);
+    border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: 0 1px 3px 0;
+}
+#emotion-system-desire-page details[open] > summary::after { transform: rotate(225deg); margin-top: 5px; }
+#emotion-system-desire-page .es-wants-item-lead,
+#emotion-system-desire-page .es-wants-reading { display: grid; gap: 4px; }
+#emotion-system-desire-page .es-wants-item-lead strong {
+    font: 600 1rem/1.55 var(--es-serif, 'Songti SC', 'Noto Serif CJK SC', serif); color: var(--w-ink); overflow-wrap: anywhere;
+}
+#emotion-system-desire-page .es-wants-item-lead small,
+#emotion-system-desire-page .es-wants-reading small { color: var(--w-muted); line-height: 1.45; font-size: .75rem; overflow-wrap: anywhere; }
+#emotion-system-desire-page .es-wants-reading { gap: 0; text-align: right; }
+#emotion-system-desire-page .es-wants-reading b { color: var(--w-violet); font: 550 1.25rem/1.35 var(--es-serif,Georgia,serif); font-variant-numeric: tabular-nums; }
+#emotion-system-desire-page :is(.is-drive,.is-attraction,.is-long .es-wants-item) > summary .es-wants-reading b { color: var(--w-ochre); }
+#emotion-system-desire-page .es-wants-item-body { display: grid; gap: 12px; min-width: 0; padding: 0 14px 14px; }
+#emotion-system-desire-page .es-wants-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+#emotion-system-desire-page .es-wants-tags:empty { display: none; }
+#emotion-system-desire-page .es-wants-tags span {
+    padding: 2px 7px; border-radius: 5px; color: var(--w-muted); background: rgb(8 9 26 / 23%); font-size: .72rem;
+}
+#emotion-system-desire-page .es-wants-scores {
+    margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(86px,100%), 1fr)); gap: 8px;
+}
+#emotion-system-desire-page .es-wants-score {
+    padding: 8px; background: rgb(7 9 24 / 25%); border-radius: 7px;
+    display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: 4px; margin: 0;
+}
+#emotion-system-desire-page .es-wants-score dt,
+#emotion-system-desire-page .es-wants-facts dt { font-size: .75rem; line-height: 1.45; color: var(--w-muted); }
+#emotion-system-desire-page .es-wants-score dd { margin: 0; font-size: .84rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+#emotion-system-desire-page .es-wants-score-track {
+    grid-column: 1/-1; display: block; height: 3px; border-radius: 5px; background: var(--w-line); overflow: hidden;
+}
+#emotion-system-desire-page .es-wants-score-track i { display: block; background: var(--w-violet); height: 100%; }
+#emotion-system-desire-page .is-hot .es-wants-score-track i { background: var(--w-ochre); }
+#emotion-system-desire-page .is-frustration .es-wants-score-track i { background: var(--w-rose); }
+#emotion-system-desire-page .es-wants-response { border-left: 2px solid var(--w-ochre); padding: 0 0 0 9px; }
+#emotion-system-desire-page .es-wants-response strong { color: var(--w-ochre); font-size: .85rem; }
+#emotion-system-desire-page .es-wants-response p { margin: 4px 0 0; font-size: .85rem; line-height: 1.6; }
+#emotion-system-desire-page .es-wants-facts {
+    display: grid; grid-template-columns: max-content minmax(0,1fr); align-items: baseline; gap: 5px 10px; margin: 0;
+}
+#emotion-system-desire-page .es-wants-facts dd { margin: 0; font-size: .86rem; line-height: 1.6; overflow-wrap: anywhere; }
+#emotion-system-desire-page .es-wants-link {
+    cursor: pointer; padding: 6px 8px; width: fit-content; max-width: 100%; color: var(--w-violet);
+    border: 1px solid var(--w-line); border-radius: 6px; background: transparent;
+    font: inherit; font-size: .8rem; line-height: 1.5; text-align: start; overflow-wrap: anywhere;
+}
+#emotion-system-desire-page .es-wants-empty { display: grid; justify-items: start; gap: 8px; font-size: .86rem; color: var(--w-muted); margin: 0; padding: 10px 1px; }
+#emotion-system-desire-page .es-wants-intimacy > summary > span { color: var(--w-ochre); }
+#emotion-system-desire-page .es-wants-history { border-left: 1px solid var(--w-line); margin-left: 4px; }
+#emotion-system-desire-page .es-wants-event { padding: 0 0 10px 12px; position: relative; min-width: 0; overflow-wrap: anywhere; }
+#emotion-system-desire-page .es-wants-event::before { content:""; position:absolute; top:.5em; left:-3.5px; width:6px; height:6px; background:var(--w-violet); border-radius:50%; }
+#emotion-system-desire-page .es-wants-event h5 { margin: 0; color: var(--w-muted); font-size: .73rem; font-weight: 500; }
+#emotion-system-desire-page .es-wants-event-change { margin: 6px 0 0; font-size: .85rem; }
+#emotion-system-desire-page .es-wants-event-change p,
+#emotion-system-desire-page .es-wants-event > p { line-height: 1.5; margin: 3px 0; }
+#emotion-system-desire-page .es-wants-event-change small { color: var(--w-muted); font-size: .78rem; line-height: 1.5; }
+#emotion-system-desire-page :is(summary,button,select):focus-visible { outline: 2px solid var(--w-violet); outline-offset: 2px; }
+@media (hover:hover) {
+    #emotion-system-desire-page :is(.es-wants-item-head,.es-wants-link,.es-wants-periods button):hover { background-color: rgb(182 167 240 / 11%); }
+}
+@media (max-width: 440px) {
+    #emotion-system-desire-page .es-wants { gap: 10px; }
+    #emotion-system-desire-page .es-wants-section,
+    #emotion-system-desire-page .es-wants-fold { padding: 11px; border-radius: 12px; }
+    #emotion-system-desire-page .es-wants-periods button { font-size: .78rem; }
+    #emotion-system-desire-page .es-wants-item-head { gap: 7px; padding: 10px; }
+    #emotion-system-desire-page .es-wants-item-body { padding: 0 10px 11px; }
+    #emotion-system-desire-page .es-wants-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+    #emotion-system-desire-page .es-wants-filters select { min-width: 0; flex: 1; }
+    #emotion-system-desire-page .es-wants-filters label { gap: 4px; min-width: 0; }
+}
+
+#emotion-system-desire-page .es-wants-help { border: none; border-top: 1px solid var(--w-line); margin: 12px 0 0; padding: 0; background: none; border-radius: 0; }
+#emotion-system-desire-page .es-wants-help summary { padding: 9px 0 0; color: var(--w-muted); font-size: .78rem; line-height: 1.6; }
+#emotion-system-desire-page .es-wants-help summary::after { content: " ＋"; color: var(--w-violet); }
+#emotion-system-desire-page .es-wants-help[open] summary::after { content: " －"; }
+#emotion-system-desire-page .es-wants-help .es-wants-facts { margin-top: 9px; }

@@ -1,6 +1,10 @@
+@import url('./ui/emotion-page.css');
+@import url('./ui/desire-page.css');
+@import url('./ui/secondary-pages.css');
+@import url('./ui/personality-page.css');
+
 /* Shared extension tokens and the small settings entry. */
-.emotion-system-settings,
-.emotion-system-floating {
+.emotion-system-settings {
     --es-border: var(--SmartThemeBorderColor, rgb(255 255 255 / 14%));
     --es-muted: var(--SmartThemeQuoteColor, rgb(235 235 245 / 68%));
     --es-panel: var(--black30a, rgb(0 0 0 / 16%));
@@ -113,31 +117,53 @@
     flex-basis: 100%;
 }
 
-/* Floating shell: navigation stays visible while the active page scrolls. */
+/* Floating dialog owns its dark palette independently of the chat theme. */
 .emotion-system-floating {
+    --es-text: #eeeef8;
+    --es-heading: #f1e9df;
+    --es-muted: #aaaac2;
+    --es-subtle: #9195ad;
+    --es-line: #393c56;
+    --es-border: #35394f;
+    --es-panel: #22253b;
+    --es-bg: #151729;
+    --es-accent: #baaaff;
+    --es-positive: #81d6c0;
+    --es-negative: #ed9aab;
+    --es-relation: #edc687;
+    --es-danger: #ffa1b2;
+    --es-serif: "STIX Two Text", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "SimSun", serif;
+    --es-gutter: clamp(16px, 3vw, 28px);
     position: fixed;
     z-index: 20000;
     top: 64px;
     right: 24px;
     display: flex;
     flex-direction: column;
-    width: min(880px, calc(100vw - 32px));
+    width: min(920px, calc(100vw - 32px));
     min-width: min(320px, calc(100vw - 16px));
     max-width: calc(100vw - 16px);
-    height: min(82vh, 900px);
-    height: min(82dvh, 900px);
+    height: min(86vh, 970px);
+    height: min(86dvh, 970px);
     min-height: 320px;
     max-height: calc(100vh - 16px);
     max-height: calc(100dvh - 16px);
     overflow: hidden;
     resize: both;
-    border: 1px solid var(--es-border);
-    border-radius: 14px;
-    background: var(--SmartThemeBlurTintColor, var(--SmartThemeBodyColor, #202027));
-    box-shadow: 0 20px 70px rgb(0 0 0 / 45%);
-    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
-    font-family: var(--mainFontFamily, "Noto Sans SC"), "Microsoft YaHei", system-ui, sans-serif;
+    border: 1px solid #5a5775;
+    border-radius: 18px;
+    background: var(--es-bg);
+    box-shadow: 0 10px 30px rgb(7 7 19 / 38%), 0 24px 90px rgb(6 6 18 / 46%);
+    color: var(--es-text);
+    color-scheme: dark;
+    font-family: "DM Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-size: max(14px, 1rem);
+    line-height: 1.5;
+    text-shadow: none;
     isolation: isolate;
+    scrollbar-color: #575777 transparent;
+    scrollbar-width: thin;
+    container: es-shell / inline-size;
 }
 
 .emotion-system-floating[hidden],
@@ -151,51 +177,93 @@
     display: flex;
     flex: 0 0 auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 64px;
-    padding: 11px 14px;
+    gap: 14px;
+    min-height: 79px;
+    padding: 14px var(--es-gutter);
     border-bottom: 1px solid var(--es-border);
-    background: rgb(0 0 0 / 20%);
+    background: radial-gradient(ellipse at 9% 0%, #39314f 0%, transparent 61%), #1c1e31;
     cursor: move;
     touch-action: none;
     user-select: none;
 }
 
+.es-masthead {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 14px;
+    margin-right: auto;
+}
+
+.es-orbit-symbol {
+    display: grid;
+    position: relative;
+    flex: 0 0 39px;
+    width: 39px;
+    height: 39px;
+    place-items: center;
+    color: #c8baff;
+    transform: rotate(-22deg);
+}
+.es-orbit-symbol::before,
+.es-orbit-symbol::after {
+    content: "";
+    position: absolute;
+    width: 88%;
+    height: 53%;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+}
+.es-orbit-symbol::after {
+    transform: rotate(90deg);
+    opacity: .69;
+}
+.es-orbit-symbol i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ede1ff;
+    box-shadow: 0 0 10px #ca9fff;
+}
+
 .emotion-system-title-group {
     min-width: 0;
 }
-
 .emotion-system-floating-header h2 {
     margin: 0;
-    font-size: 1.08em;
-    line-height: 1.3;
+    font: 650 clamp(20px, 2.6vw, 25px)/1.32 var(--es-serif);
+    color: var(--es-heading);
+    letter-spacing: .04em;
 }
-
 .emotion-system-eyebrow {
     display: block;
     margin-bottom: 3px;
-    font-size: 0.72em;
+    color: var(--es-muted);
+    font-size: .72em;
     line-height: 1.35;
-    letter-spacing: 0.07em;
+    letter-spacing: .07em;
+}
+.es-shell-version {
+    font: 500 .72em/1.5 ui-monospace, "SFMono-Regular", monospace;
+    color: var(--es-subtle);
+    font-variant-numeric: tabular-nums;
 }
 
 .emotion-system-icon-button {
     display: grid;
-    flex: 0 0 36px;
-    width: 36px;
-    height: 36px;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     place-items: center;
-    border: 1px solid var(--es-border);
-    border-radius: 8px;
-    background: transparent;
-    color: inherit;
+    border: 1px solid #45475e;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 3%);
+    color: var(--es-muted);
     cursor: pointer;
     font-size: 1.35em;
     line-height: 1;
 }
-
 .emotion-system-icon-button:hover {
     border-color: var(--es-negative);
     color: var(--es-negative);
@@ -205,83 +273,93 @@
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    gap: 11px;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    padding: 13px;
 }
 
 .emotion-system-tabs {
     display: grid;
     flex: 0 0 auto;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 5px;
-    padding: 4px;
-    border: 1px solid var(--es-border);
-    border-radius: 10px;
-    background: var(--es-panel);
+    grid-template-columns: .75fr .75fr .75fr 1.12fr 1.45fr 1.75fr;
+    align-items: stretch;
+    gap: 4px;
+    padding: 6px var(--es-gutter);
+    border-bottom: 1px solid var(--es-border);
+    background: #1c1e30;
 }
-
 .emotion-system-tab {
-    display: flex;
+    display: grid;
+    position: relative;
     min-width: 0;
-    min-height: 46px;
-    padding: 6px 8px;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    gap: 1px;
+    min-height: 40px;
+    padding: 4px;
+    place-items: center;
     border: 1px solid transparent;
     border-radius: 7px;
-    color: inherit;
     background: transparent;
-    cursor: pointer;
-    line-height: 1.3;
-}
-
-.emotion-system-tab > span {
-    font-weight: 650;
-}
-
-.emotion-system-tab > small {
     color: var(--es-muted);
-    font-size: 0.7em;
-    white-space: nowrap;
+    cursor: pointer;
+    line-height: 1.27;
 }
-
+.emotion-system-tab > span {
+    font-size: .88em;
+    font-weight: 520;
+}
 .emotion-system-tab:hover {
-    border-color: var(--es-border);
-    background: rgb(127 127 127 / 8%);
+    color: var(--es-text);
+    background: rgb(186 170 255 / 8%);
 }
-
 .emotion-system-tab.is-active {
-    border-color: transparent;
-    background: var(--es-accent);
-    color: var(--SmartThemeWhiteColor, #fff);
+    border-color: #d6c9fd;
+    background: linear-gradient(115deg, #cbb9f5, #b4a2e4);
+    color: #242036;
 }
-
-.emotion-system-tab.is-active > small {
-    color: inherit;
-    opacity: 0.82;
-}
-
-.emotion-system-floating-body > .emotion-system-status {
-    flex: 0 0 auto;
+.emotion-system-tab.is-active > span {
+    font-weight: 700;
 }
 
 .emotion-system-page {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    gap: 12px;
+    gap: 18px;
     min-width: 0;
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 1px 4px 12px 1px;
+    padding: 20px var(--es-gutter) 26px;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
+}
+
+.es-statusbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px var(--es-gutter);
+    border-top: 1px solid var(--es-border);
+    background: #191b2c;
+}
+.es-statusbar::before {
+    flex: 0 0 6px;
+    height: 6px;
+    content: "";
+    border-radius: 50%;
+    background: var(--es-accent);
+}
+.es-statusbar .emotion-system-status {
+    max-height: 4.7em;
+    overflow: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--es-muted);
+    font-size: .78em;
+    line-height: 1.55;
 }
 
 .emotion-system-page-heading,
@@ -318,8 +396,20 @@
 }
 
 .emotion-system-page-heading h3 {
-    margin-top: 2px;
-    font-size: 1.12em;
+    display: flex;
+    align-items: center;
+    gap: .4em;
+    font: 650 clamp(21px, 2.6vw, 28px)/1.35 var(--es-serif);
+    color: var(--es-heading);
+    letter-spacing: .025em;
+}
+
+.emotion-system-page-heading h3::before {
+    content: "";
+    flex: 0 0 3px;
+    height: .9em;
+    background: var(--es-accent);
+    border-radius: 2px;
 }
 
 .emotion-system-page-heading p,
@@ -351,7 +441,7 @@
     padding: 6px 11px;
     border: 1px solid var(--es-border);
     border-radius: 7px;
-    background: rgb(127 127 127 / 7%);
+    background: var(--es-panel);
     color: inherit;
     cursor: pointer;
     line-height: 1.35;
@@ -368,7 +458,8 @@
 .emotion-system-settings .menu_button.is-primary {
     border-color: var(--es-accent);
     background: var(--es-accent);
-    color: var(--SmartThemeWhiteColor, #fff);
+    color: #211b34;
+    font-weight: 650;
 }
 
 .emotion-system-floating button:disabled,
@@ -397,14 +488,14 @@
 /* Shared cards and form sections. */
 .emotion-system-card {
     min-width: 0;
-    padding: 14px;
+    padding: 16px;
     border: 1px solid var(--es-border);
-    border-radius: 10px;
-    background: var(--es-panel);
+    border-radius: 12px;
+    background: #1d2033;
 }
 
 .emotion-system-floating .emotion-system-card {
-    background: rgb(0 0 0 / 13%);
+    background: #1d2033;
 }
 
 .emotion-system-card-heading {
@@ -984,7 +1075,7 @@
     border: 1px solid var(--es-border);
     border-radius: 7px;
     background: rgb(0 0 0 / 16%);
-    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
+    color: var(--es-text, var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee)));
     line-height: 1.4;
 }
 
@@ -1231,7 +1322,7 @@
 }
 
 .emotion-system-mode-picker strong {
-    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
+    color: var(--es-text, var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee)));
     font-size: 0.9em;
 }
 
@@ -1403,22 +1494,21 @@
         min-height: 0;
         max-height: none;
         resize: none;
-        border-radius: 11px;
+        --es-gutter: 14px;
+        border-radius: 14px;
     }
 
     .emotion-system-floating-header {
-        min-height: 58px;
-        padding: 9px 11px;
-    }
-
-    .emotion-system-floating-body {
-        gap: 9px;
-        padding: 9px;
-    }
-
-    .emotion-system-page {
+        min-height: 59px;
+        padding: 8px var(--es-gutter);
         gap: 10px;
-        padding-right: 2px;
+    }
+
+    .es-masthead { gap: 8px; }
+    .es-orbit-symbol { flex-basis: 30px; width: 30px; height: 30px; }
+    .emotion-system-page {
+        gap: 13px;
+        padding: 14px var(--es-gutter) 20px;
         scrollbar-gutter: auto;
     }
 
@@ -1542,20 +1632,6 @@
 }
 
 @media (max-width: 480px) {
-    .emotion-system-tab {
-        min-height: 43px;
-        padding: 5px 3px;
-    }
-
-    .emotion-system-tab > small {
-        font-size: 0.64em;
-    }
-
-    .emotion-system-floating-body > .emotion-system-status {
-        padding: 7px 9px;
-        font-size: 0.79em;
-    }
-
     .emotion-system-character-tab {
         min-width: 132px;
     }
@@ -1877,13 +1953,6 @@
 }
 
 @media (max-width: 480px) {
-    .emotion-system-tabs {
-        gap: 2px;
-        padding: 3px;
-    }
-    .emotion-system-tab > small {
-        font-size: .6em;
-    }
     .es-persona-axis {
         grid-template-columns: 7.4em minmax(28px, 1fr) 2.9em;
         gap: 8px;
@@ -1931,21 +2000,29 @@
     gap: 12px;
     min-width: 0;
 }
-.emotion-system-tabs {
-    grid-template-columns: 0.7fr 0.7fr 0.7fr 1fr 1.5fr 1.9fr;
-}
-.emotion-system-tab > span {
-    overflow-wrap: anywhere;
-}
-@media (max-width: 700px) {
+/* Narrow floating windows use the same navigation as phones. */
+@container es-shell (max-width: 640px) {
     .emotion-system-tabs {
         grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2px;
+        padding: 4px 8px;
     }
     .emotion-system-tab {
-        min-height: 34px;
-        padding: 5px 2px;
-        font-size: .84em;
+        min-height: 36px;
+        padding: 3px 1px;
     }
+    .emotion-system-tab > span {
+        font-size: .79em;
+    }
+}
+@media (max-width: 640px) {
+    .emotion-system-tabs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2px;
+        padding: 4px 8px;
+    }
+    .emotion-system-tab { min-height: 36px; padding: 3px 1px; }
+    .emotion-system-tab > span { font-size: .79em; }
 }
 
 .es-tab-word {

@@ -34,7 +34,7 @@ function hasEvidence(facet) {
     return Number.isFinite(facet.baseline) || facet.observations.length || facet.baselines.length;
 }
 
-function facetDetails(facet, expanded) {
+function facetDetails(facet, expanded, otherFacet, otherLabel) {
     const details = make('details', 'es-persona-facet');
     details.dataset.facetId = facet.id;
     details.open = expanded;
@@ -44,6 +44,12 @@ function facetDetails(facet, expanded) {
         : facet.baselines.length ? '有设定依据' : facet.observations.length ? '已有观察' : '未知';
     summary.append(make('strong', '', facet.label), make('span', 'es-persona-facet-score', value));
     details.append(summary);
+    if (otherFacet) {
+        const comparison = make('dl', 'es-persona-pair');
+        comparison.append(make('dt', '', '当前视图'), make('dd', '', score(facet.current)),
+            make('dt', '', otherLabel), make('dd', '', score(otherFacet.current)));
+        details.append(comparison);
+    }
     const audience = { shared: '共用基线', user: '玩家侧基线', others: '对外基线' }[facet.baselineAudience];
     const source = { card: '角色档案', story: '正文中的持续表现', unknown: '尚无一般倾向的依据' }[facet.baselineSource];
     details.append(make('p', 'emotion-system-card-note', Number.isFinite(facet.baseline)
@@ -57,7 +63,7 @@ function facetDetails(facet, expanded) {
     return details;
 }
 
-function chartRow(domain, selected, choose) {
+function chartRow(domain, selected, choose, otherValue, otherLabel) {
     const row = make('button', 'es-persona-axis');
     row.type = 'button';
     row.dataset.domain = domain.id;
@@ -79,7 +85,14 @@ function chartRow(domain, selected, choose) {
         current.style.left = `${domain.current}%`;
         track.append(current);
     }
+    if (Number.isFinite(otherValue)) {
+        const point = make('i', 'es-persona-other-dot');
+        point.style.left = `${otherValue}%`;
+        track.append(point);
+        row.setAttribute('aria-label', `${row.getAttribute('aria-label')}，${otherLabel}${score(otherValue)}`);
+    }
     const value = make('span', 'es-persona-axis-score', score(domain.current));
+    if (Number.isFinite(otherValue)) value.append(make('small', 'es-persona-other-score', score(otherValue)));
     row.append(name, track, value);
     row.addEventListener('click', () => choose(domain.id));
     return row;
@@ -114,6 +127,14 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
             el('status').textContent = '当前聊天还没有角色。可在角色管理页同步来源或建立档案。';
             return;
         }
+        const sameCharacter = selectedId === character.characterId;
+        const focused = sameCharacter ? document.activeElement : null;
+        const focusedDomain = focused?.closest?.('.es-persona-axis')?.dataset.domain;
+        const focusedFacet = focused?.closest?.('.es-persona-facet')?.dataset.facetId;
+        if (!sameCharacter) {
+            domainId = '';
+            el('dark').open = false;
+        }
         selectedId = character.characterId;
         picker.value = selectedId;
         const saved = state.characters[selectedId];
@@ -126,7 +147,23 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         el('others').setAttribute('aria-pressed', String(lens === 'others'));
         const model = saved?.personality;
         const changedPlayer = Boolean(model && player?.key && model.playerKey !== player.key);
-        const view = getPersonalityView(changedPlayer ? { ...model, playerKey: player.key } : model, lens);
+        const visibleModel = changedPlayer ? { ...model, playerKey: player.key } : model;
+        const view = getPersonalityView(visibleModel, lens);
+        const comparing = Boolean(el('compare')?.checked);
+        const otherLabel = lens === 'user' ? '对外' : userLabel;
+        const other = comparing ? getPersonalityView(visibleModel, lens === 'user' ? 'others' : 'user') : null;
+        const otherFacets = new Map(other?.facets.map((facet) => [facet.id, facet]) || []);
+        el('other-key').hidden = !comparing;
+        el('other-key').lastElementChild.textContent = otherLabel;
+        el('chart-note').textContent = comparing
+            ? '两侧有依据的侧面相同时，菱形标出另一侧的均值。点击维度可逐项对照。'
+            : '点击维度查看侧面及原文。维度均值仅统计有依据的侧面。';
+        function comparisonValue(id) {
+            if (!other) return null;
+            const comparable = view.facets.filter((f) => f.domain === id).every((f) =>
+                Number.isFinite(f.current) === Number.isFinite(otherFacets.get(f.id)?.current));
+            return comparable ? other.domains.find((d) => d.id === id)?.current : null;
+        }
         const known = view.facets.filter((facet) => facet.domain !== 'D' && Number.isFinite(facet.current)).length;
         const busy = pending.has(selectedId);
         const available = character.profileFields ? Object.keys(character.profileFields).length > 0
@@ -150,15 +187,22 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         chart.replaceChildren(...view.domains.map((domain) => chartRow(domain, domain === active, (id) => {
             domainId = id;
             render();
-            chart.querySelector(`[data-domain="${id}"]`)?.focus({ preventScroll: true });
-        })));
+            el('domain-title').focus({ preventScroll: true });
+            el('domain-title').scrollIntoView({ block: 'nearest' });
+        }, comparisonValue(domain.id), otherLabel)));
         el('domain-title').textContent = `${active.label} · 人格侧面`;
-        const open = new Set([...el('body').querySelectorAll('details[open][data-facet-id]')].map((node) => node.dataset.facetId));
-        const details = (facet) => facetDetails(facet, open.has(facet.id));
+        const open = new Set(sameCharacter ? [...el('body').querySelectorAll('details[open][data-facet-id]')].map((node) => node.dataset.facetId) : []);
+        const details = (facet) => facetDetails(facet, open.has(facet.id), otherFacets.get(facet.id), otherLabel);
         el('facets').replaceChildren(...view.facets.filter((facet) => facet.domain === active.id).map(details));
         const dark = view.facets.filter((facet) => facet.domain === 'D' && hasEvidence(facet));
         el('dark').hidden = !dark.length;
         el('dark-list').replaceChildren(...dark.map(details));
+        if (focusedDomain || focusedFacet) {
+            const next = focusedDomain
+                ? chart.querySelector(`[data-domain="${focusedDomain}"]`)
+                : el('body').querySelector(`[data-facet-id="${focusedFacet}"] > summary`);
+            next?.focus({ preventScroll: true });
+        }
     }
 
     async function analyze() {
@@ -189,6 +233,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         selectedId = '';
         domainId = '';
         notices.clear();
+        if (el('compare')) el('compare').checked = false;
         pending.clear();
         for (const id of ['status', 'character', 'chart', 'facets', 'dark-list', 'domain-title', 'caption']) {
             el(id)?.replaceChildren();
@@ -213,6 +258,12 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
                 el('dark').open = false;
                 render();
             });
+        });
+        el('compare')?.addEventListener('change', () => render());
+        el('back')?.addEventListener('click', () => {
+            const button = el('chart')?.querySelector('[aria-pressed="true"]');
+            button?.focus({ preventScroll: true });
+            button?.scrollIntoView({ block: 'nearest' });
         });
         el('analyze')?.addEventListener('click', analyze);
     }

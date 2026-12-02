@@ -1,0 +1,86 @@
+#emotion-system-personality-page .es-persona-compare,
+#emotion-system-personality-page .es-persona-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 38px;
+    gap: 7px;
+    padding: 4px 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: var(--es-panel);
+    color: inherit;
+    font: inherit;
+    font-size: .83em;
+    cursor: pointer;
+}
+
+#emotion-system-personality-page .es-persona-compare:has(:checked) {
+    border-color: var(--es-accent);
+}
+
+#emotion-system-personality-page .es-persona-compare input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--es-accent);
+}
+
+#emotion-system-personality-page .es-persona-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 15px;
+    margin-top: 4px;
+    color: var(--es-muted);
+}
+
+#emotion-system-personality-page .es-persona-legend [hidden] {
+    display: none;
+}
+
+#emotion-system-personality-page .es-persona-other-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    background: var(--es-relation);
+    transform: rotate(45deg);
+}
+
+#emotion-system-personality-page .es-persona-axis-track .es-persona-other-dot {
+    top: calc(50% + 6px);
+    transform: translate(-50%, -50%) rotate(45deg);
+}
+
+#emotion-system-personality-page .es-persona-other-score {
+    display: block;
+    margin-top: 2px;
+    color: var(--es-relation);
+    font-size: .88em;
+}
+
+#emotion-system-personality-page .es-persona-pair {
+    display: grid;
+    grid-template-columns: minmax(0, auto) 1fr minmax(0, auto) 1fr;
+    align-items: baseline;
+    gap: 5px 10px;
+    margin: 8px 0;
+    font-size: .85em;
+}
+
+#emotion-system-personality-page .es-persona-pair dt {
+    color: var(--es-muted);
+    overflow-wrap: anywhere;
+}
+
+#emotion-system-personality-page .es-persona-pair dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+#emotion-system-personality-page .es-persona-axis:focus-visible,
+#emotion-system-personality-page .es-persona-back:focus-visible {
+    outline: 2px solid var(--es-accent);
+    outline-offset: -2px;
+}

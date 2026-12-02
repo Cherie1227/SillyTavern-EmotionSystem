@@ -1,7 +1,7 @@
 import { byId, make } from './elements.js';
 
 const KINDS = {
-    'emotion': '情绪与欲望判定',
+    emotion: '情绪与欲望判定',
     'personality-baseline': '人格基线',
     'personality-observation': '人格观察',
     'generation-injection': '生成前注入',
@@ -10,91 +10,129 @@ const KINDS = {
 };
 const STATUSES = { pending: '等待返回', received: '已返回', error: '出现错误' };
 const el = (name) => byId('emotion-system-io-' + name);
+const parts = ['input', 'output', 'raw'];
 
 function requestLabel(record) {
     const date = new Date(record.createdAt);
     const when = Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const match = /^m(\d+)-/.exec(record.turnId || '');
-    return [when, KINDS[record.kind] || record.kind, match && `#${Number(match[1])}`, record.characterId].filter(Boolean).join(' · ');
+    return [when, KINDS[record.kind] || record.kind, match && `#${Number(match[1])}`, record.characterId,
+        record.error ? '错误' : ''].filter(Boolean).join(' · ');
+}
+
+export async function copyPanelText(node, status) {
+    if (!node?.textContent || !status) return;
+    const value = node.textContent;
+    try {
+        await window.navigator.clipboard.writeText(value);
+        status.textContent = '已复制全文。';
+    } catch {
+        if (!node.isConnected || node.textContent !== value) return;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const selection = window.getSelection();
+        if (!selection) {
+            status.textContent = '浏览器未开放剪贴板，请长按内容复制。';
+            return;
+        }
+        selection.removeAllRanges();
+        selection.addRange(range);
+        status.textContent = '已选中全文，可使用系统复制。';
+    }
 }
 
 export function createIoPage(getIORecords) {
     let selectedId = '';
+    let openPart = '';
 
     function reset() {
         selectedId = '';
+        openPart = '';
+        if (el('kind')) el('kind').value = 'all';
+        if (el('state')) el('state').value = 'all';
         el('record')?.replaceChildren();
-        for (const id of ['input', 'output', 'raw', 'error', 'status', 'copy-status']) {
+        for (const id of [...parts, 'error', 'status', 'copy-status']) {
             if (el(id)) el(id).textContent = '';
         }
         el('status')?.classList.remove('is-error');
         if (el('detail')) el('detail').hidden = true;
-        if (el('raw-section')) el('raw-section').open = false;
     }
 
     function render() {
         const picker = el('record');
         if (!picker) return;
         const records = getIORecords?.() || [];
-        const record = records.find((item) => item.id === selectedId) || records[0];
-        if (!record) {
-            reset();
-            picker.disabled = true;
-            el('status').textContent = '运行一次判定或生成正文后，可在这里查看实际收发的内容。';
-            return;
-        }
-        picker.replaceChildren(...records.map((entry) => {
+        const kind = el('kind').value;
+        const state = el('state').value;
+        const visible = records.filter((entry) => (kind === 'all' || entry.kind === kind)
+            && (state === 'all' || entry.status === state));
+        const record = visible.find((item) => item.id === selectedId) || visible[0];
+        picker.replaceChildren(...visible.map((entry) => {
             const option = make('option', '', requestLabel(entry));
             option.value = entry.id;
             return option;
         }));
-        picker.disabled = false;
+        picker.disabled = !record;
+        el('detail').hidden = !record;
+        if (record?.id !== selectedId) {
+            selectedId = record?.id || '';
+            openPart = '';
+            el('copy-status').textContent = '';
+        }
+        el('status').classList.toggle('is-error', Boolean(record?.error));
+        if (!record) {
+            el('status').textContent = records.length ? '此筛选下没有记录。' : '本聊天还没有收发记录。';
+            for (const id of [...parts, 'error']) el(id).textContent = '';
+            return;
+        }
         picker.value = record.id;
-        el('detail').hidden = false;
         const injection = record.kind === 'generation-injection';
-        const received = record.status !== 'pending';
-        const output = record.modelText || record.output || '';
-        const detail = [
+        const contents = { input: record.input || '', output: record.modelText || record.output || '', raw: record.output || '' };
+        const available = { input: true, output: !injection && (record.status !== 'pending' || Boolean(contents.output)),
+            raw: Boolean(record.modelText && record.output && record.modelText !== record.output) };
+        if (!available[openPart]) openPart = '';
+        el('status').textContent = [
+            `${visible.length} 条`,
             injection ? '已记录' : STATUSES[record.status] || record.status,
             injection ? '正文生成前' : (record.backend === 'independent' ? '独立 API' : '酒馆主连接'),
-            !injection && received && !output && !record.error ? '返回内容为空' : '',
-        ];
-        el('status').textContent = detail.filter(Boolean).join(' · ');
-        el('status').classList.toggle('is-error', Boolean(record.error));
-        el('input-label').textContent = injection ? '注册给酒馆的完整提示' : '请求输入';
-        el('input').textContent = record.input ?? '';
-        el('output-section').hidden = injection || (!received && !output);
-        el('output-label').textContent = record.modelText ? '模型原文' : '接口输出';
-        el('output').textContent = output;
-        el('raw-section').hidden = !record.modelText || record.modelText === record.output;
-        el('raw').textContent = el('raw-section').hidden ? '' : record.output || '';
+        ].join(' · ');
         el('error-section').hidden = !record.error;
         el('error').textContent = record.error || '';
+        el('input-label').textContent = injection ? '实际注入' : '请求输入';
+        el('output-label').textContent = record.modelText ? '模型输出' : '接口输出';
+        for (const part of parts) {
+            const active = openPart === part;
+            const button = el(part + '-label');
+            button.hidden = !available[part];
+            button.setAttribute('aria-expanded', String(active));
+            el(part + '-section').hidden = !active;
+            const node = el(part);
+            const value = active ? contents[part] : '';
+            if (node.textContent !== value) node.textContent = value;
+            node.dataset.empty = active && !value ? 'true' : 'false';
+            const copy = el(part + '-section').querySelector('[data-io-copy]');
+            if (copy) copy.disabled = !value;
+        }
     }
 
     function bind() {
-        el('record')?.addEventListener('change', (event) => {
-            selectedId = event.target.value;
-            el('raw-section').open = false;
-            el('copy-status').textContent = '';
-            render();
-        });
-        document.querySelectorAll('[data-io-copy]').forEach((button) => {
-            button.addEventListener('click', async () => {
-                const target = el(button.dataset.ioCopy);
-                if (!target?.textContent) return;
-                try {
-                    await window.navigator.clipboard.writeText(target.textContent);
-                    el('copy-status').textContent = '已复制完整内容。';
-                } catch {
-                    const range = document.createRange();
-                    range.selectNodeContents(target);
-                    const selection = window.getSelection();
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                    el('copy-status').textContent = '已选中全文，可使用系统复制。';
-                }
+        for (const id of ['kind', 'state', 'record']) {
+            el(id)?.addEventListener('change', () => {
+                selectedId = id === 'record' ? el('record').value : '';
+                openPart = '';
+                el('copy-status').textContent = '';
+                render();
             });
+        }
+        for (const part of parts) {
+            el(part + '-label')?.addEventListener('click', () => {
+                openPart = openPart === part ? '' : part;
+                el('copy-status').textContent = '';
+                render();
+            });
+        }
+        document.querySelectorAll('[data-io-copy]').forEach((button) => {
+            button.addEventListener('click', () => void copyPanelText(el(button.dataset.ioCopy), el('copy-status')));
         });
     }
     return { bind, render, reset };

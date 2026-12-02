@@ -104,42 +104,42 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
         || Number(b.lastChangedTurn === character.lastChangedTurn) - Number(a.lastChangedTurn === character.lastChangedTurn)
         || Math.max(b.urgency, b.frustration) - Math.max(a.urgency, a.frustration)
         || b.strength - a.strength);
-    const recentEvents = state.eventLog
-        .filter((event) => event.characterId === selectedId)
-        .slice(-8)
-        .reverse()
-        .map((event) => ({
-            eventId: event.eventId,
-            turnId: event.turnId,
-            appliedAt: event.appliedAt || '',
-            storyTimeAdvanceMinutes: event.storyTimeAdvanceMinutes || 0,
-            changes: Array.isArray(event.changes) ? event.changes.map((change) => ({
-                emotionId: change.emotionId,
-                rootId: change.rootId || '',
-                label: change.label || character.emotions[change.emotionId]?.label || change.emotionId,
-                before: round(change.before || 0),
-                after: change.after === null ? null : round(change.after || 0),
-                delta: change.delta === null ? null : round(change.delta || 0),
-                cause: change.cause || '',
-                type: change.type || 'emotion',
-            })) : [],
-            desireChanges: Array.isArray(event.desireChanges) ? event.desireChanges.map((change) => ({
-                desireId: change.desireId,
-                label: change.label || character.desires[change.desireId]?.label || change.desireId,
-                field: change.field,
-                fieldLabel: change.field === 'urgency' ? '基础迫切' : DESIRE_LABELS.field[change.field] || change.field,
-                before: desireChangeValue(change, 'before'),
-                after: desireChangeValue(change, 'after'),
-                delta: change.delta === null || change.field === 'status' ? null : round(change.delta || 0),
-                cause: change.cause || '',
-                eventTypes: Array.isArray(change.eventTypes) ? [...change.eventTypes] : [],
-            })) : [],
-            emotionIds: Array.isArray(event.emotionIds) ? [...event.emotionIds] : [],
-            releaseIds: Array.isArray(event.releaseIds) ? [...event.releaseIds] : [],
-            desireIds: Array.isArray(event.desireIds) ? [...event.desireIds] : [],
-            stressDelta: event.stressDelta || 0,
-            fatigueDelta: event.fatigueDelta || 0,
-        }));
+    const characterEvents = state.eventLog.filter((event) => event.characterId === selectedId);
+    const eventRow = (event) => ({
+        eventId: event.eventId,
+        turnId: event.turnId,
+        appliedAt: event.appliedAt || '',
+        storyTimeAdvanceMinutes: event.storyTimeAdvanceMinutes || 0,
+        changes: Array.isArray(event.changes) ? event.changes.map((change) => ({
+            emotionId: change.emotionId,
+            rootId: change.rootId || '',
+            label: change.label || character.emotions[change.emotionId]?.label || change.emotionId,
+            before: round(change.before || 0),
+            after: change.after === null ? null : round(change.after || 0),
+            delta: change.delta === null ? null : round(change.delta || 0),
+            cause: change.cause || '',
+            type: change.type || 'emotion',
+        })) : [],
+        desireChanges: Array.isArray(event.desireChanges) ? event.desireChanges.map((change) => ({
+            desireId: change.desireId,
+            label: change.label || character.desires[change.desireId]?.label || change.desireId,
+            field: change.field,
+            fieldLabel: change.field === 'urgency' ? '基础迫切' : DESIRE_LABELS.field[change.field] || change.field,
+            before: desireChangeValue(change, 'before'),
+            after: desireChangeValue(change, 'after'),
+            delta: change.delta === null || change.field === 'status' ? null : round(change.delta || 0),
+            cause: change.cause || '',
+            eventTypes: Array.isArray(change.eventTypes) ? [...change.eventTypes] : [],
+        })) : [],
+        emotionIds: Array.isArray(event.emotionIds) ? [...event.emotionIds] : [],
+        releaseIds: Array.isArray(event.releaseIds) ? [...event.releaseIds] : [],
+        desireIds: Array.isArray(event.desireIds) ? [...event.desireIds] : [],
+        stressDelta: event.stressDelta || 0,
+        fatigueDelta: event.fatigueDelta || 0,
+    });
+    const recentEvents = characterEvents.slice(-8).reverse().map(eventRow);
+    const recentDesireEvents = characterEvents.filter((event) => event.desireChanges?.length || event.desireIds?.length)
+        .slice(-8).reverse().map(eventRow);
 
     return {
         characters,
@@ -170,6 +170,7 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
             desires,
             activeDesireCount: desires.filter((desire) => desire.status === 'active').length,
             recentEvents,
+            recentDesireEvents,
         },
     };
 }

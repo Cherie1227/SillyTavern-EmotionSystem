@@ -1,0 +1,127 @@
+/* Narrow layouts for management, connection settings and the request reader. */
+#emotion-system-floating-panel :is(#emotion-system-characters-page, #emotion-system-injection-page, #emotion-system-settings-page) {
+    min-width: 0;
+}
+#emotion-system-characters-page .emotion-system-roster-tools,
+#emotion-system-io-page .es-io-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+#emotion-system-characters-page .emotion-system-roster-tools {
+    grid-template-columns: minmax(120px, 2fr) repeat(2, minmax(0, 1fr));
+}
+#emotion-system-floating-panel :is(.es-io-filters, .emotion-system-roster-tools) > label,
+#emotion-system-io-page .es-io-picker {
+    display: grid;
+    min-width: 0;
+    gap: 5px;
+    color: var(--es-muted);
+    font-size: .82em;
+}
+#emotion-system-floating-panel :is(.es-io-filters, .es-io-picker, .emotion-system-roster-tools) :is(input, select) {
+    width: 100%;
+    min-width: 0;
+}
+#emotion-system-characters-page .emotion-system-roster-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name track" "values actions";
+    gap: 10px;
+    align-items: center;
+    padding: 12px;
+}
+#emotion-system-characters-page .emotion-system-roster-identity { grid-area: name; }
+#emotion-system-characters-page .emotion-system-tracking-toggle { grid-area: track; justify-self: end; }
+#emotion-system-characters-page .emotion-system-roster-values { grid-area: values; }
+#emotion-system-characters-page .es-roster-actions {
+    grid-area: actions;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: 4px;
+}
+#emotion-system-characters-page .es-roster-actions button {
+    flex: 0 1 auto;
+    min-height: 36px;
+    min-width: 42px;
+    padding: 4px 8px;
+}
+#emotion-system-floating-panel .es-settings-disclosure { display: block; }
+#emotion-system-floating-panel .es-settings-disclosure > summary {
+    display: list-item;
+    cursor: pointer;
+    color: var(--es-text);
+    font-weight: 600;
+    line-height: 1.55;
+    padding-block: 5px;
+}
+#emotion-system-floating-panel .es-settings-disclosure > summary::marker { color: var(--es-accent); }
+#emotion-system-floating-panel .es-settings-disclosure[open] > .es-settings-content {
+    display: grid;
+    gap: 12px;
+    padding-top: 12px;
+    min-width: 0;
+}
+#emotion-system-floating-panel .es-settings-disclosure:not([open]) > .es-settings-content { display: none; }
+#emotion-system-api-route {
+    display: block;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: end;
+    color: var(--es-muted);
+    font-size: .82em;
+}
+#emotion-system-api-route[data-state="success"] { color: var(--es-positive); }
+#emotion-system-api-route[data-state="error"] { color: var(--es-negative); }
+#emotion-system-io-page .es-io-detail,
+#emotion-system-io-page .es-io-document,
+#emotion-system-io-page .es-io-doc-body {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+#emotion-system-io-page :is(.es-io-detail, .es-io-doc-body, .es-io-error, .es-io-switch button)[hidden] { display: none; }
+#emotion-system-io-page .es-io-switch {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+#emotion-system-io-page .es-io-switch button {
+    border: 1px solid var(--es-line);
+    border-radius: 7px;
+    padding: 5px 10px;
+    min-height: 37px;
+    background: transparent;
+    color: var(--es-muted);
+    cursor: pointer;
+}
+#emotion-system-io-page .es-io-switch button[aria-expanded="true"] {
+    border-color: var(--es-accent);
+    background: var(--es-panel);
+    color: var(--es-accent);
+}
+#emotion-system-io-page .es-io-doc-body > button { justify-self: start; }
+#emotion-system-io-page .es-io-text {
+    width: 100%;
+    min-width: 0;
+    max-height: 45vh;
+    overflow: auto;
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overscroll-behavior: contain;
+}
+#emotion-system-io-page .es-io-text[data-empty="true"]::before { content: "内容为空"; color: var(--es-muted); }
+#emotion-system-io-page .es-io-error { border-left: 2px solid var(--es-negative); padding-inline-start: 10px; }
+#emotion-system-io-page .es-io-error h4 { color: var(--es-negative); margin-bottom: 5px; }
+#emotion-system-injection-config .emotion-system-injection-text { max-height: 43vh; overflow: auto; }
+@media (max-width: 540px) {
+    #emotion-system-characters-page .emotion-system-roster-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #emotion-system-characters-page .emotion-system-roster-tools > label:first-child { grid-column: 1/-1; }
+    #emotion-system-characters-page .emotion-system-roster-row {
+        grid-template-areas: "name track" "values values" "actions actions";
+        gap: 7px;
+    }
+    #emotion-system-characters-page .es-roster-actions { justify-content: start; }
+}

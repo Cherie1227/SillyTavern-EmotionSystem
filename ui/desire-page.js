@@ -1,0 +1,320 @@
+import { DESIRE_LABELS } from '../core/desire.js';
+import { round } from '../core/state.js';
+import { byId, make, text } from './elements.js';
+
+const node = (key) => byId('emotion-system-' + key);
+const timeLabels = { current: '当前目标', long: '长期目标', unspecified: '时程未定' };
+const opportunity = { available: '当前有机会', blocked: '机会受限' };
+const response = { acted: '已行动', restrained: '已主动克制', deferred: '已暂缓', unmet: '所求尚未达成' };
+const driveNames = { impulse: '即时欲求', sexualUrge: '当下性欲', attraction: '持续性吸引' };
+const explanatoryText = {
+    '执着': '这个目标对角色有多重要',
+    '基础迫切': '由期限、机会及剧情进展带来的急切程度',
+    '当前迫切': '计入当前情绪影响后的迫切程度',
+    '冲动': '此刻马上作出反应的倾向',
+    '受挫': '目标实际受到的阻碍',
+};
+
+function fold(key, title, meta, label, value, tone, prefs) {
+    const item = make('details', 'es-wants-item ' + tone);
+    item.dataset.wantKey = key;
+    item.open = prefs.open.has(key);
+    const summary = make('summary', 'es-wants-item-head');
+    const lead = make('span', 'es-wants-item-lead');
+    lead.append(make('strong', '', title), make('small', '', meta.filter(Boolean).join(' · ')));
+    const reading = make('span', 'es-wants-reading');
+    reading.append(make('small', '', label), make('b', '', String(round(value))));
+    summary.append(lead, reading);
+    const body = make('div', 'es-wants-item-body');
+    item.append(summary, body);
+    item.addEventListener('toggle', () => {
+        if (!item.isConnected) return;
+        if (item.open) prefs.open.add(key);
+        else prefs.open.delete(key);
+    });
+    return { item, body };
+}
+
+function scores(values) {
+    const grid = make('dl', 'es-wants-scores');
+    for (const [label, value, modifier] of values) {
+        const wrap = make('div', 'es-wants-score ' + (modifier || ''));
+        wrap.title = explanatoryText[label] || label;
+        wrap.append(make('dt', '', label), make('dd', '', String(round(value))));
+        const track = make('span', 'es-wants-score-track');
+        track.setAttribute('aria-hidden', 'true');
+        const fill = make('i');
+        fill.style.width = Math.min(100, Math.max(0, value)) + '%';
+        track.append(fill);
+        wrap.append(track);
+        grid.append(wrap);
+    }
+    return grid;
+}
+
+function addFacts(container, facts) {
+    const dl = make('dl', 'es-wants-facts');
+    for (const [label, value] of facts) {
+        if (!value) continue;
+        dl.append(make('dt', '', label), make('dd', '', value));
+    }
+    if (dl.childElementCount) container.append(dl);
+}
+
+function responseInfo(body, view, otherCause) {
+    if (view.rule === 'inactive') return;
+    const note = make('div', 'es-wants-response');
+    note.append(make('strong', '', view.ruleLabel));
+    if (view.ruleText) note.append(make('p', '', view.ruleText));
+    body.append(note);
+    addFacts(body, [
+        ['行动机会', opportunity[view.opportunity]],
+        ['本轮回应', response[view.response]],
+        ['回应依据', view.responseCause],
+        ['动机依据', view.cause !== view.responseCause && view.cause !== otherCause ? view.cause : ''],
+    ]);
+}
+
+function goalCard(goal, prefs) {
+    const active = goal.status === 'active';
+    const view = goal.motivation;
+    const { item, body } = fold('goal:' + goal.id, goal.label,
+        [goal.statusLabel, active && !['background', 'inactive'].includes(view.rule) && view.ruleLabel,
+            goal.target, ...goal.domainLabels], active ? '当前迫切' : '执着',
+        active ? goal.urgency : goal.strength, 'is-goal is-' + goal.status, prefs);
+    const tags = make('div', 'es-wants-tags');
+    for (const label of [goal.polarityLabel, goal.directionLabel, goal.horizonLabel,
+        goal.urgencyCue === 'fading' && goal.urgency > 0 && '迫切度回落中']) {
+        if (label) tags.append(make('span', '', label));
+    }
+    body.append(tags);
+    const values = [['执着', goal.strength]];
+    if (active) values.push(['基础迫切', view.baseUrgency], ['当前迫切', goal.urgency, 'is-hot'], ['冲动', view.impulse]);
+    values.push(['受挫', goal.frustration, 'is-frustration']);
+    body.append(scores(values));
+    responseInfo(body, view, goal.cause);
+    addFacts(body, [
+        ['动机根源', goal.rootId], ['满足条件', goal.successCriteria], ['最近结果', goal.lastOutcome],
+        ['最近原因', goal.cause !== goal.lastOutcome && goal.cause !== view.responseCause && goal.cause],
+    ]);
+    return item;
+}
+
+function jumpLink(label, onClick, goalRef) {
+    const button = make('button', 'es-wants-link', label);
+    button.type = 'button';
+    if (goalRef) button.dataset.goalRef = goalRef;
+    button.addEventListener('click', onClick);
+    return button;
+}
+
+function driveCard(drive, prefs, goToGoal) {
+    const view = drive.motivation;
+    const isAttraction = drive.kind === 'attraction';
+    const { item, body } = fold('drive:' + drive.id, drive.label, [
+        driveNames[drive.kind] !== drive.label && driveNames[drive.kind],
+        drive.target || (drive.kind === 'sexualUrge' && '未指向特定对象'),
+        drive.inferred && '情绪推算',
+    ], isAttraction ? '吸引强度' : '冲动', isAttraction ? drive.value : view.impulse,
+    isAttraction ? 'is-attraction' : 'is-drive', prefs);
+    if (!isAttraction && view.rule !== 'inactive') {
+        body.append(scores([['基础迫切', view.baseUrgency], ['当前迫切', view.urgency, 'is-hot'], ['冲动', view.impulse]]));
+        responseInfo(body, view, drive.cause);
+    }
+    addFacts(body, [
+        ['本条读数', !drive.inferred && !isAttraction ? String(drive.value) : ''],
+        ['起因', drive.cause !== view.responseCause && drive.cause],
+    ]);
+    if (drive.goalLabel) body.append(jumpLink('关联目标 · ' + drive.goalLabel, () => goToGoal(drive.goalRef), drive.goalRef));
+    return item;
+}
+
+function dateText(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN',
+        { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderHistory(selected) {
+    const events = selected.recentDesireEvents;
+    text('emotion-system-desire-history-count', events.length + ' 次结算');
+    const list = node('desire-event-list');
+    list.replaceChildren();
+    for (const event of events) {
+        const card = make('article', 'es-wants-event');
+        const floor = /^m(\d+)-/.exec(event.turnId || '');
+        const when = dateText(event.appliedAt);
+        const meta = [floor && '楼层 #' + floor[1], when && '现实结算 ' + when,
+            event.storyTimeAdvanceMinutes > 0 && '剧情推进 ' + event.storyTimeAdvanceMinutes + ' 分钟'];
+        card.append(make('h5', '', meta.filter(Boolean).join(' · ') || '较早的结算'));
+        for (const change of event.desireChanges) {
+            const line = make('div', 'es-wants-event-change');
+            const delta = Number.isFinite(change.delta) && change.delta !== 0 ? ' (' + (change.delta > 0 ? '+' : '') + change.delta + ')' : '';
+            line.append(make('b', '', change.label), make('p', '', `${change.fieldLabel}　${change.before} → ${change.after}${delta}`));
+            if (change.cause) line.append(make('small', '', change.cause));
+            card.append(line);
+        }
+        if (!event.desireChanges.length) {
+            const names = event.desireIds.map((id) => selected.desires.find((goal) => goal.id === id)?.label || id);
+            card.append(make('p', '', '涉及目标 · ' + names.join('、')));
+        }
+        list.append(card);
+    }
+    if (!events.length) list.append(make('p', 'es-wants-empty', '暂无欲望变化记录。'));
+}
+
+function statusMatches(goal, scope) {
+    if (scope === 'all') return true;
+    return scope === 'ongoing' ? ['active', 'dormant'].includes(goal.status) : goal.status === scope;
+}
+
+export function createDesirePage() {
+    const preferences = new Map();
+    let selected;
+    let goalCards = new Map();
+
+    function prefsFor(id) {
+        if (!preferences.has(id)) preferences.set(id, { period: 'all', domain: 'all', status: 'ongoing', open: new Set() });
+        return preferences.get(id);
+    }
+
+    function goToGoal(id) {
+        const goal = selected?.desires.find((row) => row.id === id);
+        if (!goal) return;
+        const prefs = prefsFor(selected.characterId);
+        const key = 'goal:' + id;
+        if (prefs.period !== 'all' && goal.horizon !== prefs.period) prefs.period = goal.horizon;
+        if (!statusMatches(goal, prefs.status)) prefs.status = goal.status;
+        if (prefs.domain !== 'all' && !goal.domains.includes(prefs.domain)) prefs.domain = 'all';
+        prefs.open.add(key);
+        render(selected);
+        const summary = goalCards.get(key)?.querySelector('summary');
+        summary?.focus({ preventScroll: true });
+        summary?.scrollIntoView?.({ block: 'nearest' });
+    }
+
+    function render(value) {
+        const list = node('desire-list');
+        if (!list) return;
+        selected = value;
+        if (!selected) {
+            text('emotion-system-desire-overview', '');
+            return;
+        }
+        const focused = document.activeElement;
+        const focusedKey = focused?.closest?.('[data-want-key]')?.dataset.wantKey;
+        const focusedLink = focused?.dataset?.goalRef;
+        const prefs = prefsFor(selected.characterId);
+        const { desires, impulses, intimateDrives } = selected;
+        const archived = desires.filter((goal) => ['satisfied', 'abandoned'].includes(goal.status)).length;
+        text('emotion-system-desire-overview', `${selected.characterName} · ${impulses.length + intimateDrives.filter((d) => d.kind === 'sexualUrge').length} 项即时欲求 · ${desires.length - archived} 项持续中的目标`);
+        text('emotion-system-impulse-count', impulses.length + ' 项');
+        node('impulse-card').hidden = !impulses.length;
+        node('impulse-list').replaceChildren(...impulses.map((drive) => driveCard(drive, prefs, goToGoal)));
+
+        const status = node('desire-filter');
+        status.value = prefs.status;
+        const domain = node('desire-domain');
+        const available = Object.entries(DESIRE_LABELS.domain).filter(([id]) => desires.some((goal) => goal.domains.includes(id)));
+        if (!available.some(([id]) => id === prefs.domain)) prefs.domain = 'all';
+        domain.replaceChildren(...[['all', '全部领域'], ...available].map(([id, label]) => {
+            const option = make('option', '', label);
+            option.value = id;
+            return option;
+        }));
+        domain.value = prefs.domain;
+        domain.disabled = !available.length;
+        const scoped = desires.filter((goal) => statusMatches(goal, prefs.status)
+            && (prefs.domain === 'all' || goal.domains.includes(prefs.domain)));
+        for (const button of node('desire-page').querySelectorAll('[data-desire-period]')) {
+            const period = button.dataset.desirePeriod;
+            button.setAttribute('aria-pressed', String(period === prefs.period));
+            const count = period === 'all' ? scoped.length : scoped.filter((goal) => goal.horizon === period).length;
+            button.title = `${period === 'all' ? '全部时程' : timeLabels[period]} · ${count} 项`;
+        }
+        const visible = scoped.filter((goal) => prefs.period === 'all' || goal.horizon === prefs.period);
+        text('emotion-system-desire-count', `${visible.length} / ${desires.length} 项`);
+        list.replaceChildren();
+        goalCards = new Map();
+        for (const [period, label] of Object.entries(timeLabels)) {
+            const rows = visible.filter((goal) => goal.horizon === period);
+            if (!rows.length) continue;
+            const group = make('section', 'es-wants-group is-' + period);
+            const heading = make('h5', 'es-wants-group-title', label);
+            heading.append(make('small', '', String(rows.length)));
+            group.append(heading);
+            for (const goal of rows) {
+                const card = goalCard(goal, prefs);
+                group.append(card);
+                goalCards.set(card.dataset.wantKey, card);
+            }
+            list.append(group);
+        }
+        if (!visible.length) {
+            const empty = make('div', 'es-wants-empty', desires.length ? '当前筛选下没有目标。' : '尚无已记录的目标。');
+            if (desires.length) empty.append(jumpLink('查看全部目标', () => {
+                Object.assign(prefs, { period: 'all', status: 'all', domain: 'all' });
+                render(selected);
+                status.focus();
+            }));
+            list.append(empty);
+        }
+        const intimacyGoals = desires.filter((goal) => goal.domains.includes('intimacy'));
+        const intimateSection = node('intimacy-card');
+        intimateSection.hidden = !intimateDrives.length && !intimacyGoals.length;
+        intimateSection.open = prefs.open.has('intimacy');
+        const counts = [
+            ...['sexualUrge', 'attraction'].map((kind) => {
+                const n = intimateDrives.filter((drive) => drive.kind === kind).length;
+                return n && `${n} 项${kind === 'attraction' ? '吸引' : '性欲'}`;
+            }), intimacyGoals.length && `${intimacyGoals.length} 项目标`,
+        ].filter(Boolean);
+        text('emotion-system-intimacy-count', counts.join(' · '));
+        const intimateList = node('intimacy-list');
+        intimateList.replaceChildren(...intimateDrives.map((drive) => driveCard(drive, prefs, goToGoal)));
+        for (const goal of intimacyGoals) {
+            intimateList.append(jumpLink(`${goal.statusLabel} · ${goal.label}`, () => goToGoal(goal.id), goal.id));
+        }
+        node('desire-history').open = prefs.open.has('history');
+        node('desire-help').open = prefs.open.has('help');
+        renderHistory(selected);
+        if (focusedKey || focusedLink) {
+            const card = [...node('desire-page').querySelectorAll('[data-want-key]')].find((row) => row.dataset.wantKey === focusedKey);
+            const scope = card || node('intimacy-list');
+            const link = focusedLink && [...scope.querySelectorAll('[data-goal-ref]')].find((button) => button.dataset.goalRef === focusedLink);
+            (link || card?.querySelector('summary'))?.focus({ preventScroll: true });
+        }
+    }
+
+    function bind() {
+        const page = node('desire-page');
+        if (!page) return;
+        const legend = node('desire-legend');
+        for (const [label, explanation] of Object.entries(explanatoryText)) {
+            legend.append(make('dt', '', label), make('dd', '', explanation));
+        }
+        page.querySelectorAll('[data-desire-period]').forEach((button) => button.addEventListener('click', () => {
+            if (!selected) return;
+            prefsFor(selected.characterId).period = button.dataset.desirePeriod;
+            render(selected);
+        }));
+        for (const [id, field] of [['desire-filter', 'status'], ['desire-domain', 'domain']]) {
+            node(id).addEventListener('change', (event) => {
+                if (!selected) return;
+                prefsFor(selected.characterId)[field] = event.target.value;
+                render(selected);
+            });
+        }
+        for (const [id, key] of [['intimacy-card', 'intimacy'], ['desire-history', 'history'], ['desire-help', 'help']]) {
+            node(id).addEventListener('toggle', (event) => {
+                if (!selected) return;
+                const prefs = prefsFor(selected.characterId);
+                if (event.target.open) prefs.open.add(key);
+                else prefs.open.delete(key);
+            });
+        }
+    }
+
+    return { render, bind, reset: () => { preferences.clear(); selected = null; goalCards.clear(); } };
+}
