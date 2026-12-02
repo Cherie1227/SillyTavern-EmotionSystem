@@ -52,3 +52,31 @@ test('聊天注入偏好和 NPC 类型经过清洗后保留', () => {
     const plan = buildInjectionPlan(cleaned, { availableCharacters: [{ characterId: 'A', characterName: '甲' }] });
     assert.ok(plan.availableCharacters.some((character) => character.characterId === 'npc:老板' && character.characterKind === 'npc'));
 });
+
+test('即时感受与持续情绪共用条数预算，吸引按方向和当前对话筛选', () => {
+    const state = {
+        processedTurns: ['first', 'later'],
+        characters: {
+            a: {
+                characterId: 'a', characterName: '甲',
+                emotions: { joy: { value: 30, cause: '收到了消息' } },
+                immediateEmotions: [{ emotionId: 'fear', rootId: 'sound', cause: '窗外响声', value: 65 }],
+                drives: [
+                    { kind: 'sexualUrge', value: 12, target: '', cause: '本轮明确感受', lastChangedTurn: 'first' },
+                    { kind: 'attraction', value: 80, target: '乙', cause: '早已确立', lastChangedTurn: 'first' },
+                ],
+            },
+        },
+    };
+    const options = { maxEmotions: 1, maxDesires: 1 };
+    const away = buildInjectionPlan(state, options);
+    assert.match(away.text, /即时感受.*恐惧 65/);
+    assert.match(away.text, /当下性欲 12/);
+    assert.doesNotMatch(away.text, /持续性吸引|持续情绪：喜悦/);
+    const together = buildInjectionPlan(state, { ...options, currentSpeakerNames: ['甲', '乙'] });
+    assert.match(together.text, /持续性吸引.*乙.*80/);
+    assert.doesNotMatch(together.text, /当下性欲 12/);
+    assert.equal(together.includedCharacters[0].includedDrives.length, 1);
+    assert.equal(together.includedCharacters[0].includedImmediateEmotions.length, 1);
+    assert.equal(together.includedCharacters[0].excludedEmotions[0].label, '喜悦');
+});

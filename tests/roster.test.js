@@ -31,6 +31,11 @@ test('名单物化为每聊天独立状态，零值角色也保存，用户默�
     assert.equal(user.profile, '医师');
     const repeated = synchronizeCharacterRoster(result.state, { candidates: cards, userPersona: { name: '旅人', description: '医师' } });
     assert.deepEqual(repeated.addedCharacterIds, []);
+    assert.equal(repeated.changed, false);
+    const updated = synchronizeCharacterRoster(result.state, { candidates: [{ ...cards[0], profile: '外向' }] });
+    assert.equal(updated.changed, true);
+    assert.equal(updated.state.revision, result.state.revision + 1);
+    assert.equal(updated.state.characters['A.png'].profile, '外向');
 });
 
 test('用户角色启用后刷新名单，不会被用户人设的默认值覆盖', () => {
