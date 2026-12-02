@@ -218,6 +218,14 @@ function runPersonality(characterId, current) {
         getState: getChatState, getPlayer: getPersonalityPlayer, chat: () => liveContext().chat || [],
         getEntry: (id) => getRoster().characters.find((entry) => entry.characterId === id),
         input: personalityInput,
+        worldInfoForTurn: (turnId) => {
+            const state = getChatState();
+            const snapshot = worldSnapshotForTurn(state, turnId);
+            const prefs = state.worldbookPreferences;
+            return { ...snapshot, entries: snapshot.entries.filter((row) =>
+                !row.disabled && (prefs.mode === 'follow' || prefs.books.includes(row.book))
+                && (row.sourceType !== 'anima-history' || prefs.animaHistory !== 'ignore')) };
+        },
         request: (messages, schema, metadata) => requestAppraisal(messages, getSettings(), schema, metadata),
         save: async (state) => {
             await saveChatState(state);

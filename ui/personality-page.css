@@ -60,7 +60,7 @@
     font-size: .88em;
 }
 
-#emotion-system-personality-page .es-persona-pair {
+#emotion-system-personality-page :is(.es-persona-pair, .es-persona-values) {
     display: grid;
     grid-template-columns: minmax(0, auto) 1fr minmax(0, auto) 1fr;
     align-items: baseline;
@@ -69,12 +69,12 @@
     font-size: .85em;
 }
 
-#emotion-system-personality-page .es-persona-pair dt {
+#emotion-system-personality-page :is(.es-persona-pair, .es-persona-values) dt {
     color: var(--es-muted);
     overflow-wrap: anywhere;
 }
 
-#emotion-system-personality-page .es-persona-pair dd {
+#emotion-system-personality-page :is(.es-persona-pair, .es-persona-values) dd {
     margin: 0;
     font-variant-numeric: tabular-nums;
 }
@@ -83,4 +83,84 @@
 #emotion-system-personality-page .es-persona-back:focus-visible {
     outline: 2px solid var(--es-accent);
     outline-offset: -2px;
+}
+
+#emotion-system-personality-page .es-persona-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: center;
+    margin-block: 8px;
+}
+
+#emotion-system-personality-page .es-persona-filter select {
+    flex: 1 1 13em;
+    min-width: 0;
+    max-width: 100%;
+}
+
+#emotion-system-personality-page .es-persona-filter label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--es-muted);
+    font-size: .85em;
+}
+
+#emotion-system-personality-page .es-persona-filter input {
+    margin: 0;
+    accent-color: var(--es-accent);
+}
+
+#emotion-system-personality-page [hidden] {
+    display: none !important;
+}
+
+.es-persona-group h5 {
+    margin: 12px 0 4px;
+    color: var(--es-accent);
+    font-size: .9em;
+}
+
+.es-persona-local {
+    margin: 8px 0;
+    padding: 4px 10px;
+    border-inline-start: 2px solid var(--es-relation);
+    border-radius: 4px;
+    background: var(--es-panel);
+}
+
+.es-persona-reading {
+    margin-block: 8px;
+}
+
+.es-persona-reading .emotion-system-card-note {
+    margin-block: 4px;
+}
+
+.es-persona-source {
+    margin: 6px 0;
+    border-inline-start: 2px solid var(--es-border);
+    padding-inline-start: 8px;
+}
+
+.es-persona-local,
+.es-persona-note-source,
+.es-persona-facet,
+.es-persona-reading {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#emotion-system-personality-notes-list .es-persona-entry + .es-persona-entry {
+    border-top: 1px solid var(--es-border);
+}
+
+#emotion-system-personality-notes-list .es-persona-entry-meta {
+    display: block;
+}
+
+.es-persona-reactions {
+    margin: 4px 0;
+    padding-inline-start: 1.3em;
 }

@@ -7,7 +7,7 @@
                 <h2 id="emotion-system-floating-title">角色状态面板</h2>
             </div>
         </div>
-        <span class="es-shell-version">v0.4.4</span>
+        <span class="es-shell-version">v0.5.0</span>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
     <div class="emotion-system-floating-body">
@@ -149,16 +149,24 @@
                     </div>
                     <div class="es-persona-legend"><span><i class="es-persona-open-dot"></i>初始</span><span><i class="es-persona-solid-dot"></i>当前</span><span id="emotion-system-personality-other-key" hidden><i class="es-persona-other-dot"></i><span>另一侧</span></span></div>
                     <div id="emotion-system-personality-chart" class="es-persona-chart" role="group" aria-label="选择人格维度"></div>
-                    <p id="emotion-system-personality-chart-note" class="emotion-system-card-note">点击维度查看侧面及原文。维度均值仅统计有依据的侧面。</p>
+                    <p id="emotion-system-personality-chart-note" class="emotion-system-card-note">点击图中维度可查看对应的四个侧面。</p>
                 </section>
                 <section class="emotion-system-card">
-                    <div class="emotion-system-card-heading"><h4 id="emotion-system-personality-domain-title" tabindex="-1">人格侧面</h4><button type="button" id="emotion-system-personality-back" class="es-persona-back">回到六维图</button></div>
+                    <div class="emotion-system-card-heading"><h4 id="emotion-system-personality-domain-title" tabindex="-1">人格侧面</h4><button type="button" id="emotion-system-personality-back" class="es-persona-back" hidden>回到六维图</button></div>
+                    <div class="es-persona-filter">
+                        <select id="emotion-system-personality-group" aria-label="人格字段类别"></select>
+                        <label><input id="emotion-system-personality-show-unknown" type="checkbox">显示未知字段</label>
+                    </div>
                     <div id="emotion-system-personality-facets" class="es-persona-facets"></div>
                 </section>
                 <details id="emotion-system-personality-dark" class="emotion-system-card" hidden>
                     <summary>阴暗倾向与依据</summary>
                     <div id="emotion-system-personality-dark-list" class="es-persona-facets"></div>
                 </details>
+                <section id="emotion-system-personality-notes" class="emotion-system-card" hidden>
+                    <div class="emotion-system-card-heading"><h4>原则、习惯与性格描述</h4></div>
+                    <div id="emotion-system-personality-notes-list"></div>
+                </section>
             </div>
         </section>
 

@@ -65,7 +65,7 @@ function makeVerifier(appraisal, options) {
             && !history.some((entry) => entry.includes(quote));
     }
 
-    function framedAsPast(quote, includeRecall = false) {
+    function framedAsPast(quote, includeRecall = false, extraPastFrame) {
         // A short excerpt may omit the explicit retrospective framing of the
         // sentence it came from. A later occurrence in a present scene is valid.
         let i = target.indexOf(quote);
@@ -81,7 +81,7 @@ function makeVerifier(appraisal, options) {
                 if (interruption.test(clauses[ci])) start = ci;
             }
             const local = clauses.slice(start).join('，');
-            if (currentFrame.test(local) || !(pastFrame.test(local) || (includeRecall && isMemoryReference(local)))) return false;
+            if (currentFrame.test(local) || !(pastFrame.test(local) || extraPastFrame?.test(local) || (includeRecall && isMemoryReference(local)))) return false;
             i = target.indexOf(quote, i + Math.max(1, quote.length));
         }
         return true;
@@ -111,7 +111,31 @@ function makeVerifier(appraisal, options) {
     function currentClock(quote) {
         return currentQuote(quote) && !isMemoryReference(quote) && !framedAsPast(quote, true);
     }
-    return { currentQuote, currentClock, verifiedFact };
+    return { currentQuote, currentClock, verifiedFact, framedAsPast };
+}
+
+// The scene anchor can distinguish an actual new opportunity even when the
+// character says the same words as on an earlier floor.
+export function createPersonalityEvidenceGate(options) {
+    const verifier = makeVerifier({}, options);
+    const target = text(options.targetText);
+    const reserved = new Set((options.reservedEvidenceIds || []).map(id => String(id).trim()).filter(Boolean));
+    const narratedPast = /(?:去年(?:那时|的那次|他|她|我)|上个月(?:他|她|我)|回顾|追述|复述|重述|旧事重提)|\b(?:last year|years earlier|retold|recounted)\b/iu;
+    return (row) => {
+        if (!row || row.current !== true) return false;
+        const evidenceId = text(row.eventId), type = row.sourceType;
+        const anchor = text(row.currentQuote), reaction = text(row.quote);
+        if (!anchor || !reaction || !target.includes(reaction) || !evidenceId || reserved.has(evidenceId)) return false;
+        if (verifier.framedAsPast(reaction, type === 'present', narratedPast) || onlyRecollects(reaction)) return false;
+        const fact = { type, evidenceId, anchorQuote: anchor, reactionQuote: reaction, connection: text(row.reason) };
+        if (verifier.verifiedFact(fact)) return true;
+        // A repeated utterance alone proves nothing; the same utterance can be
+        // backed by a distinct sentence locating a fresh current opportunity.
+        return type === 'present' && !containerId.test(evidenceId)
+            && anchor !== reaction && !reaction.includes(anchor) && !verifier.currentQuote(reaction)
+            && verifier.currentQuote(anchor) && !isMemoryReference(anchor) && !isMemoryReference(reaction)
+            && !verifier.framedAsPast(anchor, true, narratedPast);
+    };
 }
 
 function verifyCharacter(actor, verifier) {

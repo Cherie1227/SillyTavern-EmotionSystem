@@ -1,22 +1,11 @@
-// HEXACO facet names follow the HEXACO-PI-R scale descriptions. D themes are
-// tracked independently and never averaged into a personality or morality score.
-export const PERSONALITY_DOMAINS = Object.freeze({
-    H: '诚实－谦逊', E: '情绪性', X: '外向性', A: '宜人性', C: '尽责性', O: '经验开放性', D: '阴暗面',
-});
-const facetNames = {
-    H: { sincerity: '真诚', fairness: '公平', greedAvoidance: '淡泊名利', modesty: '谦逊' },
-    E: { fearfulness: '畏险', anxiety: '焦虑倾向', dependence: '情感依赖', sentimentality: '多情善感' },
-    X: { socialSelfEsteem: '社交自尊', socialBoldness: '社交胆量', sociability: '乐群', liveliness: '活力' },
-    A: { forgiveness: '宽恕', gentleness: '温和', flexibility: '通融', patience: '耐心' },
-    C: { organization: '条理', diligence: '勤勉', perfectionism: '求精', prudence: '审慎' },
-    O: { aestheticAppreciation: '审美欣赏', inquisitiveness: '求知', creativity: '创造性', unconventionality: '接纳非常规想法' },
-    D: { callousness: '漠视他人损失', deceitfulness: '工具性欺骗', entitlement: '特权感', sadism: '以他人痛苦为乐', vindictiveness: '报复倾向' },
-};
-export const PERSONALITY_FACETS = Object.freeze(Object.entries(facetNames)
-    .flatMap(([domain, facets]) => Object.entries(facets).map(([id, label]) => Object.freeze({ id, label, domain }))));
-const facetIds = new Set(PERSONALITY_FACETS.map(({ id }) => id));
+import { PERSONALITY_DOMAINS, PERSONALITY_FACETS, getPersonalityFacet } from './personality-catalog.js';
+import { developPersonality, noteStatuses } from './personality-development.js';
+import { createPersonalityEvidenceGate } from './evidence.js';
+
+export { PERSONALITY_DOMAINS, PERSONALITY_FACETS } from './personality-catalog.js';
 const scopes = ['general', 'situation', 'relationship'];
-const kinds = ['choice', 'shock', 'practice'];
+const legacyKinds = ['choice', 'shock', 'practice'];
+const observationKinds = ['observe', 'start', 'repeat', 'contrast', 'feeling', 'confirmation'];
 const audiences = ['shared', 'user', 'others', 'specific'];
 const unnamedTargets = new Set(['他', '她', '它', '他们', '她们', '对方', '别人', '外人', '旁人', '其他人', '他人',
     '所有人', '大家', '众人', '陌生人', '同事们', '某人', '某个角色', 'you', 'he', 'she', 'they', 'someone', 'others', 'people']);
@@ -29,34 +18,73 @@ function text(value) {
     return typeof value === 'string' ? value.trim() : '';
 }
 
-function readScope(row) {
-    if (row?.evidenceType !== 'personality' || !facetIds.has(row.facet)
-        || !audiences.includes(row.audience) || !scopes.includes(row.scope)) return null;
+function readContext(row) {
+    if (!row || !audiences.includes(row.audience) || !scopes.includes(row.scope)) return null;
     const scopeKey = row.scope === 'general' ? '' : text(row.scopeKey);
     if (row.scope !== 'general' && !scopeKey) return null;
-    return { facet: row.facet, scope: row.scope, scopeKey, audience: row.audience,
-        target: text(row.target), audienceKey: text(row.audienceKey), evidenceType: 'personality' };
+    const condition = text(row.condition) || (row.scope === 'situation' ? scopeKey : '');
+    return { audience: row.audience, audienceKey: text(row.audienceKey), target: text(row.target),
+        scope: row.scope, scopeKey, domain: text(row.domain), condition };
+}
+
+function readScope(row) {
+    const facet = getPersonalityFacet(row?.facet);
+    const context = readContext(row);
+    if (!context || !facet || row.evidenceType !== 'personality' || (facet.code === '44' && !context.domain)) return null;
+    const stabilityQuote = text(row.stabilityQuote);
+    const stability = stabilityQuote && ['local', 'general', 'core'].includes(row.stability) ? row.stability : 'unknown';
+    return { ...context, facet: facet.id, evidenceType: 'personality', stability, stabilityQuote,
+        mode: ['habit', 'skill'].includes(row.mode) ? row.mode : 'trait' };
 }
 
 function readBaseline(row) {
     const scope = readScope(row);
     const quote = text(row?.quote);
-    if (!scope || !quote || ![-2, -1, 0, 1, 2].includes(row.level)) return null;
-    return { ...scope, level: row.level, quote, source: text(row.source) };
+    if (!scope || !quote) return null;
+    const level = [-2, -1, 0, 1, 2].includes(row.level) ? row.level : null;
+    const direction = level === null ? ([-1, 1].includes(row.direction) ? row.direction : null) : Math.sign(level);
+    if (direction === null) return null;
+    return { ...scope, level, direction, quote, source: text(row.source) };
 }
 
 function readObservation(row) {
     const scope = readScope(row);
-    if (!scope || !kinds.includes(row.kind) || ![-1, 1].includes(row.direction)) return null;
-    if (row.kind !== 'shock' && row.voluntary !== true) return null;
+    const legacy = legacyKinds.includes(row?.kind);
+    if (!scope || (!legacy && !observationKinds.includes(row.kind))) return null;
+    const direction = [-1, 1].includes(row.direction) ? row.direction : 0;
+    if (legacy && (!direction || (row.kind !== 'shock' && row.voluntary !== true))) return null;
     const scene = text(row.scene), context = text(row.context), eventId = text(row.eventId);
     const quote = text(row.quote), reason = text(row.reason), turnId = text(row.turnId);
+    const currentQuote = text(row.currentQuote) || text(row.triggerQuote);
     if (!scene || !context || !eventId || !quote || !reason || !turnId) return null;
+    if (!legacy && (row.current !== true || !currentQuote)) return null;
     const storyMinutes = Number.isFinite(row.storyMinutes) && row.storyMinutes >= 0 ? row.storyMinutes : null;
-    const earliestMinute = Number.isFinite(row.earliestMinute) && row.earliestMinute >= 0
+    const earliestMinute = storyMinutes !== null && Number.isFinite(row.earliestMinute) && row.earliestMinute >= 0
         && row.earliestMinute <= storyMinutes ? row.earliestMinute : storyMinutes;
-    return { ...scope, earliestMinute, kind: row.kind, direction: row.direction, scene, context, eventId, quote, reason,
-        voluntary: row.voluntary === true, comparisonQuote: text(row.comparisonQuote), catalystId: text(row.catalystId), turnId, storyMinutes };
+    return { ...scope, earliestMinute, kind: row.kind, direction, scene, context, eventId, quote, reason,
+        voluntary: row.voluntary === true, comparisonQuote: text(row.comparisonQuote), catalystId: text(row.catalystId), turnId, storyMinutes,
+        ...(!legacy ? { current: true, currentQuote, sourceType: text(row.sourceType) || 'present', originId: text(row.originId) || text(row.rootId), topic: text(row.topic),
+            diagnostic: row.diagnostic === true, free: row.free === true, retention: row.retention === true,
+            interpersonal: row.interpersonal !== false } : {}) };
+}
+
+function readNote(row) {
+    const context = readContext(row);
+    if (!context || (row.evidenceType && row.evidenceType !== 'personality')
+        || !['principle', 'habit', 'description'].includes(row.type) || !text(row.meaning) || !text(row.quote)) return null;
+    const turnId = text(row.turnId);
+    const currentQuote = text(row.currentQuote) || text(row.triggerQuote);
+    if (turnId && (row.current !== true || !currentQuote || !text(row.eventId)
+        || !['observe', 'start', 'repeat', 'confirmation'].includes(row.kind))) return null;
+    const storyMinutes = Number.isFinite(row.storyMinutes) ? row.storyMinutes : null;
+    return { ...context, type: row.type, meaning: text(row.meaning), noteKey: text(row.noteKey) || text(row.meaning),
+        quote: text(row.quote), source: text(row.source), trigger: text(row.trigger), exception: text(row.exception),
+        reactions: Array.isArray(row.reactions) ? row.reactions.map(text).filter(Boolean) : [],
+        stability: ['general','core','local'].includes(row.stability) && text(row.stabilityQuote) ? row.stability : 'unknown',
+        stabilityQuote: text(row.stabilityQuote), turnId, kind: text(row.kind), eventId: text(row.eventId),
+        current: Boolean(turnId), currentQuote, sourceType: text(row.sourceType) || 'present', reason: text(row.reason), originId: text(row.originId), scene: text(row.scene), context: text(row.context), free: row.free === true,
+        retention: row.retention === true, storyMinutes,
+        earliestMinute: Number.isFinite(row.earliestMinute) ? row.earliestMinute : storyMinutes };
 }
 
 function rows(value, read) {
@@ -66,8 +94,8 @@ function rows(value, read) {
 export function readPersonality(raw) {
     return {
         cardKey: text(raw?.cardKey), playerKey: text(raw?.playerKey),
-        baselines: rows(raw?.baselines, readBaseline),
-        observations: rows(raw?.observations, readObservation),
+        baselines: rows(raw?.baselines, readBaseline), observations: rows(raw?.observations, readObservation),
+        notes: rows(raw?.notes, readNote),
     };
 }
 
@@ -83,6 +111,7 @@ function acceptAudience(row, source, isObservation) {
     if (isUser || unnamedTargets.has(row.target.toLowerCase())) return false;
     if (row.audience === 'specific') return Boolean(row.target);
     if (!isObservation) return !row.target && row.scope !== 'relationship';
+    if (row.interpersonal === false && !row.target && row.scope !== 'relationship') return true;
     return row.target && typeof source.bodyText === 'string' && source.bodyText.includes(row.target);
 }
 
@@ -98,33 +127,89 @@ function evidenceTime(raw, source) {
 
 // Replacing a card annotation checks the original field, not a prior summary
 // or chat prose. Narrative choices stay with the chat when a card is edited.
+function originalField(row, source) {
+    return source.profileFields && Object.keys(source.profileFields).length
+        ? (Object.hasOwn(source.profileFields, row.source) ? source.profileFields[row.source] : '')
+        : source.profileText;
+}
+
+function checkStability(row, original) {
+    if (row.stabilityQuote && !original.includes(row.stabilityQuote)) {
+        row.stability = 'unknown';
+        row.stabilityQuote = '';
+    }
+    return row;
+}
+
+function recordKey(row) {
+    // Named interlocutors are observations for the outside lens, not separate
+    // trait slots, unless the source expressly describes a particular person.
+    return JSON.stringify([row.audienceKey, row.audience, row.audience === 'specific' ? row.target : '',
+        row.condition, row.domain, row.scope === 'relationship' && row.audience !== 'user' ? row.scopeKey : '']);
+}
+
 export function applyPersonality(previous, report = {}, source = {}) {
     const model = readPersonality(previous);
     if (typeof source.playerKey === 'string') model.playerKey = text(source.playerKey);
+    const keyAudience = row => ({ ...row, audienceKey: row.audience === 'shared' ? '' : model.playerKey });
+    const groundedCard = row => {
+        const original = originalField(row, source);
+        if (typeof original !== 'string' || !original.includes(row.quote) || !acceptAudience(row, source, false)) return false;
+        checkStability(row, original);
+        return true;
+    };
     if (Array.isArray(report?.baselines)) {
+        const upgrade = source.isCatalogUpgrade === true && model.cardKey === text(source.previousCardKey);
+        const prior = model.baselines;
         model.cardKey = text(source.cardKey);
-        model.baselines = rows(report.baselines, readBaseline).filter((row) => {
-            const original = source.profileFields && Object.keys(source.profileFields).length
-                ? (Object.hasOwn(source.profileFields, row.source) ? source.profileFields[row.source] : '')
-                : source.profileText;
-            return typeof original === 'string' && original.includes(row.quote) && acceptAudience(row, source, false);
-        }).map((row) => ({ ...row, audienceKey: row.audience === 'shared' ? '' : model.playerKey }));
+        const incoming = rows(report.baselines, readBaseline).filter(groundedCard).map(keyAudience);
+        const slot = row => JSON.stringify([row.facet, recordKey(row)]);
+        const populated = new Set(incoming.map(slot));
+        const forOtherPlayer = row => row.audience !== 'shared' && row.audienceKey !== model.playerKey;
+        model.baselines = incoming.concat(prior.filter(row =>
+            (forOtherPlayer(row) && originalField(row, source)?.includes(row.quote))
+            || (upgrade && !populated.has(slot(row)) && groundedCard(row))));
+        const incomingNotes = Array.isArray(report.notes) ? report.notes.map(row => ({ ...row, turnId: '' })) : [];
+        model.notes = model.notes.filter(row => row.turnId || (forOtherPlayer(row) && originalField(row, source)?.includes(row.quote)))
+            .concat(rows(incomingNotes, readNote).filter(groundedCard).map(keyAudience));
     }
     const body = typeof source.bodyText === 'string' ? source.bodyText : '';
     if (!body || !Array.isArray(report?.observations)) return model;
-    const seenIds = new Set(model.observations.map((o) => JSON.stringify([o.facet, o.eventId])));
-    const seenQuotes = new Set(model.observations.map((o) => JSON.stringify([o.facet, o.quote])));
+    const isCurrent = createPersonalityEvidenceGate({ targetText: body,
+        backgroundTexts: source.backgroundTexts || [], reservedEvidenceIds: source.reservedEvidenceIds || [] });
+    const evidenceKey = row => JSON.stringify([row.facet, recordKey(row), row.eventId]);
+    const seen = new Map();
+    for (const row of model.observations) {
+        const key = evidenceKey(row);
+        if (!seen.has(key)) seen.set(key, new Set());
+        seen.get(key).add(row.diagnostic ? row.direction : 0);
+    }
     for (const raw of report.observations) {
-        const row = readObservation({ ...raw, turnId: source.turnId, ...evidenceTime(raw, source),
-            audienceKey: raw?.audience === 'shared' ? '' : model.playerKey });
+        const row = readObservation({ ...raw, turnId: source.turnId, ...evidenceTime(raw, source) });
         if (!row || !body.includes(row.quote) || !acceptAudience(row, source, true)) continue;
-        const eventKey = JSON.stringify([row.facet, row.eventId]);
-        const quoteKey = JSON.stringify([row.facet, row.quote]);
-        if (seenIds.has(eventKey) || seenQuotes.has(quoteKey)) continue;
-        if (!body.includes(row.comparisonQuote)) row.comparisonQuote = '';
-        seenIds.add(eventKey);
-        seenQuotes.add(quoteKey);
-        model.observations.push(row);
+        if (row.current && !isCurrent({ ...raw, currentQuote: row.currentQuote, sourceType: row.sourceType })) continue;
+        row.audienceKey = keyAudience(row).audienceKey;
+        const key = evidenceKey(row);
+        const signs = seen.get(key);
+        const sign = row.diagnostic ? row.direction : 0;
+        if (signs && (!sign || signs.has(sign))) continue;
+        const knownQuote = model.baselines.some(entry => entry.quote === row.comparisonQuote)
+            || model.observations.some(entry => entry.quote === row.comparisonQuote);
+        if (!body.includes(row.comparisonQuote) && !knownQuote) row.comparisonQuote = '';
+        if (signs) signs.add(sign);
+        else seen.set(key, new Set([sign]));
+        model.observations.push(checkStability(row, body));
+    }
+    const noteId = row => JSON.stringify([row.type, row.noteKey, recordKey(row), row.eventId]);
+    const seenNotes = new Set(model.notes.filter(row => row.turnId).map(noteId));
+    for (const raw of Array.isArray(report.notes) ? report.notes : []) {
+        const row = readNote({ ...raw, turnId: source.turnId, source: 'story', ...evidenceTime(raw, source) });
+        if (!row || !body.includes(row.quote) || !acceptAudience(row, source, true)
+            || !isCurrent({ ...raw, currentQuote: row.currentQuote, sourceType: row.sourceType })) continue;
+        row.audienceKey = keyAudience(row).audienceKey;
+        if (seenNotes.has(noteId(row))) continue;
+        seenNotes.add(noteId(row));
+        model.notes.push(checkStability(row, body));
     }
     return model;
 }
@@ -134,7 +219,10 @@ function baselineValue(baselines) {
     // Draft dialogue may illustrate a trait, but explicit character settings
     // take precedence. Conflicting same-priority directions remain uncertain.
     const best = Math.max(...baselines.map((row) => cardRank.get(row.source) ?? 2));
-    const levels = baselines.filter((row) => (cardRank.get(row.source) ?? 2) === best).map((row) => row.level);
+    const preferred = baselines.filter((row) => (cardRank.get(row.source) ?? 2) === best);
+    if (!preferred.every(row => row.direction === preferred[0].direction)) return null;
+    const levels = preferred.map(row => row.level).filter(Number.isInteger);
+    if (!levels.length) return null;
     if (!levels.every((level) => Math.sign(level) === Math.sign(levels[0]))) return null;
     return 50 + 20 * Math.sign(levels[0]) * Math.min(...levels.map(Math.abs));
 }
@@ -256,7 +344,7 @@ function contributes(row, audience) {
         || (audience === 'user' && row.scope === 'relationship'));
 }
 
-function facetView(facet, model, lens) {
+function legacyLens(facet, model, lens) {
     const visible = (row) => row.facet === facet.id && (row.audience === 'shared'
         || (row.audienceKey === model.playerKey && (row.audience === lens
             || (lens === 'others' && row.audience === 'specific'))));
@@ -302,6 +390,97 @@ function facetView(facet, model, lens) {
         baselineSource: scoped.baselineSource, baselineAudience, baselines, observations, local: [], changes: visibleChanges };
 }
 
+function baselineDirection(baselines) {
+    if (!baselines.length) return null;
+    const rank = Math.max(...baselines.map(row => cardRank.get(row.source) ?? 2));
+    const chosen = baselines.filter(row => (cardRank.get(row.source) ?? 2) === rank);
+    return chosen.every(row => row.direction === chosen[0].direction) ? chosen[0].direction : null;
+}
+
+function visible(row, playerKey, lens) {
+    return row.audience === 'shared' || (row.audienceKey === playerKey && (row.audience === lens
+        || (lens === 'others' && row.audience === 'specific')));
+}
+
+function qualified(row) {
+    return Boolean(row.condition || row.domain || row.audience === 'specific' || (row.scope === 'relationship' && row.audience !== 'user'));
+}
+
+function initialState(bases, legacy, fallback, owns) {
+    const source = bases.length || legacy.baseline !== null ? legacy : fallback || legacy;
+    const direction = source.current !== null ? Math.sign(source.current - 50)
+        : bases.length ? baselineDirection(bases) : source.direction ?? null;
+    const proven = bases.find(row => row.stability === 'core') || bases.find(row => row.stability !== 'unknown');
+    return { baseline: source.baseline, current: source.current, offset: source.offset ?? 0,
+        baselineSource: source.baselineSource === 'unknown' && direction !== null ? 'card' : source.baselineSource,
+        establishedQuote: source.establishedQuote || '', baselineDirection: source.baseline !== null
+            ? Math.sign(source.baseline - 50) : source.baselineDirection ?? direction,
+        direction, trend: source.trend ?? null, changes: [...(source.changes || [])], stability: proven?.stability || fallback?.stability || 'unknown',
+        stabilityQuote: proven?.stabilityQuote || fallback?.stabilityQuote || '', ownsReading: owns };
+}
+
+function facetView(facet, model, lens) {
+    const selected = row => row.facet === facet.id && visible(row, model.playerKey, lens);
+    const baselines = model.baselines.filter(selected), observations = model.observations.filter(selected);
+    const generalBaselines = baselines.filter(row => !qualified(row));
+    const generalEvents = observations.filter(row => !qualified(row));
+    // Previously saved rows were settled by the v0.4.4 algorithm. Preserve their
+    // recorded interpretation and continue the known value under the new rules.
+    const oldEvents = generalEvents.filter(row => legacyKinds.includes(row.kind));
+    const allLegacy = legacyLens(facet, { ...model, baselines: generalBaselines, observations: oldEvents }, lens);
+    const sharedBases = generalBaselines.filter(row => row.audience === 'shared');
+    const lensBases = generalBaselines.filter(row => row.audience === lens);
+    const sharedLegacy = stateForScope(sharedBases, oldEvents.filter(row => row.audience === 'shared'), 'shared');
+    const sharedStart = initialState(sharedBases, sharedLegacy, null, true);
+    const modeFor = (bases, events) => bases.find(row => row.mode !== 'trait')?.mode
+        || events.find(row => row.mode !== 'trait')?.mode || 'trait';
+    const modern = generalEvents.filter(row => !legacyKinds.includes(row.kind));
+    const playbackIndex = new Map(observations.map((row, i) => [row, i]));
+    const before = (list, stop) => stop ? list.filter(row => playbackIndex.get(row) < playbackIndex.get(stop)) : list;
+    const sharedEvents = modern.filter(row => row.audience === 'shared');
+    const sharedInfo = { audience: 'shared', domain: '', condition: '', mode: modeFor(sharedBases, sharedEvents) };
+    const sharedAt = stop => developPersonality(sharedStart, facet, sharedInfo, before(sharedEvents, stop));
+    const scopedEvents = modern.filter(row => row.audience === lens);
+    const lensInfo = { audience: lens, domain: '', condition: '', mode: modeFor(lensBases, scopedEvents) };
+    const lensSpecific = lensBases.length > 0 || allLegacy.changes.some(row => row.audience === lens)
+        || (allLegacy.baselineSource === 'story' && allLegacy.baselineAudience === lens);
+    const lensStart = initialState(lensBases.length ? lensBases : sharedBases, allLegacy, sharedStart, lensSpecific);
+    const lensAt = stop => {
+        const general = sharedAt(stop);
+        const specific = developPersonality(lensStart, facet, lensInfo, before(scopedEvents, stop), sharedAt);
+        if (specific.ownsReading) return specific;
+        return { ...general, stability: specific.stability === 'unknown' ? general.stability : specific.stability,
+            tier: specific.stability === 'unknown' ? general.tier : specific.tier };
+    };
+    const general = lensAt(null);
+    const groups = new Map();
+    const collect = (row, prop) => {
+        if (!qualified(row)) return;
+        const key = recordKey(row);
+        if (!groups.has(key)) groups.set(key, { head: row, baselines: [], observations: [] });
+        groups.get(key)[prop].push(row);
+    };
+    baselines.forEach(row => collect(row, 'baselines'));
+    observations.forEach(row => collect(row, 'observations'));
+    function localAt(group, stop) {
+        const { head, baselines: bases, observations: events } = group;
+        const info = { audience: head.audience, mode: modeFor(bases, events), condition: head.condition, domain: head.domain };
+        const sharedGroup = head.audience !== 'shared' && groups.get(recordKey({
+            ...head, audience: 'shared', audienceKey: '', target: '',
+        }));
+        const parentAt = sharedGroup ? end => localAt(sharedGroup, end) : head.audience === 'shared' ? sharedAt : lensAt;
+        const old = stateForScope(bases, [], head.audience);
+        const initial = initialState(bases, old, parentAt(stop), Boolean(bases.length));
+        const record = developPersonality(initial, facet, info, before(events, stop).filter(row => !legacyKinds.includes(row.kind)), parentAt);
+        return { ...record, ...info, target: head.target, scope: head.scope, scopeKey: head.scopeKey,
+            baselines: bases, observations: events };
+    }
+    const local = [...groups.values()].map(group => localAt(group, null));
+    return { ...facet, ...general, baselineAudience: lensBases.length || allLegacy.baselineAudience === lens
+        || scopedEvents.length && general.ownsReading && general.baselineSource === 'story' ? lens : 'shared',
+        baselines, observations, local };
+}
+
 export function getPersonalityView(raw, lens = 'others') {
     const model = readPersonality(raw);
     const audience = lens === 'user' ? 'user' : 'others';
@@ -313,5 +492,5 @@ export function getPersonalityView(raw, lens = 'others') {
             ? Math.round(known.reduce((sum, facet) => sum + facet[field], 0) / known.length * 10) / 10 : null;
         return { id, label, known: known.length, total: domainFacets.length, baseline: mean('baseline'), current: mean('current') };
     });
-    return { facets, domains, audience };
+    return { facets, domains, audience, notes: noteStatuses(model.notes.filter(row => visible(row, model.playerKey, audience)), recordKey) };
 }
