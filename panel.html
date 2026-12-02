@@ -22,19 +22,18 @@
         </div>
 
         <section id="emotion-system-panel-page" class="emotion-system-page" data-emotion-page="panel" role="tabpanel" aria-labelledby="emotion-system-tab-panel" hidden>
-            <div class="emotion-system-page-heading">
+            <div class="emotion-system-page-heading es-state-heading">
                 <div><h3>角色情绪</h3><p id="emotion-system-panel-summary">还没有角色记录。</p></div>
-                <div class="emotion-system-inline-buttons">
+                <div class="es-state-actions has-refresh">
+                    <select id="emotion-system-character-tabs" aria-label="选择查看情绪的角色"></select>
                     <button id="emotion-system-panel-refresh" class="menu_button" type="button">刷新</button>
                     <button id="emotion-system-panel-analyze" class="menu_button is-primary" type="button">分析最近正文</button>
                 </div>
             </div>
-            <label class="es-aff-character-choice" for="emotion-system-character-tabs">当前角色
-                <select id="emotion-system-character-tabs" aria-label="选择查看情绪的角色"></select>
-            </label>
             <div id="emotion-system-character-empty" class="emotion-system-empty">还没有角色记录。可在角色管理页同步来源或建立档案，再分析最近正文。</div>
 
             <div id="emotion-system-character-content" class="emotion-system-character-content" hidden>
+                <button id="es-aff-latest" type="button" class="es-change-link" aria-controls="es-aff-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <section class="es-aff-board" aria-label="情绪记录">
                     <div class="es-aff-toolbar">
                         <div class="es-aff-layers" role="group" aria-label="情绪时间层次">
@@ -87,13 +86,14 @@
         </section>
 
         <section id="emotion-system-relationship-page" class="emotion-system-page" data-emotion-page="relationship" role="tabpanel" aria-labelledby="emotion-system-tab-relationship" hidden>
-            <div class="emotion-system-page-heading">
+            <div class="emotion-system-page-heading es-state-heading">
                 <div><h3>对玩家的关系</h3><p id="emotion-system-rel-target"></p></div>
-                <div class="es-rel-actions"><select id="emotion-system-rel-character" aria-label="查看谁的关系"></select>
-                    <button id="emotion-system-rel-analyze" class="menu_button" type="button">分析关系</button></div>
+                <div class="es-state-actions"><select id="emotion-system-rel-character" aria-label="查看谁的关系"></select>
+                    <button id="emotion-system-rel-analyze" class="menu_button is-primary" type="button">分析关系</button></div>
             </div>
             <p id="emotion-system-rel-status" class="emotion-system-api-status" role="status"></p>
             <div id="emotion-system-rel-body" class="es-rel-body" hidden>
+                <button id="es-rel-latest" type="button" class="es-change-link" aria-controls="emotion-system-rel-fields" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <section id="emotion-system-rel-context" class="emotion-system-card" hidden><h4>最近结算的身份与阶段</h4><div id="emotion-system-rel-context-list"></div></section>
                 <section class="emotion-system-card"><div class="emotion-system-card-heading"><h4>关系分项 · 最近结算</h4><label class="es-rel-toggle"><input id="emotion-system-rel-unknown" type="checkbox">显示未知项</label></div>
                     <div id="emotion-system-rel-fields" class="es-rel-fields"></div>
@@ -104,19 +104,20 @@
         </section>
 
         <section id="emotion-system-desire-page" class="emotion-system-page" data-emotion-page="desire" role="tabpanel" aria-labelledby="emotion-system-tab-desire" hidden>
-            <div class="emotion-system-page-heading">
+            <div class="emotion-system-page-heading es-state-heading">
                 <div><h3>角色欲望</h3><p id="emotion-system-desire-overview"></p></div>
-                <div class="emotion-system-inline-buttons"><select id="emotion-system-desire-character" aria-label="查看谁的欲望"></select>
+                <div class="es-state-actions"><select id="emotion-system-desire-character" aria-label="查看谁的欲望"></select>
                     <button id="emotion-system-desire-analyze" class="menu_button is-primary" type="button">分析最近正文</button></div>
             </div>
             <div id="emotion-system-desire-empty" class="emotion-system-empty">当前聊天还没有角色。可在角色管理中同步来源或建立档案。</div>
             <div id="emotion-system-desire-content" class="es-wants" hidden>
+                <button id="es-wants-latest" type="button" class="es-change-link" aria-controls="emotion-system-desire-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <section id="emotion-system-impulse-card" class="es-wants-section es-wants-now" hidden>
                     <div class="es-wants-heading"><h4>当下冲动</h4><span id="emotion-system-impulse-count" class="es-wants-count"></span></div>
                     <div id="emotion-system-impulse-list" class="es-wants-list"></div>
                 </section>
                 <section class="es-wants-section es-wants-goals">
-                    <div class="es-wants-heading"><h4>持续目标</h4><span id="emotion-system-desire-count" class="es-wants-count"></span></div>
+                    <div class="es-wants-heading"><h4>持续目标</h4><span id="emotion-system-desire-count" class="es-wants-count" role="status"></span></div>
                     <div class="es-wants-periods" role="group" aria-label="筛选目标时程">
                         <button type="button" data-desire-period="all" aria-pressed="true">全部</button>
                         <button type="button" data-desire-period="current" aria-pressed="false">当前目标</button>
