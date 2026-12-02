@@ -76,8 +76,10 @@ export function addRollingStateBackup(metadata, rawState, options = {}) {
     const existing = Array.isArray(metadata[BACKUP_STORAGE_KEY])
         ? metadata[BACKUP_STORAGE_KEY].filter((entry) => isRecord(entry) && isRecord(entry.state))
         : [];
-    const fingerprint = JSON.stringify(backup.state);
-    if (existing.length && JSON.stringify(existing.at(-1).state) === fingerprint) return false;
+    // Debug-only writes still increment the chat revision. They must not evict
+    // restore points by filling all three slots with the same character state.
+    const lastState = existing.at(-1)?.state;
+    if (lastState && JSON.stringify({ ...lastState, revision: 0 }) === JSON.stringify({ ...backup.state, revision: 0 })) return false;
     metadata[BACKUP_STORAGE_KEY] = [...existing, backup].slice(-MAX_ROLLING_BACKUPS);
     return true;
 }

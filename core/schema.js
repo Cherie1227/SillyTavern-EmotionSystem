@@ -1,5 +1,5 @@
 import { APPRAISAL_FIELDS, EMOTION_BY_ID, EMOTION_IDS } from './constants.js';
-import { clamp } from './state.js';
+import { clamp, DESIRE_DOMAINS, DRIVE_KINDS, describeDrive, normalizeDesireDomains } from './state.js';
 import { DESIRE_DIRECTIONS, DESIRE_EVENT_TYPES, DESIRE_POLARITIES, DESIRE_ROOT_CATEGORIES, DESIRE_STATUSES } from './desire.js';
 
 const padSchema = {
@@ -34,16 +34,29 @@ const emotionUpdateSchema = {
     required: ['emotionId', 'S', 'R', 'cause', 'rootId', 'importantUnresolved'],
 };
 
+const immediateEmotionUpdateSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        emotionId: { type: 'string', enum: EMOTION_IDS },
+        rootId: { type: 'string' },
+        cause: { type: 'string' },
+        value: { type: 'number', minimum: 0, maximum: 100 },
+    },
+    required: ['emotionId', 'rootId', 'cause', 'value'],
+};
+
 const releaseUpdateSchema = {
     type: 'object',
     additionalProperties: false,
     properties: {
         emotionId: { type: 'string', enum: EMOTION_IDS },
+        rootId: { type: 'string' },
         Q: { type: 'number', minimum: 0, maximum: 100 },
         importantUnresolved: { type: 'boolean' },
         note: { type: 'string' },
     },
-    required: ['emotionId', 'Q', 'importantUnresolved', 'note'],
+    required: ['emotionId', 'rootId', 'Q', 'importantUnresolved', 'note'],
 };
 
 const desireUpdateSchema = {
@@ -62,6 +75,10 @@ const desireUpdateSchema = {
         target: { type: 'string' },
         rootId: { type: 'string', enum: DESIRE_ROOT_CATEGORIES },
         successCriteria: { type: 'string' },
+        observedOutcome: { type: 'string' },
+        domains: { type: 'array', items: { type: 'string', enum: DESIRE_DOMAINS } },
+        urgencyCue: { type: 'string', enum: ['ongoing', 'fading', 'unchanged'] },
+        deltaMode: { type: 'string', enum: ['relative', 'points'] },
         cause: { type: 'string' },
         polarity: { type: 'string', enum: DESIRE_POLARITIES },
         direction: { type: 'string', enum: DESIRE_DIRECTIONS },
@@ -79,8 +96,22 @@ const desireUpdateSchema = {
     },
     required: [
         'operation', 'desireId', 'eventTypes', 'label', 'target', 'rootId',
-        'successCriteria', 'cause', 'polarity', 'direction', 'status', 'delta',
+        'successCriteria', 'observedOutcome', 'cause', 'polarity', 'direction', 'status', 'delta', 'domains', 'urgencyCue', 'deltaMode',
     ],
+};
+
+const driveUpdateSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        kind: { type: 'string', enum: DRIVE_KINDS },
+        label: { type: 'string' },
+        target: { type: 'string' },
+        desireId: { type: 'string' },
+        delta: { type: 'number', minimum: -100, maximum: 100 },
+        cause: { type: 'string' },
+    },
+    required: ['kind', 'label', 'target', 'desireId', 'delta', 'cause'],
 };
 
 const characterUpdateSchema = {
@@ -96,8 +127,10 @@ const characterUpdateSchema = {
         stressDelta: { type: 'number', minimum: -100, maximum: 100 },
         fatigueDelta: { type: 'number', minimum: -100, maximum: 100 },
         emotionUpdates: { type: 'array', items: emotionUpdateSchema },
+        immediateEmotionUpdates: { type: 'array', items: immediateEmotionUpdateSchema },
         releaseUpdates: { type: 'array', items: releaseUpdateSchema },
         desireUpdates: { type: 'array', items: desireUpdateSchema },
+        driveUpdates: { type: 'array', items: driveUpdateSchema },
     },
     required: [
         'characterId',
@@ -109,8 +142,10 @@ const characterUpdateSchema = {
         'stressDelta',
         'fatigueDelta',
         'emotionUpdates',
+        'immediateEmotionUpdates',
         'releaseUpdates',
         'desireUpdates',
+        'driveUpdates',
     ],
 };
 
@@ -173,10 +208,19 @@ function normalizeEmotionUpdate(update) {
     };
 }
 
+function normalizeImmediateEmotion(update) {
+    if (!update || !Object.hasOwn(EMOTION_BY_ID, update.emotionId)) return null;
+    const rootId = text(update.rootId, '', 160).trim();
+    const cause = text(update.cause, '', 500).trim();
+    if (!rootId || !cause || !Number.isFinite(update.value)) return null;
+    return { emotionId: update.emotionId, rootId, cause, value: clamp(update.value, 0, 100) };
+}
+
 function normalizeReleaseUpdate(update) {
     if (!EMOTION_BY_ID[update?.emotionId]) return null;
     return {
         emotionId: update.emotionId,
+        rootId: text(update.rootId, '', 160).trim(),
         Q: clamp(update.Q ?? 0, 0, 100),
         importantUnresolved: bool(update.importantUnresolved),
         note: text(update.note, '', 500),
@@ -201,13 +245,25 @@ function normalizeDesireUpdate(update) {
         target: text(update.target, '', 160).trim(),
         rootId,
         successCriteria: text(update.successCriteria, '', 500).trim(),
+        ...(Object.hasOwn(update, 'observedOutcome') ? { observedOutcome: text(update.observedOutcome, '', 500).trim() } : {}),
         cause: text(update.cause, '', 500).trim(),
         polarity,
         direction,
         status,
+        domains: normalizeDesireDomains(update.domains),
+        urgencyCue: ['ongoing', 'fading'].includes(update.urgencyCue) ? update.urgencyCue : 'unchanged',
+        deltaMode: update.deltaMode === 'relative' ? 'relative' : 'points',
         delta: Object.fromEntries(['strength', 'urgency', 'frustration']
             .map((field) => [field, clamp(update.delta?.[field] ?? 0, -100, 100)])),
     };
+}
+
+function normalizeDriveUpdate(update) {
+    const drive = describeDrive(update);
+    if (!drive) return null;
+    const delta = clamp(update.delta, -100, 100);
+    if (!delta) return null;
+    return { ...drive, delta, desireId: text(update.desireId, '', 200).trim() };
 }
 
 export function normalizeCharacterName(value) {
@@ -316,11 +372,17 @@ export function normalizeAppraisal(input, options = {}) {
             emotionUpdates: (Array.isArray(character.emotionUpdates) ? character.emotionUpdates : [])
                 .map(normalizeEmotionUpdate)
                 .filter(Boolean),
+            immediateEmotionUpdates: (Array.isArray(character.immediateEmotionUpdates) ? character.immediateEmotionUpdates : [])
+                .map(normalizeImmediateEmotion)
+                .filter(Boolean),
             releaseUpdates: (Array.isArray(character.releaseUpdates) ? character.releaseUpdates : [])
                 .map(normalizeReleaseUpdate)
                 .filter(Boolean),
             desireUpdates: (Array.isArray(character.desireUpdates) ? character.desireUpdates : [])
                 .map(normalizeDesireUpdate)
+                .filter(Boolean),
+            driveUpdates: (Array.isArray(character.driveUpdates) ? character.driveUpdates : [])
+                .map(normalizeDriveUpdate)
                 .filter(Boolean),
         };
     });

@@ -21,6 +21,7 @@ export function createEmotionState(definition) {
         label: definition.label,
         value: 0,
         criticalType: definition.criticalType,
+        roots: [],
         rootId: '',
         cause: '',
         unresolvedFloor: 0,
@@ -28,6 +29,56 @@ export function createEmotionState(definition) {
         aftershock: false,
         lastEventId: '',
     };
+}
+
+// Combine independent causes without letting a collection of weak causes round up
+// to a pending release. A single cause retains the original intensity exactly.
+function combineRootValues(roots, field) {
+    if (roots.some((root) => root[field] >= 100)) return 100;
+    const remaining = roots.reduce((fraction, root) => fraction * (1 - root[field] / 100), 1);
+    return Math.min(99.99, round(100 * (1 - remaining)));
+}
+
+export function refreshEmotionSummary(emotion) {
+    emotion.value = combineRootValues(emotion.roots, 'value');
+    emotion.unresolvedFloor = combineRootValues(emotion.roots, 'unresolvedFloor');
+    emotion.pendingRelease = emotion.roots.some((root) => root.pendingRelease);
+    emotion.aftershock = emotion.roots.some((root) => root.aftershock);
+    const primary = emotion.roots.reduce((best, root) => !best || root.value > best.value ? root : best, null);
+    emotion.rootId = primary?.rootId || '';
+    emotion.cause = primary?.cause || '';
+    emotion.lastEventId = primary?.lastEventId || '';
+}
+
+function readEmotionRoot(raw, definition) {
+    const pendingRelease = definition.criticalType === 'release' && raw.pendingRelease === true;
+    const value = pendingRelease ? 100 : clamp(raw.value, 0, 100);
+    return {
+        rootId: String(raw.rootId || 'legacy:' + definition.id).trim().slice(0, 160),
+        cause: String(raw.cause || '').slice(0, 500),
+        value,
+        unresolvedFloor: clamp(raw.unresolvedFloor, 0, value),
+        pendingRelease,
+        aftershock: definition.criticalType === 'release' && Boolean(raw.aftershock),
+        lastEventId: String(raw.lastEventId || '').slice(0, 200),
+    };
+}
+
+export const DESIRE_DOMAINS = Object.freeze(['relationship', 'work', 'life', 'experience', 'intimacy']);
+export const DRIVE_KINDS = Object.freeze(['impulse', 'sexualUrge', 'attraction']);
+
+export function normalizeDesireDomains(value) {
+    return Array.isArray(value) ? [...new Set(value.filter((domain) => DESIRE_DOMAINS.includes(domain)))] : [];
+}
+
+export function describeDrive(raw) {
+    if (!raw || !DRIVE_KINDS.includes(raw.kind)) return null;
+    const clean = (text, limit) => String(text || '').normalize('NFKC').trim().replace(/\s+/gu, ' ').slice(0, limit);
+    const target = clean(raw.target, 160);
+    const cause = clean(raw.cause, 500);
+    const label = raw.kind === 'attraction' ? '持续性吸引' : raw.kind === 'sexualUrge' ? '当下性欲' : clean(raw.label, 200);
+    if (!label || !cause || (raw.kind === 'attraction' && !target)) return null;
+    return { kind: raw.kind, label, target, cause };
 }
 
 export function createDesireState(desireId, label = '') {
@@ -40,9 +91,12 @@ export function createDesireState(desireId, label = '') {
         direction: 'approach',
         strength: 0,
         urgency: 0,
+        urgencyCue: 'ongoing',
+        domains: [],
         frustration: 0,
         status: 'active',
         successCriteria: '',
+        lastOutcome: '',
         cause: '',
         createdTurn: null,
         lastChangedTurn: null,
@@ -62,7 +116,9 @@ export function createCharacterState(characterId, characterName = characterId, c
         stress: 0,
         fatigue: 0,
         emotions: {},
+        immediateEmotions: [],
         desires: {},
+        drives: [],
         processedEvents: [],
         lastChangedTurn: null,
     };
@@ -112,19 +168,35 @@ export function ensureCharacterState(raw, fallbackId = '') {
             const definition = EMOTION_BY_ID[id];
             if (!definition || !stored || typeof stored !== 'object') continue;
             const emotion = createEmotionState(definition);
-            emotion.value = clamp(stored.value ?? 0, 0, 100);
-            emotion.rootId = String(stored.rootId || '').slice(0, 160);
-            emotion.cause = String(stored.cause || '').slice(0, 500);
-            emotion.unresolvedFloor = clamp(stored.unresolvedFloor ?? 0, 0, 100);
-            emotion.pendingRelease = definition.criticalType === 'release' && Boolean(stored.pendingRelease);
-            emotion.aftershock = Boolean(stored.aftershock);
-            emotion.lastEventId = String(stored.lastEventId || '').slice(0, 160);
-            if (emotion.pendingRelease) emotion.value = 100;
+            // v0.2.0 stored one scalar and its last known cause. Keep it as one
+            // source so loading a previously accumulated state does not invent history.
+            const sources = Array.isArray(stored.roots) && stored.roots.length ? stored.roots : [stored];
+            const unique = new Map();
+            for (const source of sources) {
+                if (!source || typeof source !== 'object') continue;
+                const root = readEmotionRoot(source, definition);
+                if (root.value > 0) unique.set(root.rootId, root);
+            }
+            emotion.roots = [...unique.values()];
+            refreshEmotionSummary(emotion);
             base.emotions[id] = emotion;
         }
     }
+    if (Array.isArray(raw?.immediateEmotions)) {
+        const unique = new Map();
+        for (const item of raw.immediateEmotions) {
+            if (!item || !Object.hasOwn(EMOTION_BY_ID, item.emotionId)) continue;
+            const value = clamp(item.value, 0, 100);
+            const rootId = String(item.rootId || '').trim().slice(0, 160);
+            if (!rootId || !value) continue;
+            unique.set(JSON.stringify([item.emotionId, rootId]), {
+                emotionId: item.emotionId, rootId, value, cause: String(item.cause || '').trim().slice(0, 500),
+            });
+        }
+        base.immediateEmotions = [...unique.values()];
+    }
     if (raw?.desires && typeof raw.desires === 'object') {
-        for (const [id, stored] of Object.entries(raw.desires).slice(0, 100)) {
+        for (const [id, stored] of Object.entries(raw.desires)) {
             const label = String(stored?.label || '').trim().slice(0, 200);
             if (!label || !stored || typeof stored !== 'object') continue;
             if (!['constructive', 'destructive'].includes(stored.polarity)) continue;
@@ -137,8 +209,11 @@ export function ensureCharacterState(raw, fallbackId = '') {
             desire.strength = clamp(stored.strength ?? 0, 0, 100);
             desire.urgency = clamp(stored.urgency ?? 0, 0, 100);
             desire.frustration = clamp(stored.frustration ?? 0, 0, 100);
+            desire.urgencyCue = stored.urgencyCue === 'fading' ? 'fading' : 'ongoing';
+            desire.domains = normalizeDesireDomains(stored.domains);
             desire.status = ['active', 'dormant', 'satisfied', 'abandoned'].includes(stored.status) ? stored.status : 'active';
             desire.successCriteria = String(stored.successCriteria || '').trim().slice(0, 500);
+            desire.lastOutcome = String(stored.lastOutcome || '').trim().slice(0, 500);
             desire.cause = String(stored.cause || '').trim().slice(0, 500);
             desire.createdTurn = typeof stored.createdTurn === 'string' ? stored.createdTurn.slice(0, 200) : null;
             desire.lastChangedTurn = typeof stored.lastChangedTurn === 'string' ? stored.lastChangedTurn.slice(0, 200) : null;
@@ -147,6 +222,16 @@ export function ensureCharacterState(raw, fallbackId = '') {
                 desire.frustration = 0;
             }
             base.desires[desire.id] = desire;
+        }
+    }
+    if (Array.isArray(raw?.drives)) {
+        for (const stored of raw.drives) {
+            const drive = describeDrive(stored);
+            const value = clamp(stored?.value, 0, 100);
+            if (drive && value > 0) base.drives.push({
+                ...drive, value, lastChangedTurn: typeof stored.lastChangedTurn === 'string' ? stored.lastChangedTurn : null,
+                lastEventId: String(stored.lastEventId || '').slice(0, 200),
+            });
         }
     }
     return base;

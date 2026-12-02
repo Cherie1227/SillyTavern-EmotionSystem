@@ -81,9 +81,11 @@ export function synchronizeCharacterRoster(rawState, options = {}) {
     const state = ensureChatState(rawState);
     const roster = buildCharacterRoster({ ...options, state });
     const addedCharacterIds = [];
+    let changed = false;
     for (const entry of roster.characters) {
         const existing = state.characters[entry.characterId];
         const character = existing || createCharacterState(entry.characterId, entry.characterName, entry.characterKind);
+        const before = [character.characterName, character.profile, character.profileSource];
         if (!existing) {
             character.trackingEnabled = entry.trackingEnabled !== false;
             addedCharacterIds.push(entry.characterId);
@@ -93,10 +95,12 @@ export function synchronizeCharacterRoster(rawState, options = {}) {
             character.profile = entry.profile;
             character.profileSource = entry.profileSource || entry.characterKind;
         }
+        if (!existing || character.characterName !== before[0] || character.profile !== before[1]
+            || character.profileSource !== before[2]) changed = true;
         state.characters[entry.characterId] = character;
     }
-    if (addedCharacterIds.length) state.revision += 1;
-    return { state, roster, addedCharacterIds };
+    if (changed) state.revision += 1;
+    return { state, roster, addedCharacterIds, changed };
 }
 
 export function createWorldCharacter(state, entryId, worldInfoEntries = []) {
