@@ -1,17 +1,25 @@
-import { EMOTION_BY_ID, EMOTION_DEFINITIONS } from './constants.js';
+import { EMOTION_BY_ID, EMOTION_DEFINITIONS, LEGACY_EMOTION_DEFINITIONS } from './constants.js';
 import { emotionWeight } from './injection.js';
 import { ensureChatState, round } from './state.js';
+import { getMotivationView } from './motivation.js';
 import { DESIRE_LABELS } from './desire.js';
 
 const PAD_LABELS = Object.freeze({ P: '愉悦度', A: '唤醒度', D: '掌控感' });
+
+function desireChangeValue(change, key) {
+    const value = change[key];
+    if (change.field === 'status') return DESIRE_LABELS.status[value] || value || '新建';
+    if (change.delta === null) return value || '无';
+    return round(value || 0);
+}
 
 export function buildPanelModel(rawState, selectedCharacterId = '', options = {}) {
     const state = ensureChatState(rawState);
     const characters = Object.values(state.characters)
         .map((character) => {
-            const storedEmotions = Object.values(character.emotions);
+            const storedEmotions = Object.values(character.emotions).filter((emotion) => !EMOTION_BY_ID[emotion.id].legacy);
             const activeDesires = Object.values(character.desires).filter((desire) => desire.status === 'active');
-            const immediate = character.immediateEmotions || [];
+            const immediate = character.immediateEmotions.filter((emotion) => !EMOTION_BY_ID[emotion.emotionId].legacy);
             const drives = character.drives || [];
             return {
                 characterId: character.characterId,
@@ -19,16 +27,15 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
                 characterKind: character.characterKind,
                 profileSource: character.profileSource,
                 trackingEnabled: character.trackingEnabled,
-                activeCount: storedEmotions.filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length,
+                activeCount: storedEmotions.filter((emotion) => emotion.value > 0).length,
                 desireCount: activeDesires.length,
                 immediateCount: immediate.length + drives.filter((drive) => drive.kind !== 'attraction').length,
                 peak: Math.max(0, ...storedEmotions.map((emotion) => emotion.value),
                     ...immediate.map((emotion) => emotion.value), ...drives.map((drive) => drive.value),
-                    ...activeDesires.flatMap((desire) => [desire.urgency, desire.frustration])),
-                pendingRelease: storedEmotions.some((emotion) => emotion.pendingRelease),
+                    ...activeDesires.flatMap((desire) => [getMotivationView(character, desire, 'desire').urgency, desire.frustration])),
             };
         })
-        .sort((a, b) => Number(b.pendingRelease) - Number(a.pendingRelease) || b.peak - a.peak || a.characterName.localeCompare(b.characterName, 'zh-CN'));
+        .sort((a, b) => b.peak - a.peak || a.characterName.localeCompare(b.characterName, 'zh-CN'));
     const selectedId = characters.some((item) => item.characterId === selectedCharacterId)
         ? selectedCharacterId
         : characters[0]?.characterId || '';
@@ -36,52 +43,64 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
 
     const character = state.characters[selectedId];
     const showAll = options.showAll === true;
-    const emotions = EMOTION_DEFINITIONS.map((definition, index) => {
+    function emotionRow(definition, index) {
         const stored = character.emotions[definition.id];
         return {
             id: definition.id,
             label: definition.label,
             group: definition.group,
-            criticalType: definition.criticalType,
+            valence: definition.valence,
             value: round(stored?.value || 0),
             weight: emotionWeight(stored?.value || 0),
             cause: stored?.cause || '',
-            roots: (stored?.roots || []).filter((root) => root.value > 0 || root.pendingRelease),
+            roots: (stored?.roots || []).filter((root) => root.value > 0),
             unresolvedFloor: stored?.unresolvedFloor || 0,
-            pendingRelease: Boolean(stored?.pendingRelease),
             aftershock: Boolean(stored?.aftershock),
             catalogIndex: index,
         };
-    }).filter((emotion) => showAll || emotion.value > 0 || emotion.pendingRelease)
-        .sort((a, b) => Number(b.pendingRelease) - Number(a.pendingRelease) || b.value - a.value || a.catalogIndex - b.catalogIndex);
+    }
+    const emotions = EMOTION_DEFINITIONS.map(emotionRow).filter((emotion) => showAll || emotion.value > 0)
+        .sort((a, b) => b.value - a.value || a.catalogIndex - b.catalogIndex);
+    const legacyEmotions = LEGACY_EMOTION_DEFINITIONS.map(emotionRow).filter((emotion) => emotion.value > 0);
     const immediateEmotions = (character.immediateEmotions || [])
         .filter((emotion) => emotion.value > 0)
         .map((emotion) => ({ ...emotion, value: round(emotion.value), label: EMOTION_BY_ID[emotion.emotionId].label }))
         .sort((a, b) => b.value - a.value);
     const drives = (character.drives || []).filter((drive) => drive.value > 0)
-        .map((drive) => ({ ...drive, value: round(drive.value) })).sort((a, b) => b.value - a.value);
-    const desires = Object.values(character.desires).map((desire) => ({
-        id: desire.id,
-        label: desire.label,
-        target: desire.target,
-        rootId: desire.rootId,
-        domains: desire.domains || [],
-        domainLabels: (desire.domains || []).map((domain) => DESIRE_LABELS.domain[domain]),
-        polarity: desire.polarity,
-        polarityLabel: DESIRE_LABELS.polarity[desire.polarity],
-        direction: desire.direction,
-        directionLabel: DESIRE_LABELS.direction[desire.direction],
-        strength: round(desire.strength),
-        urgency: round(desire.urgency),
-        urgencyCue: desire.urgencyCue,
-        frustration: round(desire.frustration),
-        status: desire.status,
-        statusLabel: DESIRE_LABELS.status[desire.status],
-        successCriteria: desire.successCriteria,
-        lastOutcome: desire.lastOutcome || '',
-        cause: desire.cause,
-        lastChangedTurn: desire.lastChangedTurn,
-    })).sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active')
+        .map((drive) => ({
+            ...drive,
+            value: round(drive.value),
+            goalLabel: character.desires[drive.goalRef]?.label,
+            motivation: getMotivationView(character, drive, 'drive'),
+        })).sort((a, b) => b.value - a.value);
+    const desires = Object.values(character.desires).map((desire) => {
+        const motivation = getMotivationView(character, desire, 'desire');
+        return {
+            id: desire.id,
+            label: desire.label,
+            target: desire.target,
+            rootId: desire.rootId,
+            domains: desire.domains || [],
+            domainLabels: (desire.domains || []).map((domain) => DESIRE_LABELS.domain[domain]),
+            polarity: desire.polarity,
+            polarityLabel: DESIRE_LABELS.polarity[desire.polarity],
+            direction: desire.direction,
+            directionLabel: DESIRE_LABELS.direction[desire.direction],
+            strength: round(desire.strength),
+            horizon: desire.horizon,
+            horizonLabel: DESIRE_LABELS.horizon[desire.horizon],
+            urgency: round(motivation.urgency),
+            motivation,
+            urgencyCue: desire.urgencyCue,
+            frustration: round(desire.frustration),
+            status: desire.status,
+            statusLabel: DESIRE_LABELS.status[desire.status],
+            successCriteria: desire.successCriteria,
+            lastOutcome: desire.lastOutcome || '',
+            cause: desire.cause,
+            lastChangedTurn: desire.lastChangedTurn,
+        };
+    }).sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active')
         || Number(b.lastChangedTurn === character.lastChangedTurn) - Number(a.lastChangedTurn === character.lastChangedTurn)
         || Math.max(b.urgency, b.frustration) - Math.max(a.urgency, a.frustration)
         || b.strength - a.strength);
@@ -99,8 +118,8 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
                 rootId: change.rootId || '',
                 label: change.label || character.emotions[change.emotionId]?.label || change.emotionId,
                 before: round(change.before || 0),
-                after: round(change.after || 0),
-                delta: round(change.delta || 0),
+                after: change.after === null ? null : round(change.after || 0),
+                delta: change.delta === null ? null : round(change.delta || 0),
                 cause: change.cause || '',
                 type: change.type || 'emotion',
             })) : [],
@@ -108,10 +127,10 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
                 desireId: change.desireId,
                 label: change.label || character.desires[change.desireId]?.label || change.desireId,
                 field: change.field,
-                fieldLabel: DESIRE_LABELS.field[change.field] || change.field,
-                before: change.field === 'status' ? DESIRE_LABELS.status[change.before] || '新建' : round(change.before || 0),
-                after: change.field === 'status' ? DESIRE_LABELS.status[change.after] || change.after : round(change.after || 0),
-                delta: change.field === 'status' ? null : round(change.delta || 0),
+                fieldLabel: change.field === 'urgency' ? '基础迫切' : DESIRE_LABELS.field[change.field] || change.field,
+                before: desireChangeValue(change, 'before'),
+                after: desireChangeValue(change, 'after'),
+                delta: change.delta === null || change.field === 'status' ? null : round(change.delta || 0),
                 cause: change.cause || '',
                 eventTypes: Array.isArray(change.eventTypes) ? [...change.eventTypes] : [],
             })) : [],
@@ -142,10 +161,12 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
             fatigue: round(character.fatigue),
             energy: round(100 - character.fatigue),
             emotions,
-            immediateEmotions,
+            immediateEmotions: immediateEmotions.filter((emotion) => !EMOTION_BY_ID[emotion.emotionId].legacy),
+            legacyEmotions,
+            legacyImmediateEmotions: immediateEmotions.filter((emotion) => EMOTION_BY_ID[emotion.emotionId].legacy),
             impulses: drives.filter((drive) => drive.kind === 'impulse'),
             intimateDrives: drives.filter((drive) => drive.kind === 'sexualUrge' || drive.kind === 'attraction'),
-            activeEmotionCount: emotions.filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length,
+            activeEmotionCount: emotions.filter((emotion) => emotion.value > 0).length,
             desires,
             activeDesireCount: desires.filter((desire) => desire.status === 'active').length,
             recentEvents,

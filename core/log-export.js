@@ -76,12 +76,18 @@ function textReport(data) {
         for (const event of floor.settlements) {
             lines.push(`结算：${event.characterName}｜eventId ${event.eventId || '[旧记录未保存]'}｜现实结算 ${event.appliedAt}｜剧情推进 ${event.storyTimeAdvanceMinutes} 分钟`);
             for (const change of event.changes || []) {
+                if (change.after === null) {
+                    lines.push(`  ${change.label}｜起因已解决，旧即时读数已结束｜${change.cause || ''}`);
+                    continue;
+                }
                 const appraisal = change.type === 'emotion' ? `｜S ${change.S ?? 0}／R ${change.R ?? 0}` : '';
                 lines.push(`  ${change.label} ${change.before} → ${change.after}（${change.delta > 0 ? '+' : ''}${change.delta}）｜${change.type}${appraisal}｜${change.cause || ''}`);
             }
             for (const change of event.desireChanges || []) {
-                const delta = change.field === 'status' ? '' : `（${change.delta > 0 ? '+' : ''}${change.delta}）`;
-                lines.push(`  欲望｜${change.label}｜${change.field} ${change.before || '新建'} → ${change.after}${delta}｜${(change.eventTypes || []).join('／')}｜${change.cause || ''}`);
+                const delta = Number.isFinite(change.before) && Number.isFinite(change.after) && Number.isFinite(change.delta)
+                    ? `（${change.delta > 0 ? '+' : ''}${change.delta}）` : '';
+                const before = change.before === '' || change.before == null ? '新建' : change.before;
+                lines.push(`  欲望｜${change.label}｜${change.field} ${before} → ${change.after ?? '已结束'}${delta}｜${(change.eventTypes || []).join('／')}｜${change.cause || ''}`);
             }
             if (!(event.changes || []).length && !(event.desireChanges || []).length) {
                 const note = event.stressDelta || event.fatigueDelta ? '' : '｜无数值变化记录';

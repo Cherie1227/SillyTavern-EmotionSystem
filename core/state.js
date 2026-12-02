@@ -32,7 +32,7 @@ export function createEmotionState(definition) {
 }
 
 // Combine independent causes without letting a collection of weak causes round up
-// to a pending release. A single cause retains the original intensity exactly.
+// to full intensity. A single cause retains its original intensity.
 function combineRootValues(roots, field) {
     if (roots.some((root) => root[field] >= 100)) return 100;
     const remaining = roots.reduce((fraction, root) => fraction * (1 - root[field] / 100), 1);
@@ -42,7 +42,7 @@ function combineRootValues(roots, field) {
 export function refreshEmotionSummary(emotion) {
     emotion.value = combineRootValues(emotion.roots, 'value');
     emotion.unresolvedFloor = combineRootValues(emotion.roots, 'unresolvedFloor');
-    emotion.pendingRelease = emotion.roots.some((root) => root.pendingRelease);
+    emotion.pendingRelease = false;
     emotion.aftershock = emotion.roots.some((root) => root.aftershock);
     const primary = emotion.roots.reduce((best, root) => !best || root.value > best.value ? root : best, null);
     emotion.rootId = primary?.rootId || '';
@@ -51,20 +51,22 @@ export function refreshEmotionSummary(emotion) {
 }
 
 function readEmotionRoot(raw, definition) {
-    const pendingRelease = definition.criticalType === 'release' && raw.pendingRelease === true;
-    const value = pendingRelease ? 100 : clamp(raw.value, 0, 100);
+    // v0.3 could lock a saturated root. Keep its saved reading and let it settle normally.
+    const value = clamp(raw.value ?? (raw.pendingRelease === true ? 100 : 0), 0, 100);
     return {
         rootId: String(raw.rootId || 'legacy:' + definition.id).trim().slice(0, 160),
         cause: String(raw.cause || '').slice(0, 500),
         value,
         unresolvedFloor: clamp(raw.unresolvedFloor, 0, value),
-        pendingRelease,
-        aftershock: definition.criticalType === 'release' && Boolean(raw.aftershock),
+        pendingRelease: false,
+        aftershock: Boolean(raw.aftershock),
         lastEventId: String(raw.lastEventId || '').slice(0, 200),
     };
 }
 
 export const DESIRE_DOMAINS = Object.freeze(['relationship', 'work', 'life', 'experience', 'intimacy']);
+export const DESIRE_HORIZONS = Object.freeze(['current', 'long', 'unspecified']);
+export const DESIRE_POLARITIES = Object.freeze(['constructive', 'destructive', 'neutral', 'undetermined']);
 export const DRIVE_KINDS = Object.freeze(['impulse', 'sexualUrge', 'attraction']);
 
 export function normalizeDesireDomains(value) {
@@ -76,9 +78,54 @@ export function describeDrive(raw) {
     const clean = (text, limit) => String(text || '').normalize('NFKC').trim().replace(/\s+/gu, ' ').slice(0, limit);
     const target = clean(raw.target, 160);
     const cause = clean(raw.cause, 500);
-    const label = raw.kind === 'attraction' ? '持续性吸引' : raw.kind === 'sexualUrge' ? '当下性欲' : clean(raw.label, 200);
+    const label = raw.kind === 'attraction' ? '持续性吸引' : clean(raw.label, 200) || (raw.kind === 'sexualUrge' ? '当下性欲' : '');
     if (!label || !cause || (raw.kind === 'attraction' && !target)) return null;
     return { kind: raw.kind, label, target, cause };
+}
+
+// Drive IDs survive label edits and a later link to a goal. Old rows acquire
+// the same deterministic ID their v0.3 change logs already used.
+export function driveKey(drive) {
+    const label = drive.kind === 'sexualUrge' ? '当下性欲' : drive.label;
+    const parts = [drive.kind, drive.goalRef ? '' : label, drive.target].map((value) => String(value || '').toLocaleLowerCase('en-US'));
+    if (drive.goalRef) parts.push(drive.goalRef);
+    return JSON.stringify(parts);
+}
+
+export function stableHash(text) {
+    let hash = 2166136261;
+    for (let index = 0; index < text.length; index += 1) {
+        hash ^= text.charCodeAt(index);
+        hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+}
+
+export function getDriveId(drive) {
+    return String(drive.id || `drive:${stableHash(driveKey(drive))}`).slice(0, 200);
+}
+
+export function readMotivation(raw = {}) {
+    const text = (value, limit = 200) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+    const sources = new Map();
+    for (const row of (Array.isArray(raw?.sources) ? raw.sources : [])) {
+        if (!Object.hasOwn(EMOTION_BY_ID, row?.emotionId) || !text(row.rootId, 160)
+            || ![0.5, 1].includes(row.relevance)) continue;
+        const rootId = text(row.rootId, 160);
+        sources.set(JSON.stringify([row.emotionId, rootId]), {
+            emotionId: row.emotionId, rootId, relevance: row.relevance, readiness: clamp(row.readiness, 0, 1),
+            channel: row.channel === 'immediate' ? 'immediate' : 'persistent',
+        });
+    }
+    return {
+        sources: [...sources.values()].slice(-12),
+        response: ['acted', 'restrained', 'deferred', 'unmet'].includes(raw?.response) ? raw.response : 'none',
+        opportunity: ['available', 'blocked'].includes(raw?.opportunity) ? raw.opportunity : 'unknown',
+        cause: text(raw?.cause, 500), responseCause: text(raw?.responseCause, 500),
+        lastOutcomeEvidence: text(raw?.lastOutcomeEvidence), lastActionEvidence: text(raw?.lastActionEvidence),
+        lastTurnId: text(raw?.lastTurnId), evidenceIds: stringArray(raw?.evidenceIds, 64).map((id) => id.slice(0, 800)),
+        observedZero: raw?.observedZero === true, observationTurn: text(raw?.observationTurn),
+    };
 }
 
 export function createDesireState(desireId, label = '') {
@@ -87,7 +134,8 @@ export function createDesireState(desireId, label = '') {
         label,
         target: '',
         rootId: '',
-        polarity: 'constructive',
+        polarity: 'undetermined',
+        horizon: 'unspecified',
         direction: 'approach',
         strength: 0,
         urgency: 0,
@@ -120,6 +168,8 @@ export function createCharacterState(characterId, characterName = characterId, c
         desires: {},
         drives: [],
         processedEvents: [],
+        processedDesireEvidence: [],
+        processedEmotionEvidence: [],
         lastChangedTurn: null,
     };
 }
@@ -161,12 +211,15 @@ export function ensureCharacterState(raw, fallbackId = '') {
     base.stress = clamp(raw?.stress ?? 0, 0, 100);
     base.fatigue = clamp(raw?.fatigue ?? 0, 0, 100);
     base.processedEvents = stringArray(raw?.processedEvents, 300);
+    base.processedDesireEvidence = stringArray(raw?.processedDesireEvidence, 600);
+    base.processedEmotionEvidence = stringArray(raw?.processedEmotionEvidence, 600);
     base.lastChangedTurn = typeof raw?.lastChangedTurn === 'string' ? raw.lastChangedTurn : null;
 
     if (raw?.emotions && typeof raw.emotions === 'object') {
         for (const [id, stored] of Object.entries(raw.emotions)) {
+            if (!Object.hasOwn(EMOTION_BY_ID, id)) continue;
             const definition = EMOTION_BY_ID[id];
-            if (!definition || !stored || typeof stored !== 'object') continue;
+            if (!stored || typeof stored !== 'object') continue;
             const emotion = createEmotionState(definition);
             // v0.2.0 stored one scalar and its last known cause. Keep it as one
             // source so loading a previously accumulated state does not invent history.
@@ -185,7 +238,7 @@ export function ensureCharacterState(raw, fallbackId = '') {
     if (Array.isArray(raw?.immediateEmotions)) {
         const unique = new Map();
         for (const item of raw.immediateEmotions) {
-            if (!item || !Object.hasOwn(EMOTION_BY_ID, item.emotionId)) continue;
+            if (!item || item.needsReassessment === true || !Object.hasOwn(EMOTION_BY_ID, item.emotionId)) continue;
             const value = clamp(item.value, 0, 100);
             const rootId = String(item.rootId || '').trim().slice(0, 160);
             if (!rootId || !value) continue;
@@ -199,12 +252,13 @@ export function ensureCharacterState(raw, fallbackId = '') {
         for (const [id, stored] of Object.entries(raw.desires)) {
             const label = String(stored?.label || '').trim().slice(0, 200);
             if (!label || !stored || typeof stored !== 'object') continue;
-            if (!['constructive', 'destructive'].includes(stored.polarity)) continue;
             if (!['approach', 'avoidance'].includes(stored.direction)) continue;
             const desire = createDesireState(String(stored.id || id).slice(0, 200), label);
             desire.target = String(stored.target || '').trim().slice(0, 160);
             desire.rootId = String(stored.rootId || '').trim().slice(0, 160);
-            desire.polarity = stored.polarity;
+            if (DESIRE_POLARITIES.includes(stored.polarity)) desire.polarity = stored.polarity;
+            if (DESIRE_HORIZONS.includes(stored.horizon)) desire.horizon = stored.horizon;
+            if (stored.motivation) desire.motivation = readMotivation(stored.motivation);
             desire.direction = stored.direction;
             desire.strength = clamp(stored.strength ?? 0, 0, 100);
             desire.urgency = clamp(stored.urgency ?? 0, 0, 100);
@@ -228,8 +282,14 @@ export function ensureCharacterState(raw, fallbackId = '') {
         for (const stored of raw.drives) {
             const drive = describeDrive(stored);
             const value = clamp(stored?.value, 0, 100);
-            if (drive && value > 0) base.drives.push({
-                ...drive, value, lastChangedTurn: typeof stored.lastChangedTurn === 'string' ? stored.lastChangedTurn : null,
+            if (drive && (value > 0 || (stored.inferred && stored.motivation?.sources?.length))) base.drives.push({
+                ...drive, value, id: getDriveId(stored),
+                ...(stored.inferred === true ? { inferred: true } : {}),
+                ...(Number.isFinite(stored.lastSalience) ? { lastSalience: clamp(stored.lastSalience, 0, 100) } : {}),
+                goalRef: drive.kind !== 'attraction' && Object.hasOwn(base.desires, stored.goalRef) ? stored.goalRef : '',
+                createdTurn: typeof stored.createdTurn === 'string' ? stored.createdTurn : null,
+                ...(stored.motivation ? { motivation: readMotivation(stored.motivation) } : {}),
+                lastChangedTurn: typeof stored.lastChangedTurn === 'string' ? stored.lastChangedTurn : null,
                 lastEventId: String(stored.lastEventId || '').slice(0, 200),
             });
         }

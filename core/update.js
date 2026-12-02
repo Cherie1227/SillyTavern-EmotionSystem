@@ -1,54 +1,69 @@
 import { DEFAULT_SETTINGS, EMOTION_BANDS, EMOTION_BY_ID } from './constants.js';
 import { clamp, clone, createCharacterState, createEmotionState, ensureChatState, refreshEmotionSummary, round } from './state.js';
+import { applyMotivationUpdates } from './motivation.js';
 import { applyDesireUpdates, decayDesireState } from './desire.js';
+import { normalizeEmotionUpdate, normalizeImmediateEmotion, normalizeReleaseUpdate } from './schema.js';
 
 export function getEmotionBand(value) {
     const normalized = clamp(value, 0, 100);
-    return EMOTION_BANDS.find((band) => normalized <= band.max) || EMOTION_BANDS.at(-1);
+    return EMOTION_BANDS.find((band) => band.exclusive ? normalized < band.max : normalized <= band.max) || EMOTION_BANDS.at(-1);
 }
 
 export function stimulate(value, stimulus, aftershockMultiplier = 1) {
     const current = clamp(value, 0, 100);
     if (current >= 100) return 100;
-    return round(clamp(current + clamp(stimulus, 0, 100) * getEmotionBand(current).growth * aftershockMultiplier, 0, 100));
+    return round(clamp(current + clamp(stimulus, 0, 100) * getEmotionBand(current).growth * aftershockMultiplier, 0, 100), 10);
 }
 
 export function repair(value, repairValue) {
     const current = clamp(value, 0, 100);
-    return round(clamp(current - clamp(repairValue, 0, 100) * getEmotionBand(current).repair, 0, 100));
+    return round(clamp(current - clamp(repairValue, 0, 100) * getEmotionBand(current).repair, 0, 100), 10);
 }
 
 export function decayEmotion(value, minutes, floor = 0) {
-    const current = clamp(value, 0, 100);
+    let current = clamp(value, 0, 100);
     const resolvedFloor = clamp(floor, 0, current);
-    const elapsed = Math.max(0, Number(minutes) || 0);
-    if (!elapsed || current <= resolvedFloor) return round(current);
-    const halfLife = getEmotionBand(current).halfLifeMinutes;
-    return round(resolvedFloor + (current - resolvedFloor) * 2 ** (-elapsed / halfLife));
+    let remaining = Math.max(0, Number(minutes) || 0);
+    if (!remaining || current <= resolvedFloor) return current;
+    // Carry unused story time into the next band, as if the same interval
+    // had been narrated across several messages.
+    for (let i = EMOTION_BANDS.indexOf(getEmotionBand(current)); i >= 0; i--) {
+        const halfLife = EMOTION_BANDS[i].halfLifeMinutes;
+        const lower = Math.max(resolvedFloor, EMOTION_BANDS[i - 1]?.max || 0);
+        const untilBoundary = lower === resolvedFloor ? Infinity
+            : halfLife * Math.log2((current - resolvedFloor) / (lower - resolvedFloor));
+        if (remaining <= untilBoundary) {
+            const residual = (current - resolvedFloor) * 2 ** (-remaining / halfLife);
+            return residual < 0.005 ? resolvedFloor : resolvedFloor + residual;
+        }
+        current = lower;
+        remaining -= untilBoundary;
+    }
+    return resolvedFloor;
 }
 
 export function decayPad(pad, minutes, halfLifeMinutes = DEFAULT_SETTINGS.padHalfLifeMinutes) {
     const elapsed = Math.max(0, Number(minutes) || 0);
-    if (!elapsed) return { P: round(pad.P), A: round(pad.A), D: round(pad.D) };
     const safeHalfLife = Math.max(1, Number(halfLifeMinutes) || DEFAULT_SETTINGS.padHalfLifeMinutes);
     const factor = 2 ** (-elapsed / safeHalfLife);
     return {
-        P: round(clamp(pad.P, -1, 1) * factor),
-        A: round(clamp(pad.A, -1, 1) * factor),
-        D: round(clamp(pad.D, -1, 1) * factor),
+        P: clamp(pad.P, -1, 1) * factor,
+        A: clamp(pad.A, -1, 1) * factor,
+        D: clamp(pad.D, -1, 1) * factor,
     };
 }
 
-export function settleRelease(resolution, importantUnresolved) {
+export function settleRelease(resolution, importantUnresolved, currentValue = 100) {
     const Q = clamp(resolution, 0, 100);
+    const current = clamp(currentValue, 0, 100);
     if (Q >= 100) return { value: 0, floor: 0, aftershock: false };
-    const floor = importantUnresolved ? 20 : 0;
-    const value = round(Math.max(floor, 60 - 0.6 * Q));
-    return { value, floor, aftershock: value > 0 };
+    const floor = importantUnresolved ? Math.min(20, current) : 0;
+    const value = Math.max(floor, round(current * (1 - Q / 100), 10));
+    return { value, floor, aftershock: Q > 0 && value > 0 };
 }
 
 function applyDelta(target, key, delta, min, max) {
-    target[key] = round(clamp(target[key] + (Number(delta) || 0), min, max));
+    if (Number(delta)) target[key] = round(clamp(target[key] + Number(delta), min, max), 10);
 }
 
 const IMMEDIATE_HALF_LIFE_MINUTES = 30;
@@ -56,7 +71,7 @@ const IMMEDIATE_HALF_LIFE_MINUTES = 30;
 function recordChange(changes, emotionId, root, type, before, cause, extra = {}) {
     changes.push({
         type, emotionId, label: EMOTION_BY_ID[emotionId].label, rootId: root.rootId,
-        before, after: round(root.value), delta: round(root.value - before), cause, ...extra,
+        before: round(before), after: round(root.value), delta: round(root.value - before), cause, ...extra,
     });
 }
 
@@ -78,10 +93,10 @@ function advanceEmotionTime(character, minutes, sceneTransition, options, change
     for (const emotion of Object.values(character.emotions)) {
         for (const root of emotion.roots) {
             root.aftershock = false;
-            if (!minutes || root.pendingRelease) continue;
+            if (!minutes) continue;
             const before = root.value;
             root.value = decayEmotion(before, minutes, root.unresolvedFloor);
-            if (before !== root.value) recordChange(changes, emotion.id, root, 'decay', before, `剧情时间推进 ${minutes} 分钟`);
+            if (round(before) !== round(root.value)) recordChange(changes, emotion.id, root, 'decay', before, `剧情时间推进 ${minutes} 分钟`);
         }
         emotion.roots = emotion.roots.filter((root) => root.value > 0);
         refreshEmotionSummary(emotion);
@@ -89,81 +104,99 @@ function advanceEmotionTime(character, minutes, sceneTransition, options, change
 }
 
 function applyImmediateReactions(character, updates, changes) {
-    for (const item of updates || []) {
-        if (!item?.rootId || !item.cause || !Object.hasOwn(EMOTION_BY_ID, item.emotionId) || !Number.isFinite(item.value)) continue;
+    const assessed = new Map();
+    for (const raw of updates || []) {
+        const item = normalizeImmediateEmotion(raw);
+        if (!item) continue;
         const existing = character.immediateEmotions.find((reaction) => reaction.emotionId === item.emotionId && reaction.rootId === item.rootId);
-        const before = existing?.value || 0;
-        const value = clamp(item.value, 0, 100);
+        if (EMOTION_BY_ID[item.emotionId].legacy && !existing
+            && !character.emotions[item.emotionId]?.roots.some((root) => root.rootId === item.rootId)
+            && !changes.some((change) => change.rootResolved && change.emotionId === item.emotionId && change.rootId === item.rootId)) continue;
+        assessed.set(JSON.stringify([item.emotionId, item.rootId]), item);
+        const before = existing?.value ?? 0;
+        const value = item.value;
         if (!existing && !value) continue;
         const reaction = existing || { emotionId: item.emotionId, rootId: item.rootId };
         Object.assign(reaction, { value, cause: item.cause });
         if (!existing) character.immediateEmotions.push(reaction);
-        if (value !== before) recordChange(changes, item.emotionId, reaction, 'immediate', round(before), item.cause);
+        if (value !== before) recordChange(changes, item.emotionId, reaction, 'immediate', before, item.cause);
     }
-    character.immediateEmotions = character.immediateEmotions.filter((item) => item.value > 0);
+    const resolved = new Map(changes.filter((entry) => entry.rootResolved)
+        .map((entry) => [JSON.stringify([entry.emotionId, entry.rootId]), entry]));
+    character.immediateEmotions = character.immediateEmotions.filter((reaction) => {
+        if (!reaction.value) return false;
+        const key = JSON.stringify([reaction.emotionId, reaction.rootId]);
+        if (assessed.has(key) || !resolved.has(key)) return true;
+        // The earlier observation expired. Only an explicit report measures a residual.
+        const { emotionId, rootId, cause, label } = resolved.get(key);
+        changes.push({ type: 'immediate-expired', emotionId, label, rootId, before: round(reaction.value), after: null, delta: null, cause });
+        return false;
+    });
+    return [...assessed.values()];
 }
 
-function applyReleases(character, updates, eventId, changes) {
+function applyReleases(character, updates, eventId, newEvent, processed, changes) {
     if (!updates?.length) return;
-    const originallyPending = new Map();
-    for (const release of updates) {
+    // Legacy callers could omit a root only if it was unambiguous before this batch.
+    const originalRoots = new Map();
+    for (const raw of updates) {
+        const release = normalizeReleaseUpdate(raw);
+        if (!release?.note || !(release.Q > 0) || (!newEvent && !release.evidenceId)) continue;
         const emotion = character.emotions[release.emotionId];
-        if (!emotion?.pendingRelease) continue;
-        if (!originallyPending.has(emotion.id)) {
-            originallyPending.set(emotion.id, emotion.roots.filter((item) => item.pendingRelease));
-        }
-        const pending = originallyPending.get(emotion.id);
-        const root = release.rootId
-            ? pending.find((item) => item.rootId === release.rootId)
-            : pending.length === 1 ? pending[0] : null;
-        if (!root?.pendingRelease) continue;
-
+        if (!emotion?.roots?.length) continue;
+        if (!originalRoots.has(emotion.id)) originalRoots.set(emotion.id, emotion.roots.slice());
+        const roots = originalRoots.get(emotion.id);
+        const root = release.rootId ? roots.find((item) => item.rootId === release.rootId)
+            : roots.length === 1 ? roots[0] : null;
+        if (!root || root.value <= 0) continue;
+        const evidenceId = release.evidenceId || eventId;
+        const key = JSON.stringify([emotion.id, root.rootId, evidenceId]);
+        if (processed.has(key) || root.lastEventId === evidenceId) continue;
+        processed.add(key);
         const before = root.value;
-        const settled = settleRelease(release.Q, release.importantUnresolved);
+        const settled = settleRelease(release.Q, release.importantUnresolved, before);
         Object.assign(root, {
             value: settled.value, unresolvedFloor: settled.floor, aftershock: settled.aftershock,
-            pendingRelease: false, lastEventId: eventId,
+            lastEventId: evidenceId, cause: release.note,
         });
-        if (release.note) root.cause = release.note;
-        recordChange(changes, emotion.id, root, 'release', before, release.note || '处理临界释放', { Q: release.Q });
+        recordChange(changes, emotion.id, root, 'release', before, release.note, {
+            Q: release.Q, evidenceId, rootResolved: release.Q >= 100,
+        });
         emotion.roots = emotion.roots.filter((item) => item.value > 0);
         refreshEmotionSummary(emotion);
     }
 }
 
-function applyPersistentEmotions(character, updates, eventId, changes, aftershockMultiplier) {
-    const processed = new Set();
-    for (const item of updates || []) {
-        const definition = Object.hasOwn(EMOTION_BY_ID, item?.emotionId) && EMOTION_BY_ID[item.emotionId];
-        if (!definition) continue;
+function applyPersistentEmotions(character, updates, eventId, newEvent, processed, changes, aftershockMultiplier) {
+    for (const raw of updates || []) {
+        const item = normalizeEmotionUpdate(raw);
+        if (!item || (!item.S && !item.R) || (!newEvent && !item.evidenceId)) continue;
+        const definition = EMOTION_BY_ID[item.emotionId];
         const emotion = character.emotions[item.emotionId] || createEmotionState(definition);
         // Callers predating root IDs may address an unambiguous cause only.
         if (!item.rootId && emotion.roots.length > 1) continue;
         const rootId = String(item.rootId || emotion.roots[0]?.rootId || 'legacy:' + item.emotionId).trim();
-        const key = JSON.stringify([item.emotionId, rootId]);
-        if (!rootId || processed.has(key)) continue;
-        processed.add(key);
-
         let root = emotion.roots.find((entry) => entry.rootId === rootId);
+        const evidenceId = item.evidenceId || eventId;
+        const key = JSON.stringify([item.emotionId, rootId, evidenceId]);
+        if (!rootId || processed.has(key) || root?.lastEventId === evidenceId || (definition.legacy && !root)) continue;
         if (!root) {
             if (!(item.S > 0)) continue;
             root = { rootId, value: 0, unresolvedFloor: 0, pendingRelease: false, aftershock: false, cause: '' };
             emotion.roots.push(root);
         }
-        if (root.pendingRelease) continue;
+        processed.add(key);
         const before = root.value;
         const afterStimulus = stimulate(before, item.S, root.aftershock ? aftershockMultiplier : 1);
         const afterRepair = repair(afterStimulus, item.R);
-        root.unresolvedFloor = item.importantUnresolved ? 20 : 0;
+        root.unresolvedFloor = item.importantUnresolved ? Math.min(20, afterStimulus) : 0;
         root.value = before === 0 && afterRepair === 0 ? 0 : Math.max(afterRepair, root.unresolvedFloor);
-        root.lastEventId = eventId;
+        root.lastEventId = evidenceId;
         if (item.cause) root.cause = item.cause;
-        if (root.value >= 100 && definition.criticalType === 'release') {
-            root.pendingRelease = true;
-            root.aftershock = false;
-        }
         if (item.S || item.R || before !== root.value) {
-            recordChange(changes, definition.id, root, 'emotion', before, root.cause, { S: item.S || 0, R: item.R || 0 });
+            recordChange(changes, definition.id, root, 'emotion', before, root.cause, {
+                S: item.S || 0, R: item.R || 0, evidenceId, rootResolved: before > 0 && root.value === 0 && item.R > 0,
+            });
         }
         emotion.roots = emotion.roots.filter((entry) => entry.value > 0);
         refreshEmotionSummary(emotion);
@@ -214,24 +247,30 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             character.characterName = update.characterName || character.characterName;
             character.characterKind = ['npc', 'user'].includes(update.characterKind) ? update.characterKind : 'card';
             if (!existing && character.characterKind === 'npc') character.profileSource = 'narrative';
-            applyReleases(character, update.releaseUpdates, eventId, changes);
             for (const axis of ['P', 'A', 'D']) applyDelta(character.pad, axis, update.padDelta?.[axis], -1, 1);
             applyDelta(character, 'stress', update.stressDelta, 0, 100);
             applyDelta(character, 'fatigue', update.fatigueDelta, 0, 100);
-            applyPersistentEmotions(character, update.emotionUpdates, eventId, changes, settings.aftershockMultiplier);
             character.processedEvents.push(eventId);
             character.processedEvents = character.processedEvents.slice(-300);
         }
+        const processed = new Set(character.processedEmotionEvidence);
+        applyReleases(character, update?.releaseUpdates, eventId, newEvent, processed, changes);
+        applyPersistentEmotions(character, update?.emotionUpdates, eventId, newEvent, processed, changes, settings.aftershockMultiplier);
+        character.processedEmotionEvidence = [...processed].slice(-600);
 
         // A new message can rekindle an immediate reaction to a previously settled event.
-        const fastUpdates = update?.immediateEmotionUpdates || [];
-        applyImmediateReactions(character, fastUpdates, changes);
+        const fastUpdates = applyImmediateReactions(character, update?.immediateEmotionUpdates, changes);
         const driveUpdates = newEvent ? update.driveUpdates || [] : (update?.driveUpdates || [])
-            .filter((entry) => entry.kind !== 'attraction' && !entry.desireId);
-        const desireResult = applyDesireUpdates(character, newEvent ? update.desireUpdates : [], {
+            .filter((entry) => entry && (entry.kind !== 'attraction' || entry.evidenceId));
+        const desireUpdates = newEvent ? update.desireUpdates : (update?.desireUpdates || []).filter((entry) => entry?.evidenceId);
+        const desireResult = applyDesireUpdates(character, desireUpdates, {
             turnId, eventId, driveUpdates, allowGoalDriveUpdates: newEvent,
+            motivationUpdates: update?.motivationUpdates || [], immediateUpdates: fastUpdates,
         });
-        desireChanges.push(...desireResult.changes);
+        const motivationChanges = applyMotivationUpdates(character, update?.motivationUpdates || [], {
+            turnId, eventId, sceneTransition: appraisal.sceneTransition, immediateUpdates: fastUpdates,
+        });
+        desireChanges.push(...desireResult.changes, ...motivationChanges);
 
         const changed = JSON.stringify(character) !== before;
         if (changed) {
@@ -239,13 +278,17 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             next.characters[characterId] = character;
             changedCharacterIds.push(characterId);
         }
-        if (newEvent || (changed && (fastUpdates.length || driveUpdates.length))) appliedCharacterIds.push(characterId);
+        const emotionIds = [...new Set(changes.filter((change) => change.type === 'emotion').map((change) => change.emotionId))];
+        const releaseIds = [...new Set(changes.filter((change) => change.type === 'release').map((change) => change.emotionId))];
+        if (newEvent || (changed && (emotionIds.length || releaseIds.length || fastUpdates.length || driveUpdates.length || desireResult.desireIds.length || motivationChanges.length))) {
+            appliedCharacterIds.push(characterId);
+        }
         if (!changed) continue;
         logEntries.push({
             turnId, eventId, characterId, characterName: character.characterName,
             storyTimeAdvanceMinutes: minutes,
-            emotionIds: newEvent ? (update.emotionUpdates || []).map((item) => item.emotionId) : [],
-            releaseIds: newEvent ? (update.releaseUpdates || []).map((item) => item.emotionId) : [],
+            emotionIds,
+            releaseIds,
             desireIds: desireResult.desireIds, desireChanges, changes,
             padDelta: newEvent ? clone(update.padDelta) : { P: 0, A: 0, D: 0 },
             stressDelta: newEvent ? update.stressDelta : 0,

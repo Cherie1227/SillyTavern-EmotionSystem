@@ -1,5 +1,5 @@
 import { APPRAISAL_FIELDS, EMOTION_BY_ID, EMOTION_IDS } from './constants.js';
-import { clamp, DESIRE_DOMAINS, DRIVE_KINDS, describeDrive, normalizeDesireDomains } from './state.js';
+import { clamp, DESIRE_DOMAINS, DESIRE_HORIZONS, DRIVE_KINDS, describeDrive, normalizeDesireDomains } from './state.js';
 import { DESIRE_DIRECTIONS, DESIRE_EVENT_TYPES, DESIRE_POLARITIES, DESIRE_ROOT_CATEGORIES, DESIRE_STATUSES } from './desire.js';
 
 const padSchema = {
@@ -29,9 +29,10 @@ const emotionUpdateSchema = {
         R: { type: 'number', minimum: 0, maximum: 100 },
         cause: { type: 'string' },
         rootId: { type: 'string' },
+        evidenceId: { type: 'string' },
         importantUnresolved: { type: 'boolean' },
     },
-    required: ['emotionId', 'S', 'R', 'cause', 'rootId', 'importantUnresolved'],
+    required: ['emotionId', 'S', 'R', 'cause', 'rootId', 'evidenceId', 'importantUnresolved'],
 };
 
 const immediateEmotionUpdateSchema = {
@@ -52,11 +53,12 @@ const releaseUpdateSchema = {
     properties: {
         emotionId: { type: 'string', enum: EMOTION_IDS },
         rootId: { type: 'string' },
+        evidenceId: { type: 'string' },
         Q: { type: 'number', minimum: 0, maximum: 100 },
         importantUnresolved: { type: 'boolean' },
         note: { type: 'string' },
     },
-    required: ['emotionId', 'rootId', 'Q', 'importantUnresolved', 'note'],
+    required: ['emotionId', 'rootId', 'evidenceId', 'Q', 'importantUnresolved', 'note'],
 };
 
 const desireUpdateSchema = {
@@ -64,12 +66,12 @@ const desireUpdateSchema = {
     additionalProperties: false,
     properties: {
         operation: { type: 'string', enum: ['create', 'update'] },
+        evidenceId: { type: 'string' },
         desireId: { type: 'string' },
         eventTypes: {
             type: 'array',
             items: { type: 'string', enum: DESIRE_EVENT_TYPES },
             minItems: 1,
-            uniqueItems: true,
         },
         label: { type: 'string' },
         target: { type: 'string' },
@@ -81,6 +83,7 @@ const desireUpdateSchema = {
         deltaMode: { type: 'string', enum: ['relative', 'points'] },
         cause: { type: 'string' },
         polarity: { type: 'string', enum: DESIRE_POLARITIES },
+        horizon: { type: 'string', enum: DESIRE_HORIZONS },
         direction: { type: 'string', enum: DESIRE_DIRECTIONS },
         status: { type: 'string', enum: DESIRE_STATUSES },
         delta: {
@@ -95,8 +98,8 @@ const desireUpdateSchema = {
         },
     },
     required: [
-        'operation', 'desireId', 'eventTypes', 'label', 'target', 'rootId',
-        'successCriteria', 'observedOutcome', 'cause', 'polarity', 'direction', 'status', 'delta', 'domains', 'urgencyCue', 'deltaMode',
+        'operation', 'evidenceId', 'desireId', 'eventTypes', 'label', 'target', 'rootId',
+        'successCriteria', 'observedOutcome', 'cause', 'polarity', 'horizon', 'direction', 'status', 'delta', 'domains', 'urgencyCue', 'deltaMode',
     ],
 };
 
@@ -105,13 +108,40 @@ const driveUpdateSchema = {
     additionalProperties: false,
     properties: {
         kind: { type: 'string', enum: DRIVE_KINDS },
+        evidenceId: { type: 'string' },
+        origin: { type: 'string', enum: ['observed', 'inferred'] },
         label: { type: 'string' },
         target: { type: 'string' },
         desireId: { type: 'string' },
+        salience: { type: ['number', 'null'], minimum: 0, maximum: 100 },
         delta: { type: 'number', minimum: -100, maximum: 100 },
         cause: { type: 'string' },
     },
-    required: ['kind', 'label', 'target', 'desireId', 'delta', 'cause'],
+    required: ['kind', 'evidenceId', 'origin', 'label', 'target', 'desireId', 'salience', 'delta', 'cause'],
+};
+
+const OPPORTUNITIES = ['unknown', 'available', 'blocked'];
+const RESPONSES = ['none', 'acted', 'restrained', 'deferred', 'opportunity', 'unmet'];
+
+const motivationUpdateSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        desireId: { type: 'string' },
+        driveId: { type: 'string' },
+        label: { type: 'string' },
+        target: { type: 'string' },
+        emotionId: { type: 'string', enum: ['', ...EMOTION_IDS] },
+        rootId: { type: 'string' },
+        relevance: { type: 'number', enum: [0, 0.5, 1] },
+        readiness: { type: 'number', minimum: 0, maximum: 1 },
+        opportunity: { type: 'string', enum: OPPORTUNITIES },
+        response: { type: 'string', enum: RESPONSES },
+        evidenceId: { type: 'string' },
+        cause: { type: 'string' },
+    },
+    required: ['desireId', 'driveId', 'label', 'target', 'emotionId', 'rootId',
+        'relevance', 'readiness', 'opportunity', 'response', 'evidenceId', 'cause'],
 };
 
 const characterUpdateSchema = {
@@ -131,6 +161,7 @@ const characterUpdateSchema = {
         releaseUpdates: { type: 'array', items: releaseUpdateSchema },
         desireUpdates: { type: 'array', items: desireUpdateSchema },
         driveUpdates: { type: 'array', items: driveUpdateSchema },
+        motivationUpdates: { type: 'array', items: motivationUpdateSchema },
     },
     required: [
         'characterId',
@@ -146,6 +177,7 @@ const characterUpdateSchema = {
         'releaseUpdates',
         'desireUpdates',
         'driveUpdates',
+        'motivationUpdates',
     ],
 };
 
@@ -166,6 +198,34 @@ export const EMOTION_APPRAISAL_SCHEMA = {
         required: ['turnId', 'storyTimeAdvanceMinutes', 'sceneTransition', 'characters'],
     },
 };
+
+// Saved tags that have left the catalog may be settled only on their original character and root.
+function hasSavedRoot(state, emotionId, rootId, immediate) {
+    if (immediate && (state?.immediateEmotions || []).some(
+        (entry) => entry.emotionId === emotionId && entry.rootId === rootId && entry.value > 0,
+    )) return true;
+    return (state?.emotions?.[emotionId]?.roots || []).some((root) => root.rootId === rootId && root.value > 0);
+}
+
+export function getEmotionAppraisalSchema(currentStates = {}) {
+    const legacyIds = new Set();
+    for (const state of Object.values(currentStates)) {
+        for (const [id, emotion] of Object.entries(state?.emotions || {})) {
+            if (Object.hasOwn(EMOTION_BY_ID, id) && EMOTION_BY_ID[id].legacy && emotion?.value > 0) legacyIds.add(id);
+        }
+        for (const item of state?.immediateEmotions || []) {
+            if (Object.hasOwn(EMOTION_BY_ID, item.emotionId) && EMOTION_BY_ID[item.emotionId].legacy
+                && item.value > 0) legacyIds.add(item.emotionId);
+        }
+    }
+    if (!legacyIds.size) return EMOTION_APPRAISAL_SCHEMA;
+    const schema = structuredClone(EMOTION_APPRAISAL_SCHEMA);
+    const fields = schema.value.properties.characters.items.properties;
+    for (const name of ['emotionUpdates', 'immediateEmotionUpdates', 'releaseUpdates']) {
+        fields[name].items.properties.emotionId.enum = [...EMOTION_IDS, ...legacyIds];
+    }
+    return schema;
+}
 
 export function parseAppraisalJson(raw) {
     if (typeof raw !== 'string' || !raw.trim()) throw new Error('判定模型没有返回 JSON 文本。');
@@ -196,34 +256,50 @@ function bool(value) {
     return value === true;
 }
 
-function normalizeEmotionUpdate(update) {
-    if (!EMOTION_BY_ID[update?.emotionId]) return null;
+function isIntensity(value) {
+    return Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+export function normalizeEmotionUpdate(update) {
+    if (!Object.hasOwn(EMOTION_BY_ID, update?.emotionId)) return null;
+    if (update.rootId !== undefined && typeof update.rootId !== 'string') return null;
+    if (update.evidenceId !== undefined && typeof update.evidenceId !== 'string') return null;
+    const cause = typeof update.cause === 'string' ? update.cause.trim().slice(0, 500) : '';
+    const S = update.S === undefined ? 0 : update.S;
+    const R = update.R === undefined ? 0 : update.R;
+    if (!cause || !isIntensity(S) || !isIntensity(R)) return null;
     return {
         emotionId: update.emotionId,
-        S: clamp(update.S ?? 0, 0, 100),
-        R: clamp(update.R ?? 0, 0, 100),
-        cause: text(update.cause, '', 500),
-        rootId: text(update.rootId, '', 160),
+        S,
+        R,
+        cause,
+        rootId: text(update.rootId, '', 160).trim(),
+        evidenceId: text(update.evidenceId, '', 200).trim(),
         importantUnresolved: bool(update.importantUnresolved),
     };
 }
 
-function normalizeImmediateEmotion(update) {
+export function normalizeImmediateEmotion(update) {
     if (!update || !Object.hasOwn(EMOTION_BY_ID, update.emotionId)) return null;
-    const rootId = text(update.rootId, '', 160).trim();
-    const cause = text(update.cause, '', 500).trim();
-    if (!rootId || !cause || !Number.isFinite(update.value)) return null;
-    return { emotionId: update.emotionId, rootId, cause, value: clamp(update.value, 0, 100) };
+    const rootId = typeof update.rootId === 'string' ? update.rootId.trim().slice(0, 160) : '';
+    const cause = typeof update.cause === 'string' ? update.cause.trim().slice(0, 500) : '';
+    if (!rootId || !cause || !isIntensity(update.value)) return null;
+    return { emotionId: update.emotionId, rootId, cause, value: update.value };
 }
 
-function normalizeReleaseUpdate(update) {
-    if (!EMOTION_BY_ID[update?.emotionId]) return null;
+export function normalizeReleaseUpdate(update) {
+    if (!Object.hasOwn(EMOTION_BY_ID, update?.emotionId) || !isIntensity(update.Q)) return null;
+    if (update.rootId !== undefined && typeof update.rootId !== 'string') return null;
+    if (update.evidenceId !== undefined && typeof update.evidenceId !== 'string') return null;
+    const note = typeof update.note === 'string' ? update.note.trim().slice(0, 500) : '';
+    if (!note) return null;
     return {
         emotionId: update.emotionId,
         rootId: text(update.rootId, '', 160).trim(),
-        Q: clamp(update.Q ?? 0, 0, 100),
+        evidenceId: text(update.evidenceId, '', 200).trim(),
+        Q: update.Q,
         importantUnresolved: bool(update.importantUnresolved),
-        note: text(update.note, '', 500),
+        note,
     };
 }
 
@@ -234,11 +310,12 @@ function normalizeDesireUpdate(update) {
         .filter((type) => DESIRE_EVENT_TYPES.includes(type)))];
     if (!eventTypes.length) return null;
     const rootId = DESIRE_ROOT_CATEGORIES.includes(update.rootId) ? update.rootId : '';
-    const polarity = DESIRE_POLARITIES.includes(update.polarity) ? update.polarity : '';
+    const polarity = DESIRE_POLARITIES.includes(update.polarity) ? update.polarity : 'undetermined';
     const direction = DESIRE_DIRECTIONS.includes(update.direction) ? update.direction : '';
     const status = DESIRE_STATUSES.includes(update.status) ? update.status : '';
     return {
         operation,
+        evidenceId: typeof update.evidenceId === 'string' ? update.evidenceId.trim().slice(0, 200) : '',
         desireId: text(update.desireId, '', 200),
         eventTypes,
         label: text(update.label, '', 200).trim(),
@@ -248,6 +325,7 @@ function normalizeDesireUpdate(update) {
         ...(Object.hasOwn(update, 'observedOutcome') ? { observedOutcome: text(update.observedOutcome, '', 500).trim() } : {}),
         cause: text(update.cause, '', 500).trim(),
         polarity,
+        horizon: DESIRE_HORIZONS.includes(update.horizon) ? update.horizon : 'unspecified',
         direction,
         status,
         domains: normalizeDesireDomains(update.domains),
@@ -262,8 +340,39 @@ function normalizeDriveUpdate(update) {
     const drive = describeDrive(update);
     if (!drive) return null;
     const delta = clamp(update.delta, -100, 100);
-    if (!delta) return null;
-    return { ...drive, delta, desireId: text(update.desireId, '', 200).trim() };
+    const desireId = text(update.desireId, '', 200).trim();
+    if (update.salience != null && !isIntensity(update.salience)) return null;
+    const salience = update.salience ?? null;
+    const origin = update.origin ?? 'observed';
+    if (origin === 'inferred') {
+        if (drive.kind === 'attraction' || salience !== null || delta !== 0) return null;
+    } else if (origin !== 'observed' || (!delta && (salience === null || drive.kind === 'attraction'))) return null;
+    const evidenceId = typeof update.evidenceId === 'string' ? update.evidenceId.trim().slice(0, 200) : '';
+    const legacyGoalCue = update.legacyGoalCue === true
+        || (!Object.hasOwn(update, 'salience') && !Object.hasOwn(update, 'origin') && !evidenceId);
+    return { ...drive, origin, delta, desireId, salience, evidenceId, legacyGoalCue };
+}
+
+export function normalizeMotivationUpdate(update) {
+    if (!update || typeof update !== 'object') return null;
+    const field = (key, limit) => typeof update[key] === 'string' ? update[key].trim().slice(0, limit) : '';
+    const desireId = field('desireId', 200);
+    const driveId = field('driveId', 200);
+    const label = field('label', 200);
+    const target = field('target', 160);
+    const emotionId = field('emotionId', 80);
+    const rootId = field('rootId', 160);
+    const evidenceId = field('evidenceId', 200);
+    const cause = field('cause', 500);
+    const { relevance, readiness, opportunity, response } = update;
+    if ((desireId && driveId) || (!desireId && !driveId && !label) || !evidenceId || !cause) return null;
+    if (!OPPORTUNITIES.includes(opportunity) || !RESPONSES.includes(response)) return null;
+    if (![0, 0.5, 1].includes(relevance) || !Number.isFinite(readiness) || readiness < 0 || readiness > 1) return null;
+    if (emotionId || rootId) {
+        if (!EMOTION_IDS.includes(emotionId) || !rootId) return null;
+    } else if (relevance || readiness || (opportunity === 'unknown' && response === 'none')) return null;
+    return { desireId, driveId, label, target, emotionId, rootId, relevance, readiness,
+        opportunity, response, evidenceId, cause };
 }
 
 export function normalizeCharacterName(value) {
@@ -355,6 +464,10 @@ export function normalizeAppraisal(input, options = {}) {
         if (allowed && !allowed.has(characterId) && !isNewNpc) throw new Error(`判定返回了候选范围外的角色：${characterId}`);
         if (seen.has(characterId)) throw new Error(`判定重复返回角色：${characterId}`);
         seen.add(characterId);
+        const state = options.currentStates?.[characterId];
+        const supported = (update, immediate = false) => update && (
+            !EMOTION_BY_ID[update.emotionId].legacy || hasSavedRoot(state, update.emotionId, update.rootId, immediate)
+        );
         const appraisal = Object.fromEntries(APPRAISAL_FIELDS.map((field) => [field, text(character?.appraisal?.[field])]));
         return {
             characterId,
@@ -371,18 +484,21 @@ export function normalizeAppraisal(input, options = {}) {
             fatigueDelta: clamp(character.fatigueDelta ?? 0, -100, 100),
             emotionUpdates: (Array.isArray(character.emotionUpdates) ? character.emotionUpdates : [])
                 .map(normalizeEmotionUpdate)
-                .filter(Boolean),
+                .filter((item) => supported(item) && (!options.currentStates || (item.rootId && item.evidenceId))),
             immediateEmotionUpdates: (Array.isArray(character.immediateEmotionUpdates) ? character.immediateEmotionUpdates : [])
                 .map(normalizeImmediateEmotion)
-                .filter(Boolean),
+                .filter((item) => supported(item, true)),
             releaseUpdates: (Array.isArray(character.releaseUpdates) ? character.releaseUpdates : [])
                 .map(normalizeReleaseUpdate)
-                .filter(Boolean),
+                .filter((item) => supported(item) && (!options.currentStates || hasSavedRoot(state, item.emotionId, item.rootId, false))),
             desireUpdates: (Array.isArray(character.desireUpdates) ? character.desireUpdates : [])
                 .map(normalizeDesireUpdate)
                 .filter(Boolean),
             driveUpdates: (Array.isArray(character.driveUpdates) ? character.driveUpdates : [])
                 .map(normalizeDriveUpdate)
+                .filter(Boolean),
+            motivationUpdates: (Array.isArray(character.motivationUpdates) ? character.motivationUpdates : [])
+                .map(normalizeMotivationUpdate)
                 .filter(Boolean),
         };
     });
