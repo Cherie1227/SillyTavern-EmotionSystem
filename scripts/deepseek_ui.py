@@ -107,58 +107,91 @@ def request_design(key, payload):
     choices = result.get("choices") if isinstance(result, dict) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise DesignError("接口未返回设计结果。")
-    if choices[0].get("finish_reason") != "stop":
-        raise DesignError("服务未完整返回设计方案。")
     message = choices[0].get("message")
-    if not isinstance(message, dict) or not isinstance(message.get("content"), str) or not message["content"].strip():
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        content = "\n".join(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+    if not isinstance(content, str) or not content.strip():
         raise DesignError("接口返回了空设计。")
-    return json.loads(message["content"])
+    # Replies are user-visible, while the HTTP key and error response body are private.
+    clean = content.replace(key, "[已遮盖]").encode("utf-8", errors="replace").decode("utf-8").strip()
+    return clean, choices[0].get("finish_reason") == "length"
 
 
-def text_field(row, key, limit):
-    value = row.get(key) if isinstance(row, dict) else None
-    if not isinstance(value, str) or not value.strip() or len(value) > limit:
-        raise DesignError("设计字段缺失或超长。")
-    return " ".join(value.split())
+def display_value(value):
+    if type(value) in (str, int, float, bool):
+        return " ".join(str(value).split())
+    return ""
 
 
-def group(row, key, maximum):
-    value = row.get(key) if isinstance(row, dict) else None
-    if not isinstance(value, list) or not 1 <= len(value) <= maximum:
-        raise DesignError("设计列表不符合格式。")
-    return value
+def first_text(row, *names):
+    if isinstance(row, dict):
+        for name in names:
+            value = display_value(row.get(name))
+            if value:
+                return value
+    return ""
 
 
-def validate(raw, sources):
-    title = text_field(raw, "title", 100)
-    palette = text_field(raw, "palette", 30)
-    layout = text_field(raw, "layout", 30)
-    if palette not in PALETTES or layout not in ("columns", "stack"):
-        raise DesignError("设计返回了不支持的主题。")
-    accent = raw.get("accent")
-    if not isinstance(accent, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}", accent):
-        accent = PALETTES[palette][-1]
-    if not readable_accent(accent, PALETTES[palette][1]):
+def rows(value, limit):
+    return value[:limit] if isinstance(value, list) else []
+
+
+def format_reply(content, sources, scope_name):
+    candidate = content
+    if candidate.startswith("```"):
+        header, _, body = candidate.partition("\n")
+        if header.strip().lower() in ("```", "```json") and body.rstrip().endswith("```"):
+            candidate = body.rstrip()[:-3].strip()
+    try:
+        raw = json.loads(candidate)
+    except (ValueError, RecursionError):
+        raw = None
+    # Keep the original answer even when the provider chooses a different outline.
+    raw = raw if isinstance(raw, dict) else {}
+    if isinstance(raw.get("design"), dict) and "sections" not in raw:
+        raw = raw["design"]
+    title = first_text(raw, "title", "name", "page") or scope_name + "设计稿"
+    palette = first_text(raw, "palette").lower()
+    if palette not in PALETTES:
+        palette = "indigo"
+    layout = first_text(raw, "layout").lower()
+    if layout not in ("columns", "stack"):
+        layout = "stack"
+    accent = first_text(raw, "accent")
+    if not re.fullmatch(r"#[a-fA-F0-9]{6}", accent) or not readable_accent(accent, PALETTES[palette][1]):
         accent = PALETTES[palette][-1]
     sections = []
-    for section in group(raw, "sections", 9):
+    for section in rows(raw.get("sections"), 12):
+        if not isinstance(section, dict):
+            continue
         items = []
-        for item in group(section, "items", 8):
-            entry = {k: text_field(item, k, limit) for k, limit in (("label", 120), ("value", 180), ("detail", 1200))}
+        for item in rows(section.get("items"), 15):
+            if not isinstance(item, dict):
+                item = {"label": display_value(item)}
+            label = first_text(item, "label", "title", "name")
+            value = first_text(item, "value", "status")
+            detail = first_text(item, "detail", "description", "note")
+            if not (label or value or detail):
+                continue
+            entry = {"label": label or value or "设计说明", "value": value if label else "", "detail": detail}
             kind, score = item.get("kind"), item.get("score")
             if kind == "tag":
                 entry["kind"] = "tag"
             elif kind in ("meter", "signed") and type(score) in (int, float) and (-100 if kind == "signed" else 0) <= score <= 100:
                 entry.update(kind=kind, score=score)
             items.append(entry)
-        sections.append({"title": text_field(section, "title", 120), "items": items})
+        if items:
+            sections.append({"title": first_text(section, "title", "name", "label") or f"分组 {len(sections) + 1}", "items": items})
     changes = []
-    for change in group(raw, "changes", 10):
-        source = text_field(change, "source", 120)
-        if source not in sources:
-            raise DesignError("设计引用的文件没有纳入本次请求。")
-        changes.append({"source": source, "change": text_field(change, "change", 1200), "reason": text_field(change, "reason", 1200)})
-    return {"title": title, "palette": palette, "accent": accent, "layout": layout, "sections": sections, "changes": changes}
+    for change in rows(raw.get("changes"), 20):
+        summary = first_text(change, "change", "title", "description") or display_value(change)
+        reason = first_text(change, "reason", "rationale")
+        if summary or reason:
+            source = first_text(change, "source")
+            changes.append({"change": summary or reason, "reason": reason if summary else "", "source": source if source in sources else ""})
+    return {"title": title, "palette": palette, "accent": accent, "layout": layout, "sections": sections,
+            "changes": changes, "original": content, "mode": "structured" if sections else "text"}
 
 
 def readable_accent(accent, paper):
@@ -186,6 +219,8 @@ summary::marker{color:var(--accent)}.reading{font-weight:650;color:var(--accent)
 .rail{height:.4rem;background:var(--bg);display:block;position:relative;margin:.4rem .2rem 0}
 .rail i{display:block;height:100%;position:absolute;background:var(--accent)}
 .rail.signed:after{content:"";position:absolute;width:2px;height:.75rem;left:50%;top:-.18rem;background:var(--muted)}
+.original{margin:1.2rem 0;padding:.8rem 1rem;background:var(--paper);border-radius:.8rem}
+.original pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 details p{margin:0 0 1rem;color:var(--muted)}@media(min-width:48rem){.columns{grid-template-columns:repeat(2,minmax(0,1fr))}}
 """
 
@@ -207,14 +242,19 @@ def render_preview(design, scope_name):
                 width = abs(score) / 2 if kind == "signed" else score
                 rail = f'<span class="rail {kind}" aria-hidden="true"><i style="left:{start:.3f}%;width:{width:.3f}%"></i></span>'
             reading = "reading tag" if kind == "tag" else "reading"
-            rows.append(f'<details><summary>{esc(item["label"])}<span class="{reading}">{esc(item["value"])}</span>{rail}</summary><p>{esc(item["detail"])}</p></details>')
+            summary = f'{esc(item["label"])}<span class="{reading}">{esc(item["value"])}</span>{rail}'
+            rows.append(f'<details><summary>{summary}</summary><p>{esc(item["detail"])}</p></details>' if item["detail"] else f'<p>{summary}</p>')
         cards.append(f'<section id="section-{index}" class="card"><h2>{title}</h2>{"".join(rows)}</section>')
+    nav = f'<nav aria-label="定位预览区块">{"".join(links)}</nav>' if links else ""
+    open_text = "" if cards else " open"
+    notes = '<ul>' + "".join(f'<li>{esc(change["change"])} {esc(change["reason"])}</li>' for change in design["changes"]) + '</ul>' if design["changes"] else ""
     return f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>{esc(design["title"])}</title><style>{theme}{CSS}</style></head><body><main>
 <header><small>{esc(scope_name)} · 设计预览 · 示例数据</small><h1>{esc(design["title"])}</h1></header>
-<nav aria-label="定位预览区块">{"".join(links)}</nav><div class="board {design["layout"]}">{"".join(cards)}</div>
+{nav}<div class="board {design["layout"]}">{"".join(cards)}</div>{notes}
+<details class="original"{open_text}><summary>DeepSeek 设计原文</summary><pre>{esc(design["original"])}</pre></details>
 </main></body></html>'''
 
 
@@ -227,9 +267,14 @@ def design_report(design, scope_name, sources):
     lines = [f'# {markdown_text(design["title"])}', "", f"所选范围为{scope_name}。模型为 `{MODEL}`。",
              "用浏览器打开同目录的 preview.html，点击项目可展开查看。", ""]
     for change in design["changes"]:
-        lines.extend([f'- **{markdown_text(change["change"])}**  ', f'  {markdown_text(change["reason"])}  ',
-                      f'  对应文件 `{change["source"]}`', ""])
-    lines.append("本次提供给模型的公开文件节选：" + "、".join(f"`{name}`" for name in sources) + "。")
+        lines.extend([f'- **{markdown_text(change["change"])}**  ', f'  {markdown_text(change["reason"])}'])
+        if change["source"]:
+            lines.append(f'  对应文件 `{change["source"]}`')
+        lines.append("")
+    lines.extend(["本次提供给模型的公开文件节选：" + "、".join(f"`{name}`" for name in sources) + "。", "",
+                  "## DeepSeek 设计原文", ""])
+    # Indented code is literal CommonMark text, even for raw HTML and nested fences.
+    lines.extend("    " + line for line in design["original"].splitlines())
     return "\n".join(lines) + "\n"
 
 
@@ -253,13 +298,15 @@ def main():
         raise DesignError("输入包含 API 凭据，已取消请求。")
     payload = {"model": MODEL, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": inputs}],
                "response_format": {"type": "json_object"}, "thinking": {"type": "disabled"}, "max_tokens": 4500}
-    design = validate(request_design(key, payload), sources)
+    content, truncated = request_design(key, payload)
+    design = format_reply(content, sources, PAGES[scope][0])
     preview = render_preview(design, PAGES[scope][0])
     report = design_report(design, PAGES[scope][0], sources)
     dest.mkdir(mode=0o700)
     (dest / "preview.html").write_text(preview, encoding="utf-8")
     (dest / "design.md").write_text(report, encoding="utf-8")
-    print("DeepSeek 已返回设计方案，预览和改版说明已写入临时产物目录。")
+    print("DeepSeek 设计产物已生成。mode=%s sections=%d changes=%d truncated=%s" %
+          (design["mode"], len(design["sections"]), len(design["changes"]), str(truncated).lower()))
 
 
 if __name__ == "__main__":
