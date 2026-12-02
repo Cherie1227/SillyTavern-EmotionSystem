@@ -12,7 +12,9 @@ import { createIOInspector, generationIORecord } from './core/io-inspector.js';
 import { createEmotionPanelController } from './ui/panel.js';
 import { discoverCandidates } from './core/candidates.js';
 import { personalityFields, runPersonalityAnalysis } from './core/personality-workflow.js';
-import { normalizeWorldInfoEntries, readUserPersona } from './core/profiles.js';
+import { readUserPersona } from './core/profiles.js';
+import { MAX_PINNED, normalizeWorldbookPreferences, prepareWorldActivations, resolveWorldbookSnapshot, worldEntryId } from './core/worldbooks.js';
+import { listHostBooks, listHostRows, loadHostBook, readBookScopes } from './core/worldbook-host.js';
 import { ensureApiProfiles, getActiveApiProfile } from './core/api-profiles.js';
 import { buildTestLog } from './core/log-export.js';
 import { buildJudgeInput } from './core/judge-input.js';
@@ -28,7 +30,8 @@ let panelLoading;
 let analysisQueue = Promise.resolve();
 let session = 0;
 let panelController;
-let activatedWorldInfoEntries = [];
+let observedBookScopes = new Map();
+let pendingWorldGeneration;
 let pendingGenerationInjection = null;
 let pendingInjectionOwner;
 let observedMessages = [];
@@ -136,11 +139,58 @@ function getCandidates() {
     return getRoster().characters.filter((character) => character.trackingEnabled !== false);
 }
 
+function worldSnapshotForTurn(state, turnId) {
+    return state.worldInfoSnapshots.find((snapshot) => snapshot.turnId === turnId)
+        || { turnId, status: 'missing', entries: [], omitted: [] };
+}
+
+function latestWorldSnapshot(state) {
+    const index = latestCharacterMessageIndex();
+    return index < 0 ? null : worldSnapshotForTurn(state, createTurnId(index, context.chat[index]));
+}
+
+function rosterWorldEntries(state) {
+    const prefs = state.worldbookPreferences;
+    const rows = pendingWorldGeneration?.activated ?? latestWorldSnapshot(state)?.entries ?? [];
+    return rows.filter((row) => !row.disabled && row.content && row.sourceType === 'world'
+        && (prefs.mode === 'follow' || prefs.books.includes(row.book)));
+}
+
+async function getWorldbookSources() {
+    const origin = chatIdentity(), live = liveContext();
+    const state = getChatState();
+    const books = await listHostBooks(live, observedBookScopes, state.worldbookPreferences);
+    if (origin !== chatIdentity()) throw new Error('聊天已切换，请刷新来源。');
+    const last = latestWorldSnapshot(state);
+    const latest = last && { ...last, entries: last.entries.map(({ content, keys, ...row }) => row) };
+    return { preferences: state.worldbookPreferences, books, maxPinned: MAX_PINNED, latest };
+}
+
+async function getWorldbookRows(book) {
+    const origin = chatIdentity();
+    const rows = await listHostRows(liveContext(), book);
+    if (origin !== chatIdentity()) throw new Error('聊天已切换，请重新展开世界书。');
+    return rows;
+}
+
+async function onWorldbookPreferencesChange(next) {
+    const origin = chatIdentity();
+    if (new Set((next?.pins || []).map((pin) => worldEntryId(pin.book, pin.uid))).size > MAX_PINNED) {
+        throw new Error(`每个聊天最多固定 ${MAX_PINNED} 条世界书条目。`);
+    }
+    const state = getChatState();
+    state.worldbookPreferences = normalizeWorldbookPreferences(next);
+    state.revision += 1;
+    await saveChatState(state);
+    if (origin !== chatIdentity()) throw new Error('聊天已切换，请刷新来源。');
+    return getWorldbookSources();
+}
+
 function getRoster(state = getChatState()) {
     return buildCharacterRoster({
         state, candidates: getCardCandidates(),
         userPersona: getUserPersona(),
-        worldInfoEntries: activatedWorldInfoEntries,
+        worldInfoEntries: rosterWorldEntries(state),
     });
 }
 
@@ -220,10 +270,11 @@ function buildInitialPersonalities() {
 }
 
 async function syncCharacterRoster() {
-    const result = synchronizeCharacterRoster(getChatState(), {
+    const state = getChatState();
+    const result = synchronizeCharacterRoster(state, {
         candidates: getCardCandidates(),
         userPersona: getUserPersona(),
-        worldInfoEntries: activatedWorldInfoEntries,
+        worldInfoEntries: rosterWorldEntries(state),
     });
     if (result.changed) await saveChatState(result.state);
     panelController?.render();
@@ -242,7 +293,7 @@ async function setCharacterTracking(characterId, enabled) {
 
 async function importWorldCharacter(entryId) {
     const state = getChatState();
-    const character = createWorldCharacter(state, entryId, activatedWorldInfoEntries);
+    const character = createWorldCharacter(state, entryId, rosterWorldEntries(state));
     state.characters[character.characterId] = character;
     state.revision += 1;
     await saveChatState(state);
@@ -320,6 +371,7 @@ function judgeMotivationState(character, item, kind) {
             baseUrgency: view.baseUrgency, urgency: view.urgency, impulse: view.impulse,
             rule: view.rule, response: view.response, opportunity: view.opportunity,
             cause: view.cause, responseCause: view.responseCause,
+            lastChoice: view.lastActionCause, lastChange: view.lastFeedbackCause,
             sources: history?.sources || [],
             recentEvidence: [...new Set(recentEvidence)],
         },
@@ -364,6 +416,8 @@ function promptStates(state, candidates) {
             )),
             drives: character.drives.map((drive) => judgeMotivationState(character, drive, 'drive')),
             recentEmotionEvidence: recentEmotionEvidence(state.eventLog, characterId),
+            recentFacts: state.eventLog.filter((event) => event.characterId === characterId && event.facts?.length)
+                .flatMap((event) => event.facts).slice(-12),
             processedEvents: character.processedEvents.slice(-60),
         } : null];
     }));
@@ -568,6 +622,7 @@ async function restoreStateBackup(backupId) {
     if (!backup) throw new Error('这份自动备份已不存在，请刷新备份列表。');
     if (!globalThis.confirm(`恢复 ${backup.createdAt || '这份'} 的备份吗？当前状态会先另存为自动备份。`)) return { cancelled: true };
     const restored = parseStateBackup(JSON.stringify({ format: 'sillytavern-emotion-system-state', formatVersion: 1, state: backup.state }));
+    restored.worldInfoSnapshots = getChatState().worldInfoSnapshots;
     await saveChatState(restored, { backupReason: 'before-restore', cancelPending: true });
     refreshInjection();
     setStatus(`已恢复 ${Object.keys(restored.characters).length} 名角色的状态；恢复前状态仍可找回。`);
@@ -612,6 +667,7 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
     const trace = {};
     setStatus(`正在判定 ${message.name || '角色'} 的最新正文……`);
     try {
+        const userPersona = getUserPersona();
         const judgeInput = buildJudgeInput({
             chat: context.chat,
             targetMessageIndex: messageIndex,
@@ -622,6 +678,7 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
             throw new Error('最新正文经过预处理后为空，已取消判定。请检查提取／排除规则。');
         }
         const currentStates = promptStates(state, candidates);
+        const worldInfoSnapshot = worldSnapshotForTurn(state, turnId);
         const prompt = buildJudgeMessages({
             turnId,
             targetMessage: judgeInput.targetMessage,
@@ -632,12 +689,22 @@ async function analyzeMessage(manual, messageIndex, turnId, current) {
             excludedCharacterNames: excludedCharacterNames(),
             maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
             maxUpdatedCharacters: settings.maxUpdatedCharacters,
-            userPersona: getUserPersona(),
-            activatedWorldInfoEntries,
+            userPersona,
+            activatedWorldInfoEntries: worldInfoSnapshot.entries,
+            worldInfoContext: { status: worldInfoSnapshot.status, turnId },
         });
         const raw = await requestAppraisal(prompt, settings, getEmotionAppraisalSchema(currentStates), { kind: 'emotion', turnId, trace });
         if (!current()) return;
         const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
+            targetText: judgeInput.targetMessage.text,
+            backgroundTexts: [
+                ...judgeInput.contextMessages.map((entry) => entry.text),
+                ...worldInfoSnapshot.entries.map((entry) => entry.content),
+                ...candidates.map((entry) => entry.profile),
+                ...Object.values(currentStates).map((entry) => entry?.profile),
+                userPersona.description,
+            ],
+            reservedEvidenceIds: worldInfoSnapshot.entries.flatMap((entry) => [entry.entryId, entry.uid, entry.title]),
             currentStates,
             allowedCharacterIds: known.map((candidate) => candidate.characterId),
             knownCharacters: known,
@@ -778,6 +845,7 @@ async function mountPanel() {
             onInjectionPreferencesChange: updateInjectionPreferences,
             onCreateNpc: createManualNpc,
             getRoster,
+            getWorldbookSources, getWorldbookRows, onWorldbookPreferencesChange,
             onSyncRoster: syncCharacterRoster,
             onCharacterTrackingChange: setCharacterTracking,
             onImportWorldCharacter: importWorldCharacter,
@@ -897,13 +965,14 @@ async function onMessageSwiped(index) {
 }
 
 function onGenerationAfterCommands(type, _args, dryRun) {
-    if (dryRun || type === 'quiet' || type === 'impersonate') return;
-    activatedWorldInfoEntries = [];
-    const preview = refreshInjection();
-    if (!preview) {
-        pendingGenerationInjection = null;
+    if (dryRun) return;
+    if (type === 'quiet' || type === 'impersonate') {
+        // The activation event has no request ID. A nested auxiliary scan makes
+        // attribution ambiguous, so let the target floor report a missing snapshot.
+        pendingWorldGeneration = undefined;
         return;
     }
+    const preview = refreshInjection();
     rememberChatMessages();
     const previousCharacterMessageIndex = latestCharacterMessageIndex();
     let lastVisibleIndex = -1;
@@ -917,12 +986,22 @@ function onGenerationAfterCommands(type, _args, dryRun) {
         ? lastVisibleIndex >= 0 && !context.chat[lastVisibleIndex]?.is_user
         : ['swipe', 'regenerate', 'continue', 'append'].includes(type);
     pendingInjectionOwner = chatIdentity();
+    const anchor = {
+        expectedMessageIndex: replacesExistingMessage ? lastVisibleIndex : (context.chat || []).length,
+        generationKind: replacesExistingMessage ? 'existing-message' : 'new-message',
+    };
+    pendingWorldGeneration = context.event_types.WORLD_INFO_ACTIVATED
+        ? { ...anchor, owner: pendingInjectionOwner, preferences: getChatState().worldbookPreferences, activated: [] }
+        : undefined;
+    if (!preview) {
+        pendingGenerationInjection = null;
+        return;
+    }
     pendingGenerationInjection = {
         kind: 'generation-input',
         capturedAt: new Date().toISOString(),
-        expectedMessageIndex: replacesExistingMessage ? lastVisibleIndex : (context.chat || []).length,
+        ...anchor,
         previousCharacterMessageIndex,
-        generationKind: replacesExistingMessage ? 'existing-message' : 'new-message',
         ...injectionSnapshot(preview),
     };
     panelController?.renderIO?.();
@@ -930,8 +1009,11 @@ function onGenerationAfterCommands(type, _args, dryRun) {
 
 async function onMessageReceived(index, type) {
     const chat = chatIdentity();
-    const capture = type !== 'edited' && chat === pendingInjectionOwner ? pendingGenerationInjection : null;
+    const generated = type !== 'edited' && type !== 'first_message';
+    const capture = generated && chat === pendingInjectionOwner ? pendingGenerationInjection : null;
+    const world = generated && chat === pendingWorldGeneration?.owner ? pendingWorldGeneration : null;
     if (type !== 'edited') {
+        pendingWorldGeneration = undefined;
         pendingGenerationInjection = null;
         pendingInjectionOwner = undefined;
     }
@@ -945,37 +1027,52 @@ async function onMessageReceived(index, type) {
         || (type == null && (sameMessage || capture?.generationKind === 'existing-message'));
     const undo = replacesMessage && undoReplacedTurn(messageIndex);
     const originSession = session;
-    if (undo) await undo;
-    if (originSession !== session || chat !== chatIdentity() || !context.chat?.[messageIndex]
-        || createTurnId(messageIndex, context.chat[messageIndex]) !== turnId) return;
-    if (capture && messageIndex >= 0) {
-        // The host may insert the user's new input *after* GENERATION_AFTER_COMMANDS.
-        if (capture.expectedMessageIndex !== messageIndex
-            && !(capture.generationKind === 'new-message' && messageIndex > capture.expectedMessageIndex)) {
-            console.warn('[EmotionSystem] Generation injection capture did not match the received message index.', {
-                expectedMessageIndex: capture.expectedMessageIndex,
-                messageIndex,
-            });
-        } else {
+    const current = () => originSession === session && chat === chatIdentity() && context.chat?.[messageIndex]
+        && createTurnId(messageIndex, context.chat[messageIndex]) === turnId;
+    // A newly composed user message may arrive after AFTER_COMMANDS. Only
+    // intervening user/system rows can legitimately move the generated floor.
+    const matches = (frame) => frame && (frame.expectedMessageIndex === messageIndex ||
+        (frame.generationKind === 'new-message' && messageIndex > frame.expectedMessageIndex
+        && context.chat.slice(frame.expectedMessageIndex, messageIndex).every((row) => row?.is_user || row?.is_system)));
+    const matchingCapture = matches(capture);
+    const matchingWorld = matches(world);
+    const host = liveContext();
+    const snapshotRead = matchingWorld && resolveWorldbookSnapshot({
+        turnId, activated: world.activated, preferences: world.preferences,
+        loadBook: (book) => loadHostBook(host, book),
+    });
+    // Reserve the floor's position before waiting on lorebook I/O. A subsequent
+    // group reply with faster sources must still settle after this one.
+    async function settleReceived() {
+        if (undo) await undo;
+        const snapshot = await snapshotRead;
+        if (!current()) return;
+        if (snapshot || matchingCapture) {
             const state = getChatState();
-            state.generationInjectionLog = [
-                ...(state.generationInjectionLog || []).filter((entry) => entry.turnId !== turnId),
-                { ...capture, expectedMessageIndex: messageIndex, turnId, messageIndex },
-            ].slice(-100);
+            if (snapshot) {
+                state.worldInfoSnapshots = [...state.worldInfoSnapshots.filter((row) => row.turnId !== turnId), snapshot].slice(-20);
+            }
+            if (matchingCapture) {
+                state.generationInjectionLog = [
+                    ...state.generationInjectionLog.filter((entry) => entry.turnId !== turnId),
+                    { ...capture, expectedMessageIndex: messageIndex, turnId, messageIndex },
+                ].slice(-100);
+            }
             state.revision += 1;
-            void saveChatState(state).catch((error) => {
-                console.error('[EmotionSystem] Failed to save generation injection:', error);
-                notify(`生成前注入日志保存失败：${error.message}`, 'warning');
-            });
+            try { await saveChatState(state); }
+            catch (error) { notify(`生成来源记录保存失败：${error.message}`, 'warning'); }
         }
+        if (current()) await analyzeMessage(false, messageIndex, turnId, current);
     }
-    await analyzeLatestMessage(false, messageIndex);
+    analysisQueue = analysisQueue.then(settleReceived, settleReceived);
+    return analysisQueue;
 }
 
 function onChatChanged() {
     rememberChatMessages();
     invalidateAnalysis();
-    activatedWorldInfoEntries = [];
+    observedBookScopes = new Map();
+    pendingWorldGeneration = undefined;
     pendingGenerationInjection = null;
     pendingInjectionOwner = undefined;
     panelController?.resetSelection();
@@ -1003,8 +1100,15 @@ export function onActivate() {
     }
     eventSource.on(event_types.MESSAGE_RECEIVED, (index, type) => void onMessageReceived(index, type).catch((error) => console.error('[EmotionSystem] Message processing failed:', error)));
     eventSource.on(event_types.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
-    eventSource.on(event_types.WORLD_INFO_ACTIVATED, (entries) => {
-        activatedWorldInfoEntries = normalizeWorldInfoEntries(entries);
+    if (event_types.WORLDINFO_ENTRIES_LOADED) {
+        eventSource.on(event_types.WORLDINFO_ENTRIES_LOADED, (groups) => { observedBookScopes = readBookScopes(groups); });
+    }
+    if (event_types.GENERATION_STOPPED) {
+        eventSource.on(event_types.GENERATION_STOPPED, () => { pendingWorldGeneration = undefined; });
+    }
+    if (event_types.WORLD_INFO_ACTIVATED) eventSource.on(event_types.WORLD_INFO_ACTIVATED, (entries) => {
+        if (!pendingWorldGeneration || pendingWorldGeneration.owner !== chatIdentity()) return;
+        pendingWorldGeneration.activated = prepareWorldActivations(entries);
     });
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.on(event_types.MESSAGE_SWIPED, onMessageSwiped);
@@ -1021,7 +1125,7 @@ export function onActivate() {
             rememberChatMessages();
             let state = getChatState();
             if (range && range.start < chat.length) {
-                if (!state.processedTurns.length && !state.generationInjectionLog.length) return;
+                if (!state.processedTurns.length && !state.generationInjectionLog.length && !state.worldInfoSnapshots.length) return;
                 reindexChatHistory(state, range.start, range.count);
                 await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });
                 refreshInjection();
@@ -1035,7 +1139,12 @@ export function onActivate() {
                 const match = /^m(\d+)-s/.exec(entry.turnId);
                 return match && Number(match[1]) >= chat.length;
             }).map((row) => row.turnId));
-            if (firstRemoved >= 0 || discarded.size) {
+            const retainedSources = state.worldInfoSnapshots.filter((row) => {
+                const match = /^m(\d+)-s/.exec(row.turnId);
+                return match && Number(match[1]) < chat.length;
+            });
+            if (firstRemoved >= 0 || discarded.size || retainedSources.length !== state.worldInfoSnapshots.length) {
+                state.worldInfoSnapshots = retainedSources;
                 if (firstRemoved >= 0) while (state.snapshots.length > firstRemoved) state = restoreLatestSnapshot(state).state;
                 prunePersonalityTurns(state, discarded);
                 await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });

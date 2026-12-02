@@ -66,6 +66,7 @@ export function buildCharacterRoster({ state, candidates = [], userPersona = nul
         const matches = byName.get(name.toLocaleLowerCase('en-US')) || [];
         return {
             entryId: String(entry.entryId),
+            book: entry.book || '', uid: String(entry.uid ?? ''),
             name,
             content: entry.content,
             matchedCharacterId: matches.length === 1 ? matches[0] : '',
@@ -114,7 +115,7 @@ export function createWorldCharacter(state, entryId, worldInfoEntries = []) {
     const character = createCharacterState(characterId, characterName, 'npc');
     character.profile = String(entry.content || '');
     character.profileSource = 'world';
-    character.sourceEntryId = String(entry.entryId).slice(0, 100);
+    character.sourceEntryId = String(entry.entryId);
     character.trackingEnabled = true;
     return character;
 }

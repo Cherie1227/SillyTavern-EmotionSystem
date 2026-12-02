@@ -37,16 +37,16 @@ test('切换聊天时重新读取各聊天状态与注入，来回切换不串�
     globalThis.SillyTavern = { getContext: () => context };
     globalThis.document = { getElementById: () => null };
     onActivate();
-    assert.match(injections.at(-1)[1], /悲伤 25/);
+    assert.match(injections.at(-1)[1], /<情绪[^>]*名称="悲伤"[^>]*延续="背景"/);
 
     context.chatMetadata = { [STORAGE_KEY]: chats.second };
     handlers.get('CHAT_CHANGED')();
-    assert.match(injections.at(-1)[1], /悲伤 70/);
-    assert.doesNotMatch(injections.at(-1)[1], /悲伤 25/);
+    assert.match(injections.at(-1)[1], /<情绪[^>]*名称="悲伤"[^>]*延续="强烈"/);
+    assert.doesNotMatch(injections.at(-1)[1], /<情绪[^>]*名称="悲伤"[^>]*延续="背景"/);
 
     context.chatMetadata = { [STORAGE_KEY]: chats.first };
     handlers.get('CHAT_CHANGED')();
-    assert.match(injections.at(-1)[1], /悲伤 25/);
+    assert.match(injections.at(-1)[1], /<情绪[^>]*名称="悲伤"[^>]*延续="背景"/);
     assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.sadness.value, 25);
     assert.equal(chats.second.characters['A.png'].emotions.sadness.value, 70);
 });

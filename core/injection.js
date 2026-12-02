@@ -1,6 +1,6 @@
 import { EMOTION_BY_ID } from './constants.js';
 import { getDriveId, getMotivationView } from './motivation.js';
-import { ensureChatState, refreshEmotionSummary, round } from './state.js';
+import { ensureChatState, round } from './state.js';
 
 function signedBand(value, negativeLabels, positiveLabels) {
     const absolute = Math.abs(value);
@@ -28,13 +28,22 @@ export function emotionWeight(value) {
     return '未激活';
 }
 
-function stateText(value) {
-    return JSON.stringify(String(value || '').replace(/\s+/gu, ' ').trim());
+// XML 1.0 permits these scalar values. User-authored text can contain both
+// malformed UTF-16 and punctuation that must remain text in the host prompt.
+function xmlValue(value) {
+    return String(value ?? '').trim()
+        .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '�')
+        .replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;')
+        .replace(/"/gu, '&quot;').replace(/'/gu, '&apos;');
 }
 
-function clip(value, limit) {
-    const text = String(value || '').trim();
-    return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
+function attributes(values) {
+    return Object.entries(values).filter(([, value]) => value != null && value !== '')
+        .map(([key, value]) => ` ${key}="${xmlValue(value)}"`).join('');
+}
+
+function field(name, value) {
+    return value ? `<${name}>${xmlValue(value)}</${name}>` : '';
 }
 
 function currentDrives(character, scene) {
@@ -67,71 +76,84 @@ function motivationSlots(character, scene, foreground) {
         // Player choices and off-scene actors can supply background, never an action deadline.
         slot.due = foreground && character.characterKind !== 'user'
             ? ({ now: 2, impulse: 2, scene: 1 }[view.rule] || 0) : 0;
+        slot.fullIntensityDecision = slot.due > 0 && (view.urgency >= 100 || view.impulse >= 100);
     }
     return slots.filter((slot) => slot.weight > 0 || slot.item.strength > 0)
-        .sort((a, b) => b.due - a.due || Number(a.view.responded) - Number(b.view.responded)
+        .sort((a, b) => Number(b.fullIntensityDecision) - Number(a.fullIntensityDecision) || b.due - a.due || Number(a.view.responded) - Number(b.view.responded)
             || b.weight - a.weight || Number(b.recent) - Number(a.recent)
             || (b.item.strength || 0) - (a.item.strength || 0));
 }
 
-function driveDescription(drive) {
-    const target = drive.target ? `（对象 ${stateText(clip(drive.target, 80))}）` : '';
-    if (drive.kind === 'attraction') return `持续性吸引${target} ${round(drive.value)}，仅属本人的感受`;
-    if (drive.kind === 'sexualUrge') return `当下性欲${target} ${round(drive.value)}，只反映本人状态，亲密互动取决于双方意愿`;
-    return `此刻想要 ${stateText(clip(drive.label, 120))}${target}`;
+function intimacyElement(drive, contents = '') {
+    const attrs = attributes({
+        类型: drive.kind === 'attraction' ? '持续吸引' : '当下性欲',
+        对象: drive.target, 强度: emotionWeight(drive.value),
+    });
+    return contents ? `<亲密感受${attrs}>${contents}</亲密感受>` : `<亲密感受${attrs}/>`;
 }
 
 function motivationEntry(character, slot, foreground) {
-    const { item, view, kind, linked } = slot;
-    const target = item.target ? `（对象 ${stateText(clip(item.target, 80))}）` : '';
-    const horizon = { current: '当前目标', long: '长期欲望' }[item.horizon] || '持续目标';
-    const title = kind === 'desire'
-        ? `${horizon}：希望 ${stateText(clip(item.label, 120))}${target}` : `主观欲求：${driveDescription(item)}`;
-    const parts = [`${character.characterName}｜${title}`];
-    const isAttraction = kind === 'drive' && item.kind === 'attraction';
-    if (!isAttraction) {
-        parts.push(`迫切 ${round(view.urgency)}，冲动 ${round(view.impulse)}`);
-        if (character.characterKind === 'user') parts.push('由玩家决定回应');
-        else if (view.responded) parts.push(view.ruleText);
-        else if (!foreground) parts.push('背景状态，待该人物再次进入相关叙事');
-        else parts.push(`在该角色有自主选择的相关情境中，${view.ruleText}`);
+    const { item, kind, linked, view } = slot;
+    const decisionWindow = foreground && character.characterKind !== 'user' ? view.decisionWindow : '';
+    const knownResult = item.lastOutcome || (view.response === 'unmet' ? view.responseCause : '');
+    const action = view.lastActionCause;
+    const change = view.lastFeedbackCause;
+    const details = [
+        field('已采取行动', action),
+        field('已知结果', knownResult !== action ? knownResult : ''),
+        field('相关变化', change !== knownResult && change !== action ? change : ''),
+        field('决策时机', decisionWindow),
+    ].join('');
+    let xml;
+    if (kind === 'drive' && item.kind !== 'impulse') {
+        xml = intimacyElement(item, details);
+    } else {
+        const period = kind === 'drive' ? '即时' : ({ current: '当前', long: '长期' }[item.horizon] || '未定');
+        const attrs = attributes({
+            时程: period, 对象: item.target, 迫切: view.urgency > 0 ? emotionWeight(view.urgency) : '',
+            冲动: view.impulse > 0 ? emotionWeight(view.impulse) : '',
+            机会: view.opportunity === 'blocked' ? '眼下条件受限' : '',
+        });
+        const impulses = linked.map((drive) => {
+            if (drive.kind !== 'impulse') return intimacyElement(drive);
+            if (drive.label === item.label && drive.target === item.target) return '';
+            return `<关联欲求${attributes({ 对象: drive.target })}>${xmlValue(drive.label)}</关联欲求>`;
+        });
+        xml = `<欲望${attrs}>${field('所求', item.label)}${impulses.join('')}${details}</欲望>`;
     }
-    const combine = () => parts.filter(Boolean).map((part) => part.replace(/。$/u, '')).join('；') + '。';
-    const shortText = combine();
-    if (kind === 'desire') parts.push(`执着 ${round(item.strength)}，受挫 ${round(item.frustration)}`);
-    for (const drive of linked) parts.push(driveDescription(drive));
-    const cause = view.responded || view.response === 'unmet' ? view.responseCause || view.cause : view.cause || item.cause;
-    if (cause) parts.push(`已发生的依据 ${stateText(clip(cause, 90))}`);
-    const text = combine();
-    const actionGuide = !isAttraction && !view.responded && foreground && character.characterKind !== 'user';
-    return { kind, item, linked, view, due: slot.due, actionGuide, text, shortText };
+    return { ...slot, decisionWindow, actionGuide: Boolean(decisionWindow), xml };
 }
 
-function evidencedEmotion(item) {
-    const roots = item.roots.filter((root) => root.value > 0 && root.cause.trim());
-    if (!roots.length) return null;
-    if (roots.length === item.roots.length) return item;
-    // Keep the saved reading intact while excluding unsupported roots from the prompt's intensity.
-    const supported = { ...item, roots };
-    refreshEmotionSummary(supported);
-    return supported;
-}
-
-function emotionEntries(character, maxEmotions) {
-    const slots = [
-        ...Object.values(character.emotions).map(evidencedEmotion).filter(Boolean).map((item) => ({ item, kind: 'emotion' })),
-        ...character.immediateEmotions.filter((item) => item.value > 0 && item.cause.trim()).map((item) => ({ item, kind: 'immediate' })),
-    ].sort((a, b) => b.item.value - a.item.value || Number(b.kind === 'immediate') - Number(a.kind === 'immediate'));
-    return slots.slice(0, maxEmotions).map(({ kind, item }) => {
-        if (kind === 'immediate') {
-            const shortText = `${character.characterName}｜即时感受：${EMOTION_BY_ID[item.emotionId].label} ${round(item.value)}`;
-            return { kind, item, shortText, text: `${shortText}（起因 ${stateText(clip(item.cause, 80))}）。` };
+function emotionEntries(character) {
+    const slots = new Map();
+    function slot(id, rootId) {
+        const key = JSON.stringify([id, rootId]);
+        if (!slots.has(key)) slots.set(key, { kind: 'emotion', id, label: EMOTION_BY_ID[id].label, rootId });
+        return slots.get(key);
+    }
+    for (const emotion of Object.values(character.emotions)) {
+        for (const root of emotion.roots) {
+            if (root.value > 0) slot(emotion.id, root.rootId).persistent = root;
         }
-        const shortText = `${character.characterName}｜持续情绪：${item.label} ${round(item.value)}（${emotionWeight(item.value)}）`;
-        const causes = [...item.roots]
-            .sort((a, b) => b.value - a.value).slice(0, 2).map((root) => stateText(clip(root.cause, 80)));
-        return { kind, item, shortText, text: `${shortText}〔起因 ${causes.join('、')}〕。` };
-    });
+    }
+    for (const reaction of character.immediateEmotions) {
+        if (reaction.value > 0) slot(reaction.emotionId, reaction.rootId).immediate = reaction;
+    }
+    const rows = [...slots.values()];
+    for (const row of rows) {
+        // Each channel supplies its own evidence. A missing cause in one
+        // channel must not borrow the other channel's reading or evidence.
+        const immediate = row.immediate?.cause.trim() ? row.immediate : null;
+        const persistent = row.persistent?.cause.trim() ? row.persistent : null;
+        row.weight = Math.max(immediate?.value || 0, persistent?.value || 0);
+        if (!row.weight) continue;
+        const attrs = attributes({ 名称: row.label, 即时: immediate && emotionWeight(immediate.value),
+            延续: persistent && emotionWeight(persistent.value) });
+        const cause = immediate?.cause || persistent.cause;
+        row.xml = `<情绪${attrs}>${xmlValue(cause)}</情绪>`;
+    }
+    const hasImmediate = (row) => Boolean(row.immediate?.cause.trim());
+    return rows.sort((a, b) => b.weight - a.weight || Number(hasImmediate(b)) - Number(hasImmediate(a)));
 }
 
 function characterBlock(character, maxEmotions, maxDesires, scene) {
@@ -142,16 +164,22 @@ function characterBlock(character, maxEmotions, maxDesires, scene) {
         return { character, entries: [], inFocus, foreground, peak: 0, due: 0 };
     }
     const slots = motivationSlots(character, scene, foreground);
-    const motives = slots.slice(0, maxDesires).map((slot) => motivationEntry(character, slot, foreground));
-    const emotions = emotionEntries(character, maxEmotions);
-    const states = [];
-    const pad = describePad(character.pad);
-    const psychology = [pad, character.stress > 0 ? `压力 ${round(character.stress, 0)}（当前心理负荷）` : ''].filter(Boolean);
-    if (psychology.length) states.push({ text: `${character.characterName}｜即时心理：${psychology.join('；')}。` });
-    if (character.fatigue > 0) states.push({ text: `${character.characterName}｜即时生理：疲惫 ${round(character.fatigue, 0)}（精力约 ${round(100 - character.fatigue, 0)}）。` });
-    const entries = [...motives.filter((row) => row.due), ...emotions, ...motives.filter((row) => !row.due), ...states];
-    const peak = Math.max(0, ...emotions.map((row) => row.item.value), ...slots.map((slot) => slot.weight));
-    return { character, entries, inFocus, foreground, peak, due: Math.max(0, ...motives.map((entry) => entry.due)) };
+    const mandatory = maxDesires > 0 ? slots.filter((slot) => slot.fullIntensityDecision) : [];
+    const ordinary = slots.filter((slot) => !slot.fullIntensityDecision).slice(0, maxDesires);
+    const motives = [...mandatory, ...ordinary].map((slot) => motivationEntry(character, slot, foreground));
+    const allEmotions = emotionEntries(character);
+    const emotions = allEmotions.filter((row) => row.xml).slice(0, maxEmotions);
+    const newest = scene.events.filter((entry) => entry.characterId === character.characterId);
+    const relevantLoad = (value, deltaField) => value > 30 || (value > 0 && newest.some((entry) => entry[deltaField]));
+    const load = [
+        describePad(character.pad),
+        relevantLoad(character.stress, 'stressDelta') && `压力${emotionWeight(character.stress)}`,
+        relevantLoad(character.fatigue, 'fatigueDelta') && `疲惫${emotionWeight(character.fatigue)}`,
+    ].filter(Boolean).join('，');
+    const entries = [...emotions, ...motives];
+    if (load) entries.push({ xml: field('身心状态', load) });
+    const peak = Math.max(0, ...emotions.map((row) => row.weight), ...slots.map((slot) => slot.weight));
+    return { character, allEmotions, entries, inFocus, foreground, peak, due: Math.max(0, ...motives.map((entry) => entry.due)) };
 }
 
 function motivationMeta(view) {
@@ -159,9 +187,11 @@ function motivationMeta(view) {
         ruleLabel: view.ruleLabel, responded: view.responded, response: view.response, opportunity: view.opportunity };
 }
 
-function driveMeta(character, drive) {
+function driveMeta(character, drive, slot) {
     return { driveId: getDriveId(drive), kind: drive.kind, label: drive.label, target: drive.target,
-        value: drive.value, goalRef: drive.goalRef, ...motivationMeta(getMotivationView(character, drive, 'drive')) };
+        value: drive.value, goalRef: drive.goalRef, ...motivationMeta(getMotivationView(character, drive, 'drive')),
+        decisionWindow: drive.goalRef ? '' : slot.decisionWindow,
+        fullIntensityDecision: !drive.goalRef && slot.fullIntensityDecision };
 }
 
 function characterPreview(block, emitted, mode, limits) {
@@ -169,56 +199,67 @@ function characterPreview(block, emitted, mode, limits) {
     const rows = entries.filter((row) => emitted.has(row));
     const includedItems = new Set(rows.map((row) => row.item));
     const selectedItems = new Set(entries.map((row) => row.item));
-    const selectedEmotionIds = new Set(entries.filter((row) => row.kind === 'emotion').map((row) => row.item.id));
-    const includedEmotionIds = new Set(rows.filter((row) => row.kind === 'emotion').map((row) => row.item.id));
+    const emotions = rows.filter((row) => row.kind === 'emotion');
+    const excludedEmotions = [];
+    for (const row of block.allEmotions) {
+        for (const [channel, item] of [['延续', row.persistent], ['即时', row.immediate]]) {
+            if (!item || (emitted.has(row) && item.cause.trim())) continue;
+            const reason = !item.cause.trim() ? '缺少具体起因' : entries.includes(row) ? '超出最终字符上限'
+                : `超出每名角色 ${limits.maxEmotions} 条情绪上限`;
+            excludedEmotions.push({ emotionId: row.id, label: row.label, rootId: row.rootId, channel,
+                value: item.value, reason });
+        }
+    }
+    const emotionMeta = (row, item) => ({ emotionId: row.id, label: row.label, rootId: row.rootId, value: item.value, cause: item.cause });
     return {
         characterId: character.characterId, characterName: character.characterName, characterKind: character.characterKind,
-        reason: mode === 'custom' ? '手动勾选' : block.inFocus ? '最近发言角色优先' : '按当前相关性、回应时机与状态强度筛选',
-        includedEmotions: rows.filter((row) => row.kind === 'emotion').map(({ item }) => ({ emotionId: item.id, label: item.label, value: item.value })),
-        includedImmediateEmotions: rows.filter((row) => row.kind === 'immediate').map(({ item }) => ({ emotionId: item.emotionId, value: item.value })),
-        includedDesires: rows.filter((row) => row.kind === 'desire').map(({ item, view }) => ({
-            desireId: item.id, label: item.label, strength: item.strength, frustration: item.frustration, ...motivationMeta(view),
+        reason: mode === 'custom' ? '手动勾选' : block.inFocus ? '最近发言角色优先' : '按当前相关性、决策时机与状态强度筛选',
+        includedEmotions: emotions.filter((row) => row.persistent?.cause.trim()).map((row) => emotionMeta(row, row.persistent)),
+        includedImmediateEmotions: emotions.filter((row) => row.immediate?.cause.trim()).map((row) => emotionMeta(row, row.immediate)),
+        includedDesires: rows.filter((row) => row.kind === 'desire').map(({ item, view, decisionWindow, fullIntensityDecision }) => ({
+            decisionWindow, fullIntensityDecision, desireId: item.id, label: item.label, strength: item.strength, frustration: item.frustration, ...motivationMeta(view),
         })),
-        includedDrives: rows.flatMap((row) => row.kind === 'drive' ? [driveMeta(character, row.item)]
-            : (row.linked && emitted.get(row) === row.text ? row.linked.map((drive) => driveMeta(character, drive)) : [])),
-        excludedEmotions: Object.values(character.emotions).filter((item) => item.value > 0 && !includedEmotionIds.has(item.id)).map((item) => ({
-            emotionId: item.id, label: item.label, value: item.value,
-            reason: !evidencedEmotion(item) ? '缺少具体起因' : selectedEmotionIds.has(item.id) ? '超出最终字符上限' : `超出每名角色 ${limits.maxEmotions} 条情绪上限`,
-        })),
+        includedDrives: rows.flatMap((row) => row.kind === 'drive' ? [driveMeta(character, row.item, row)]
+            : (row.linked || []).map((drive) => driveMeta(character, drive, row))),
+        excludedEmotions,
         excludedDesires: Object.values(character.desires).filter((item) => !includedItems.has(item)).map((item) => ({
             desireId: item.id, label: item.label, reason: item.status !== 'active' ? `生命周期为 ${item.status}，默认不注入`
-                : selectedItems.has(item) ? '超出最终字符上限' : `超出每名角色 ${limits.maxDesires} 条欲望上限或当前无激活重量`,
+                : selectedItems.has(item) ? '超出最终字符上限' : `超出每名角色 ${limits.maxDesires} 条常规欲望上限或当前无激活重量`,
         })),
     };
 }
 
-function fitEntries(entries, maxChars, preserveOrder) {
-    const hasActionGuide = entries.some((row) => row.actionGuide);
-    const header = '[角色主观状态] 多种感受可共存。每条只描述该人物自身，其他人只能根据可见线索判断。'
-        + (hasActionGuide ? '结合角色性格、价值观、关系与当前认知，权衡不同回应的预期代价、风险与主观成功可能。' : '');
-    const fullText = entries.length ? [header, ...entries.map((row) => row.text)].join('\n') : '';
-    const emitted = new Map();
-    if (fullText.length <= maxChars) {
-        for (const row of entries) emitted.set(row, row.text);
-        return { text: fullText, fullText, emitted };
+const perspective = '每项只描述所属角色自身，多种感受可共存。他人的判断来自可见线索，玩家的选择由玩家决定。';
+const decisionGuide = '到了标注的决策时机，写出角色实际作出的选择。让情绪与欲望影响取舍，结合角色性格、价值观、关系与当前认知，权衡各做法的预期代价、风险与主观成功可能。选择可以是主动克制或有具体安排的暂缓。多个目标可以共同影响同一次选择。';
+
+function renderBlocks(blocks, emitted) {
+    const actors = [];
+    let hasWindow = false;
+    for (const block of blocks) {
+        const rows = block.entries.filter((row) => emitted.has(row));
+        if (!rows.length) continue;
+        if (rows.some((row) => row.actionGuide)) hasWindow = true;
+        const attrs = attributes({ 名称: block.character.characterName, 身份: block.character.characterKind === 'user' ? '玩家' : '角色' });
+        actors.push(`  <角色${attrs}>\n${rows.map((row) => '    ' + row.xml).join('\n')}\n  </角色>`);
     }
-    // Keep complete, attributed observations and their response conditions under tight settings.
-    const priorityOrder = preserveOrder ? [...entries].sort((a, b) => (b.due || 0) - (a.due || 0)) : entries;
-    const first = priorityOrder[0];
-    const lines = first && header.length + 1 + (first.shortText || first.text).length <= maxChars ? [header] : [];
-    let length = lines.join('').length;
-    for (const row of priorityOrder) {
-        const remaining = maxChars - length - (lines.length ? 1 : 0);
-        const line = row.text.length <= remaining ? row.text : row.shortText;
-        if (!line || line.length > remaining) continue;
-        length += line.length + (lines.length ? 1 : 0);
-        lines.push(line);
-        emitted.set(row, line);
+    if (!actors.length) return '';
+    const guide = hasWindow ? `\n  ${field('决策规则', decisionGuide)}` : '';
+    return `<角色状态集>\n  ${field('视角', perspective)}${guide}\n${actors.join('\n')}\n</角色状态集>`;
+}
+
+function fitEntries(blocks, maxChars) {
+    const entries = blocks.flatMap((block) => block.entries);
+    const emitted = new Set(entries);
+    const fullText = renderBlocks(blocks, emitted);
+    if (fullText.length <= maxChars) return { text: fullText, fullText, emitted };
+    emitted.clear();
+    // Limited callers only receive whole nodes, including the actor owning
+    // each observation and the decision guidance needed to interpret a window.
+    for (const row of entries.sort((a, b) => Number(Boolean(b.fullIntensityDecision)) - Number(Boolean(a.fullIntensityDecision)) || (b.due || 0) - (a.due || 0))) {
+        emitted.add(row);
+        if (renderBlocks(blocks, emitted).length > maxChars) emitted.delete(row);
     }
-    const actualLines = preserveOrder
-        ? [...(lines[0] === header ? [header] : []), ...entries.filter((row) => emitted.has(row)).map((row) => emitted.get(row))]
-        : lines;
-    return { text: emitted.size ? actualLines.join('\n') : '', fullText, emitted };
+    return { text: renderBlocks(blocks, emitted), fullText, emitted };
 }
 
 export function buildInjectionPlan(rawState, options = {}) {
@@ -226,9 +267,10 @@ export function buildInjectionPlan(rawState, options = {}) {
     const settledTurn = state.processedTurns.at(-1) || '';
     const currentTurn = options.latestNarrativeTurnId ?? settledTurn;
     const turnId = currentTurn === settledTurn ? settledTurn : '';
+    const events = turnId ? state.eventLog.filter((entry) => entry?.turnId === turnId && entry.eventId) : [];
     const scene = {
-        turnId, explicitPresence: options.latestNarrativeTurnId !== undefined, speakers: new Set(options.currentSpeakerNames || []), relevantIds: new Set(options.relevantCharacterIds || []),
-        appraised: new Set(state.eventLog.filter((entry) => turnId && entry?.turnId === turnId && entry.eventId).map((entry) => entry.characterId)),
+        events, turnId, explicitPresence: options.latestNarrativeTurnId !== undefined, speakers: new Set(options.currentSpeakerNames || []), relevantIds: new Set(options.relevantCharacterIds || []),
+        appraised: new Set(events.map((entry) => entry.characterId)),
     };
     const maxCharacters = Math.max(0, Number(options.maxCharacters ?? 3));
     const maxEmotions = Math.max(0, Number(options.maxEmotions ?? 4));
@@ -255,10 +297,7 @@ export function buildInjectionPlan(rawState, options = {}) {
         || Number(b.inFocus) - Number(a.inFocus) || b.peak - a.peak);
     const selected = mode === 'custom' ? requestedCharacterIds.map((id) => byId.get(id)).filter((block) => block?.entries.length)
         : active.slice(0, maxCharacters);
-    const entries = selected.flatMap((block) => block.entries);
-    // Keep manual selection order in the panel. Reserve prompt space for due responses across all selected characters.
-    if (mode === 'auto') entries.sort((a, b) => (b.due || 0) - (a.due || 0));
-    const { text, fullText, emitted } = fitEntries(entries, maxChars, mode === 'custom');
+    const { text, fullText, emitted } = fitEntries(selected, maxChars);
     const included = selected.filter((block) => block.entries.some((row) => emitted.has(row)));
     const includedIds = new Set(included.map((block) => block.character.characterId));
     const selectedIds = new Set(selected.map((block) => block.character.characterId));

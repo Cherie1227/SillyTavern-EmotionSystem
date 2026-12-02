@@ -125,3 +125,36 @@
     }
     #emotion-system-characters-page .es-roster-actions { justify-content: start; }
 }
+
+#emotion-system-wb-config .es-wb-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(13em, 100%), 1fr));
+    gap: 8px 14px;
+}
+#emotion-system-wb-config .es-wb-controls label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+#emotion-system-wb-config :is(input[type="search"], select) { width: 100%; }
+#emotion-system-wb-config :is(.es-wb-books, .es-wb-rows) { display: grid; gap: 7px; }
+#emotion-system-wb-config .es-wb-book {
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+#emotion-system-wb-config .es-wb-book-head,
+#emotion-system-wb-config .es-wb-title,
+#emotion-system-wb-config .es-wb-pin {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+#emotion-system-wb-config .es-wb-book-head { justify-content: space-between; }
+#emotion-system-wb-config .es-wb-book-head button { flex: none; }
+#emotion-system-wb-config :is(.es-wb-title, .es-wb-pin) { min-height: 36px; overflow-wrap: anywhere; }
+#emotion-system-wb-config small { display: block; color: var(--es-muted); }
+#emotion-system-wb-config .es-wb-pin { border-top: 1px solid var(--es-border); padding-top: 4px; }
+#emotion-system-wb-config .es-wb-source { overflow-wrap: anywhere; margin: 5px 0; }
+#emotion-system-wb-config .es-wb-actual { border-top: 1px solid var(--es-border); padding-top: 8px; }

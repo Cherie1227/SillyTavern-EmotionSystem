@@ -1,3 +1,4 @@
+import { normalizeWorldbookPreferences } from './worldbooks.js';
 import { readPersonality } from './personality.js';
 import { EMOTION_BY_ID, SCHEMA_VERSION } from './constants.js';
 
@@ -106,6 +107,22 @@ export function getDriveId(drive) {
     return String(drive.id || `drive:${stableHash(driveKey(drive))}`).slice(0, 200);
 }
 
+// Retain old decisions separately from the rolling window of contextual cues.
+// A replayed choice or outcome must not close or reopen a later decision.
+export function retainMotivationEvidence(entries) {
+    if (!Array.isArray(entries)) return [];
+    const normalized = [...new Set(entries.filter((entry) => typeof entry === 'string' && entry.length > 0)
+        .map((entry) => entry.slice(0, 800)))];
+    const cutoff = normalized.length - 64;
+    return normalized.filter((entry, index) => {
+        if (index >= cutoff) return true;
+        try {
+            const key = JSON.parse(entry);
+            return Array.isArray(key) && key.length === 2 && ['action', 'outcome'].includes(key[1]);
+        } catch { return false; }
+    });
+}
+
 export function readMotivation(raw = {}) {
     const text = (value, limit = 200) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
     const sources = new Map();
@@ -118,13 +135,17 @@ export function readMotivation(raw = {}) {
             channel: row.channel === 'immediate' ? 'immediate' : 'persistent',
         });
     }
+    const response = ['acted', 'restrained', 'deferred', 'unmet'].includes(raw?.response) ? raw.response : 'none';
+    const responseCause = text(raw?.responseCause, 500);
     return {
         sources: [...sources.values()].slice(-12),
-        response: ['acted', 'restrained', 'deferred', 'unmet'].includes(raw?.response) ? raw.response : 'none',
+        response,
         opportunity: ['available', 'blocked'].includes(raw?.opportunity) ? raw.opportunity : 'unknown',
-        cause: text(raw?.cause, 500), responseCause: text(raw?.responseCause, 500),
+        cause: text(raw?.cause, 500), responseCause,
+        lastActionCause: text(raw?.lastActionCause, 500) || (['acted', 'restrained', 'deferred'].includes(response) ? responseCause : ''),
+        lastFeedbackCause: text(raw?.lastFeedbackCause, 500) || (response === 'unmet' ? responseCause : ''),
         lastOutcomeEvidence: text(raw?.lastOutcomeEvidence), lastActionEvidence: text(raw?.lastActionEvidence),
-        lastTurnId: text(raw?.lastTurnId), evidenceIds: stringArray(raw?.evidenceIds, 64).map((id) => id.slice(0, 800)),
+        lastTurnId: text(raw?.lastTurnId), evidenceIds: retainMotivationEvidence(raw?.evidenceIds),
         observedZero: raw?.observedZero === true, observationTurn: text(raw?.observationTurn),
     };
 }
@@ -169,6 +190,7 @@ export function createCharacterState(characterId, characterName = characterId, c
         desires: {},
         drives: [],
         processedEvents: [],
+        processedFactIds: [],
         processedDesireEvidence: [],
         processedEmotionEvidence: [],
         lastChangedTurn: null,
@@ -186,6 +208,8 @@ export function createChatState() {
         eventLog: [],
         injectionLog: [],
         generationInjectionLog: [],
+        worldbookPreferences: normalizeWorldbookPreferences(),
+        worldInfoSnapshots: [],
         judgeInputLog: [],
         injection: { mode: 'auto', characterIds: [] },
     };
@@ -207,7 +231,7 @@ export function ensureCharacterState(raw, fallbackId = '') {
         base.personalityProcessedTurns = raw.personalityProcessedTurns.filter((id) => typeof id === 'string');
     }
     base.profileSource = ['manual', 'narrative', 'world', 'user', 'card'].includes(raw?.profileSource) ? raw.profileSource : '';
-    base.sourceEntryId = String(raw?.sourceEntryId || '').slice(0, 100);
+    base.sourceEntryId = String(raw?.sourceEntryId ?? '');
     base.trackingEnabled = typeof raw?.trackingEnabled === 'boolean' ? raw.trackingEnabled : characterKind !== 'user';
     base.pad = {
         P: clamp(raw?.pad?.P ?? 0, -1, 1),
@@ -217,6 +241,7 @@ export function ensureCharacterState(raw, fallbackId = '') {
     base.stress = clamp(raw?.stress ?? 0, 0, 100);
     base.fatigue = clamp(raw?.fatigue ?? 0, 0, 100);
     base.processedEvents = stringArray(raw?.processedEvents, 300);
+    base.processedFactIds = stringArray(raw?.processedFactIds, Infinity);
     base.processedDesireEvidence = stringArray(raw?.processedDesireEvidence, 600);
     base.processedEmotionEvidence = stringArray(raw?.processedEmotionEvidence, 600);
     base.lastChangedTurn = typeof raw?.lastChangedTurn === 'string' ? raw.lastChangedTurn : null;
@@ -315,6 +340,10 @@ export function ensureChatState(raw) {
             characterIds: Array.isArray(row.characterIds) ? row.characterIds.filter((id) => typeof id === 'string') : [],
         }));
     }
+    base.worldbookPreferences = normalizeWorldbookPreferences(raw.worldbookPreferences);
+    base.worldInfoSnapshots = Array.isArray(raw.worldInfoSnapshots)
+        ? clone(raw.worldInfoSnapshots.filter((row) => row && typeof row.turnId === 'string'
+            && Array.isArray(row.entries) && Array.isArray(row.omitted) && row.status === 'captured').slice(-20)) : [];
     base.snapshots = Array.isArray(raw.snapshots) ? clone(raw.snapshots).slice(-10) : [];
     base.eventLog = Array.isArray(raw.eventLog) ? clone(raw.eventLog).slice(-100) : [];
     base.injectionLog = Array.isArray(raw.injectionLog) ? clone(raw.injectionLog).slice(-100) : [];

@@ -26,11 +26,14 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
         generateRaw: async ({ prompt }) => {
             judgePrompt = JSON.stringify(prompt);
             return JSON.stringify({
+                contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
                 turnId, storyTimeAdvanceMinutes: 0, sceneTransition: false,
                 characters: [{
                     characterId: 'npc:酒馆老板', characterName: '酒馆老板', characterKind: 'npc', eventId: 'broken-promise', appraisal: {},
+                    facts: [{ evidenceId: 'promise', type: 'present', anchorQuote: message.mes, reactionQuote: '', connection: '' }],
+                    stateEvidenceId: 'promise', stateEvidenceQuote: message.mes,
                     padDelta: { P: -0.2, A: 0.2, D: 0 }, stressDelta: 10, fatigueDelta: 0,
-                    emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: '旅人失约', rootId: 'promise', evidenceId: 'promise', importantUnresolved: true }],
+                    emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: '旅人失约', rootId: 'promise', evidenceId: 'promise', evidenceQuote: message.mes, importantUnresolved: true }],
                     releaseUpdates: [],
                 }],
             });
@@ -39,15 +42,16 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
     globalThis.SillyTavern = { getContext: () => context };
     globalThis.document = { getElementById: () => null };
     onActivate();
+    handlers.get('GENERATION_AFTER_COMMANDS')();
     handlers.get('WORLD_INFO_ACTIVATED')([{ uid: 7, comment: '老板', key: ['酒馆老板'], content: '经营街角酒馆' }]);
     handlers.get('MESSAGE_RECEIVED')();
-    for (let attempt = 0; attempt < 30 && saves === 0; attempt += 1) await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(saves, 1);
+    for (let attempt = 0; attempt < 30 && !context.chatMetadata[STORAGE_KEY]?.processedTurns.includes(turnId); attempt += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(saves, 2);
     const npc = context.chatMetadata[STORAGE_KEY].characters['npc:酒馆老板'];
     assert.equal(npc.characterKind, 'npc');
     assert.equal(npc.profileSource, 'narrative');
     assert.equal(npc.emotions.anger.value, 30);
     assert.match(judgePrompt, /旅人是医师/);
     assert.match(judgePrompt, /经营街角酒馆/);
-    assert.match(injections.at(-1)[1], /酒馆老板｜持续情绪：愤怒 30/);
+    assert.match(injections.at(-1)[1], /<角色 名称="酒馆老板"[^>]*>[\s\S]*?<情绪[^>]*名称="愤怒"[^>]*延续="背景"/);
 });

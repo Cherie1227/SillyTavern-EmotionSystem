@@ -84,6 +84,10 @@ export function reindexChatHistory(state, start, count) {
         }
     }
 
+    state.worldInfoSnapshots = (state.worldInfoSnapshots || []).flatMap((row) => {
+        const id = turnId(row.turnId);
+        return id.startsWith('deleted-') ? [] : [{ ...row, turnId: id }];
+    });
     state.processedTurns = state.processedTurns.map(turnId);
     updateCharacters(state.characters);
     for (const snapshot of state.snapshots) {

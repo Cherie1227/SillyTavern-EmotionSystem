@@ -36,9 +36,13 @@ async function host(name, messages, chatMetadata = {}) {
         setExtensionPrompt: (_id, text) => injections.push(text),
         generateRaw: ({ prompt }) => {
             const payload = JSON.parse(prompt[1].content.slice(prompt[1].content.indexOf('{')));
+            const quote = payload.targetMessage.text;
             return new Promise((resolve) => calls.push({ id: payload.turnId, finish: () => resolve(JSON.stringify({
+                contractVersion: 'evidence.v1', storyTimeAdvanceMinutes: 0, sceneTransition: false, timeQuote: '', sceneQuote: '',
                 turnId: payload.turnId, characters: [{ characterId: 'a.png', characterName: '甲',
-                    eventId: payload.turnId, emotionUpdates: [], stressDelta: 10 }],
+                    eventId: payload.turnId, stateEvidenceId: payload.turnId, stateEvidenceQuote: quote,
+                    facts: [{ evidenceId: payload.turnId, type: 'present', anchorQuote: quote, reactionQuote: '', connection: '' }],
+                    emotionUpdates: [], stressDelta: 10 }],
             })) }));
         },
     };

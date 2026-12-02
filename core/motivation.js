@@ -1,17 +1,17 @@
 import { EMOTION_BY_ID } from './constants.js';
-import { clamp, getDriveId, readMotivation, round } from './state.js';
+import { clamp, getDriveId, readMotivation, retainMotivationEvidence, round } from './state.js';
 
 export { getDriveId };
 
 const RESPONSE_LABELS = { none: '尚未应对', acted: '已采取行动', restrained: '已主动克制', deferred: '已调整安排', unmet: '结果未达成，可继续' };
 const RULES = {
-    inactive: ['无需行动', ''],
-    background: ['背景倾向', '可在顺手的选择里自然体现。'],
-    next: ['下次机会', '在下一个确实能推动目标的机会体现取舍。'],
-    scene: ['当前相关场景', '在当前相关场景至少推进一步，规模由角色决定。'],
-    now: ['本轮应对', '本轮轮到角色作决定时给出一次具体应对。延期需要体现安排或代价的变化。'],
-    impulse: ['眼前回应', '眼前给出一次有指向的短时回应。可以很小，也可以是有根据的主动克制。'],
-    waiting: ['已应对，等待变化', '保留当前感受，等新的实质机会、期限或阻碍出现后再决定下一步。'],
+    inactive: { label: '无需决策', description: '' },
+    background: { label: '背景倾向', description: '眼前的选择涉及时，可体现这项偏好。' },
+    next: { label: '下次相关机会', window: '下次相关机会', description: '出现能推进所求的机会时作出选择。' },
+    scene: { label: '当前相关场景', window: '当前相关场景', description: '在当前相关场景内作出选择，角色也可以主动创造条件。' },
+    now: { label: '下个自主时点', window: '本轮轮到角色作选择时', description: '在下一个能自主决定的时点作出选择。' },
+    impulse: { label: '眼前的冲动', window: '眼前能自主作选择时', description: '眼前能作自主选择时，决定如何处理这股冲动。' },
+    waiting: { label: '本次已决策', description: '目标仍然有效。角色形成新判断、找到新的做法或获知局面变化时，可以产生下一次决策。' },
 };
 
 function text(value, limit) {
@@ -100,12 +100,13 @@ export function getMotivationView(character, item, kind = 'desire') {
     const opportunity = motivation.opportunity || 'unknown';
     let rule = ruleFor(active, responded, urgency, impulse);
     if (rule === 'background' && response === 'unmet' && opportunity === 'available') rule = 'next';
-    const [ruleLabel, baseText] = RULES[rule];
-    const previousOutcome = active && response === 'unmet' ? '已知这次未得到想要的结果，可根据目前的机会重新选择做法。' : '';
-    const ruleText = previousOutcome + baseText + (opportunity === 'blocked' && ['next', 'scene', 'now', 'impulse'].includes(rule)
-        ? '眼下条件受限，可选实际做得到的准备、替代手段或主动克制。' : '');
-    return { baseUrgency, urgency, impulse, activation, opportunity, response, responded, rule, ruleLabel, ruleText,
-        cause: motivation.cause || '', responseCause: motivation.responseCause || '' };
+    const timing = RULES[rule];
+    const ruleText = timing.description + (timing.window && opportunity === 'blocked' ? '眼下能够使用的手段受限。' : '');
+    return { baseUrgency, urgency, impulse, activation, opportunity, response, responded, rule,
+        ruleLabel: timing.label, ruleText, decisionWindow: timing.window || '',
+        cause: motivation.cause || '', responseCause: motivation.responseCause || '',
+        lastActionCause: motivation.lastActionCause || (responded ? motivation.responseCause : '') || '',
+        lastFeedbackCause: motivation.lastFeedbackCause || (response === 'unmet' ? motivation.responseCause : '') || '' };
 }
 
 function resolveTarget(character, row, turnId) {
@@ -180,8 +181,13 @@ export function applyMotivationUpdates(character, updates = [], { turnId, eventI
         }
         if (feedback) {
             if (row.opportunity === 'available' || row.opportunity === 'blocked') motivation.opportunity = row.opportunity;
-            if (isOutcome) motivation.lastOutcomeEvidence = evidenceId;
-            else if (row.response !== 'none') motivation.lastActionEvidence = evidenceId;
+            if (isOutcome) {
+                motivation.lastOutcomeEvidence = evidenceId;
+                motivation.lastFeedbackCause = cause;
+            } else if (row.response !== 'none') {
+                motivation.lastActionEvidence = evidenceId;
+                motivation.lastActionCause = cause;
+            }
             if (row.response === 'opportunity') {
                 motivation.response = 'none';
                 motivation.responseCause = '';
@@ -195,7 +201,7 @@ export function applyMotivationUpdates(character, updates = [], { turnId, eventI
         }
         motivation.cause = cause;
         motivation.lastTurnId = turnId;
-        motivation.evidenceIds = motivation.evidenceIds.slice(-64);
+        motivation.evidenceIds = retainMotivationEvidence(motivation.evidenceIds);
         item.motivation = motivation;
         record(character, item, before, changes, cause, eventId, evidenceId);
     }

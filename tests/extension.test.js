@@ -42,6 +42,7 @@ test('酒馆事件完成判定、聊天保存与下一轮注入闭环', async ()
         saveMetadata: async () => { saves += 1; },
         saveSettingsDebounced: () => {},
         generateRaw: async () => JSON.stringify({
+            contractVersion: 'evidence.v1', timeQuote: '', sceneQuote: '',
             turnId,
             storyTimeAdvanceMinutes: 0,
             sceneTransition: false,
@@ -50,10 +51,12 @@ test('酒馆事件完成判定、聊天保存与下一轮注入闭环', async ()
                 characterName: '角色 A',
                 eventId: 'event-goodbye',
                 appraisal: {},
+                facts: [{ evidenceId: 'goodbye', type: 'present', anchorQuote: message.mes, reactionQuote: '', connection: '' }],
+                stateEvidenceId: 'goodbye', stateEvidenceQuote: message.mes,
                 padDelta: { P: -0.3, A: 0.4, D: -0.2 },
                 stressDelta: 30,
                 fatigueDelta: 0,
-                emotionUpdates: [{ emotionId: 'sadness', S: 50, R: 0, cause: '对方离开', rootId: 'goodbye', evidenceId: 'goodbye', importantUnresolved: true }],
+                emotionUpdates: [{ emotionId: 'sadness', S: 50, R: 0, cause: '对方离开', rootId: 'goodbye', evidenceId: 'goodbye', evidenceQuote: message.mes, importantUnresolved: true }],
                 releaseUpdates: [],
             }],
         }),
@@ -82,12 +85,12 @@ test('酒馆事件完成判定、聊天保存与下一轮注入闭环', async ()
     assert.equal(injectionLog.length, 1);
     assert.equal(injectionLog[0].turnId, turnId);
     assert.equal(injectionLog[0].kind, 'next-injection');
-    assert.match(injectionLog[0].text, /悲伤 30/);
+    assert.match(injectionLog[0].text, /<情绪[^>]*名称="悲伤"[^>]*延续="背景"/);
     handlers.get('GENERATION_AFTER_COMMANDS')();
     const latestInjection = injections.at(-1);
     assert.equal(injectionLog[0].text, latestInjection[1]);
-    assert.match(latestInjection[1], /悲伤 30/);
-    assert.match(latestInjection[1], /压力 30/);
+    assert.match(latestInjection[1], /<情绪[^>]*名称="悲伤"[^>]*延续="背景"/);
+    assert.match(latestInjection[1], /<身心状态>[^<]*高唤醒/);
     assert.doesNotMatch(latestInjection[1], /摔门|哭泣/);
 });
 
@@ -130,6 +133,6 @@ test('普通新楼按新索引保存生成前注入，自动判定关闭也不�
     assert.equal(state.generationInjectionLog[0].expectedMessageIndex, 1);
     assert.equal(state.generationInjectionLog[0].previousCharacterMessageIndex, -1);
     assert.equal(state.generationInjectionLog[0].generationKind, 'new-message');
-    assert.match(state.generationInjectionLog[0].text, /愤怒 45/);
+    assert.match(state.generationInjectionLog[0].text, /<情绪[^>]*名称="愤怒"[^>]*延续="明确"/);
     assert.deepEqual(state.processedTurns, []);
 });

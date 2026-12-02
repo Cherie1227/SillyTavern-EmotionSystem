@@ -30,7 +30,7 @@ test('自动判定关闭时手动状态仍可注入，注入开关可单独关�
     globalThis.SillyTavern = { getContext: () => context };
     globalThis.document = { getElementById: () => null };
     onActivate();
-    assert.match(injections.at(-1)[1], /愤怒 45/);
+    assert.match(injections.at(-1)[1], /<情绪[^>]*名称="愤怒"[^>]*延续="明确"/);
     settings.injectionEnabled = false;
     handlers.get('GENERATION_AFTER_COMMANDS')();
     assert.equal(injections.at(-1)[1], '');

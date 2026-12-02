@@ -187,7 +187,7 @@ test('欲望可独立触发注入，按当下迫切提示应对并给角色保�
     assert.match(plan.text, /目标一/);
     assert.match(plan.text, /目标二/);
     assert.doesNotMatch(plan.text, /目标三/);
-    assert.match(plan.text, /在当前相关场景至少推进一步/);
+    assert.match(plan.text, /<决策时机>当前相关场景<\/决策时机>/);
     assert.doesNotMatch(plan.text, /建设性·趋近|破坏性·趋近/);
     assert.match(plan.text, /预期代价、风险与主观成功可能/);
     assert.match(plan.text, /角色性格、价值观、关系与当前认知/);
