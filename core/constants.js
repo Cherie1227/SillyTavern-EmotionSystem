@@ -1,6 +1,6 @@
 export const STORAGE_KEY = 'emotion_system_v1';
 export const SCHEMA_VERSION = 2;
-export const EXTENSION_VERSION = '0.4.0';
+export const EXTENSION_VERSION = '0.4.1';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
@@ -49,15 +49,15 @@ export const EMOTION_DEFINITIONS = Object.freeze([
     definition('curiosity', '好奇', '当下体验与注意', 'mixed', '注意被信息缺口吸引，想知道或弄明白。'),
     definition('surprise', '惊讶', '当下体验与注意', 'mixed', '发生的事明显出乎角色预料。'),
     definition('boredom', '无聊', '当下体验与注意', 'negative', '眼前的事使角色难以投入，觉得乏味或盼有变化。'),
-    definition('anticipation', '期待', '期待、获得与失去', 'positive', '对尚未来临的结果产生盼望；计划本身只说明打算。'),
+    definition('anticipation', '期待', '期待、获得与失去', 'positive', '对尚未来临的结果产生盼望。越珍视这个结果，也可能越担心落空。计划本身只说明打算。'),
     definition('contentment', '满足', '期待、获得与失去', 'positive', '角色在意的需要得到回应，觉得称心。'),
-    definition('disappointment', '失望', '期待、获得与失去', 'negative', '结果或眼下得到的消息低于原有期待。'),
+    definition('disappointment', '失望', '期待、获得与失去', 'negative', '角色察觉结果低于原有期待。若同时认为受到了不公对待，可以既失望又生气。'),
     definition('sadness', '悲伤', '期待、获得与失去', 'negative', '因为失落或珍视之物的失去感到难过。'),
-    definition('security', '安心', '安危、负担与掌控', 'positive', '角色觉得眼下安全、稳妥或有所依靠。'),
+    definition('security', '安心', '安危、负担与掌控', 'positive', '角色觉得眼下安全、稳妥或有所依靠。能依靠某人和仍担心某个结果可以同时成立。'),
     definition('anxiety', '焦虑', '安危、负担与掌控', 'negative', '不确定的风险或压力使角色牵挂不安，也可较弥散。'),
     definition('fear', '恐惧', '安危、负担与掌控', 'negative', '角色将某种可能或当前处境体验为威胁，产生惧怕。'),
     definition('helplessness', '无助', '安危、负担与掌控', 'negative', '觉得自己无从改变眼下的处境。'),
-    definition('relief', '释然', '安危、负担与掌控', 'positive', '此前在意的忧虑、负担或纠结现在确有松解。'),
+    definition('relief', '释然', '安危、负担与掌控', 'positive', '此前在意的忧虑、负担或纠结现在确有松解。得知风险解除时，释然可以与当下明示的余悸共存。'),
     definition('anger', '愤怒', '受阻、冒犯与排斥', 'negative', '因受到阻碍、侵犯或不公平对待而恼怒。'),
     definition('disgust', '厌恶', '受阻、冒犯与排斥', 'negative', '面对对象时感到排斥、嫌恶。'),
     definition('contempt', '轻蔑', '受阻、冒犯与排斥', 'negative', '因贬低对方的品质、能耐或做法而轻视。'),
