@@ -6,7 +6,7 @@ const feelings = new Set('05 06 07 08 09 10 11 12 13 16 21 42 43 45 46 47 48 49 
 function tierFor(code, info, stability) {
     if (stability === 'core' || stability === 'general') return stability;
     const limited = info.audience !== 'shared' || Boolean(info.condition || info.domain);
-    if (code === '44' || (limited && (info.mode === 'habit' || (info.mode === 'skill' && code === '58')))) return 'local';
+    if (code === '44' || (limited && info.mode === 'skill' && code === '58')) return 'local';
     return 'general';
 }
 
@@ -113,14 +113,14 @@ export function noteStatuses(notes, keyFor) {
         const confirmed = [];
         const established = baselines.length > 0;
         const tier = list.find(row => row.stability === 'core') ? 'core'
-            : list.some(row => row.stability === 'general') || list[0].type !== 'habit' ? 'general' : 'local';
+            : 'general';
         const records = baselines.map(row => ({ ...row, status: 'baseline' }));
         for (const row of history) {
             // A new statement of intent can be remembered immediately; permanence
             // requires subsequent evidence in the same scope.
             let status = 'observation';
             if (row.type !== 'description' && ['repeat','confirmation'].includes(row.kind)) {
-                const info = { ...row, mode: row.type === 'habit' ? 'habit' : 'trait' };
+                const info = { ...row, mode: 'trait' };
                 const retained = tier === 'core' && row.retention && eligibility(confirmed, 1, 'general', '', info);
                 confirmed.push({ ...row, interpersonal: Boolean(row.target), direction: 1 });
                 if (retained || (tier !== 'core' && eligibility(confirmed, 1, tier, '', info))) status = 'established';

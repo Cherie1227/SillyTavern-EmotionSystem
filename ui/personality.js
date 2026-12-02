@@ -1,4 +1,6 @@
-import { getPersonalityView } from '../core/personality.js';
+import { syncFilterButtons } from './tide-controls.js';
+import { createTidePortrait } from './tide-portrait.js';
+import { getHabitRecords, getPersonalityView } from '../core/personality.js';
 import { PERSONALITY_GROUPS } from '../core/personality-catalog.js';
 import { byId, make } from './elements.js';
 
@@ -8,7 +10,7 @@ const routeNames = { long_term: '长期经历', shock: '重大事件后续', pra
 const sourceNames = { personality: '性格设定', description: '角色描述', scenario: '场景设定', mes_example: '示例对白', profile: '人物档案', manual: '手动档案', world: '世界书' };
 const audiences = { shared: '通用', user: '对玩家', others: '对外', specific: '特定对象' };
 const tiers = { local: '局部', general: '一般', core: '核心' };
-const noteTypes = { principle: '人物原则', habit: '情境习惯', description: '性格描述' };
+const noteTypes = { principle: '人物原则', description: '性格描述' };
 const noteStatuses = { baseline: '初始设定', observation: '剧情观察', corroborated: '印证已有', established: '当前已确认' };
 const evidenceKinds = { start: '变化起点', observe: '当轮观察', repeat: '印证已有', contrast: '前后对照', feeling: '内在体验', confirmation: '后续检验' };
 
@@ -81,6 +83,8 @@ function stateDetails(state) {
 function facetDetails(facet, expanded, otherFacet, otherLabel) {
     const details = make('details', 'es-persona-facet');
     details.dataset.facetId = facet.id;
+    details.dataset.domain = facet.domain || '';
+    details.dataset.group = facet.group;
     details.open = expanded;
     const summary = make('summary');
     const current = valueText(facet.current, facet.direction, facet.trend);
@@ -90,6 +94,20 @@ function facetDetails(facet, expanded, otherFacet, otherLabel) {
     else if (current === '未知' && facet.observations.length) value = '已有观察';
     else if (current === '未知' && otherFacet && hasEvidence(otherFacet)) value = '另一侧有依据';
     summary.append(make('strong', '', facet.label), make('span', 'es-persona-facet-score', value));
+    const plot = make('span', 'es-tide-facet-track');
+    plot.setAttribute('aria-hidden', 'true');
+    if (Number.isFinite(facet.current)) {
+        const fill = make('span', 'es-tide-facet-fill');
+        fill.style.width = facet.current + '%';
+        plot.append(fill);
+    }
+    for (const [type, marker] of [['initial', facet.baseline], ['other', otherFacet?.current]]) {
+        if (!Number.isFinite(marker)) continue;
+        const tick = make('i', 'es-tide-facet-' + type);
+        tick.style.left = marker + '%';
+        plot.append(tick);
+    }
+    if (plot.childElementCount) summary.append(plot);
     details.append(summary);
     if (facet.meaning) details.append(make('p', 'emotion-system-card-note', facet.meaning));
     details.append(stateDetails(facet));
@@ -145,6 +163,137 @@ function noteDetails(note) {
     return article;
 }
 
+const habitStatuses = { established: '已确认', observed: '观察中', paused: '已暂停', retired: '已结束' };
+
+function habitDetails(habit, open) {
+    const item = make('details', 'es-persona-habit');
+    item.dataset.habitId = habit.id;
+    item.dataset.habitStatus = habit.status;
+    item.open = open.has(habit.id);
+    const title = make('summary');
+    title.append(make('strong', '', habit.meaning || habit.reactions?.join('、') || '习惯记录'),
+        make('small', '', habitStatuses[habit.status] || '历史记录'));
+    item.append(title);
+    const body = make('div', 'es-persona-habit-detail');
+    const add = (label, value) => {
+        if (!value) return;
+        const pair = make('dl', 'es-record-fact');
+        pair.append(make('dt', '', label), make('dd', '', value));
+        body.append(pair);
+    };
+    add('范围', [...new Set([audiences[habit.audience], habit.target, habit.domain, habit.scopeKey,
+        { situation: '特定场景', relationship: '特定关系' }[habit.scope]].filter(Boolean))].join(' · '));
+    add('关系阶段', habit.stage);
+    add('生效条件', habit.condition);
+    if (habit.trigger !== habit.condition) add('触发', habit.trigger);
+    if (habit.reactions?.length && habit.meaning) add('表现', habit.reactions.join('、'));
+    add('例外', habit.exception);
+    const source = sourceNames[habit.source] || ({ story: '剧情正文', card: '角色卡' })[habit.source] || habit.source;
+    add('依据', [source, floorName(habit.turnId), habit.evidenceCount ? habit.evidenceCount + ' 条证据' : ''].filter(Boolean).join(' · '));
+    const proof = habit.habitQuote || habit.quote;
+    if (proof) body.append(make('blockquote', '', proof));
+    const last = habit.lastOpportunity;
+    if (last?.quote) {
+        add('最近适用记录', [floorName(last.turnId), last.status === 'matched' ? '符合触发条件' : '触发条件排除'].filter(Boolean).join(' · '));
+        if (last.quote !== proof) body.append(make('blockquote', '', last.quote));
+    }
+    item.append(body);
+    return item;
+}
+
+function renderHabits(personality, player, sameSelection) {
+    const list = el('habits-list');
+    if (!list) return;
+    const rows = getHabitRecords(personality, player?.key || '');
+    const open = new Set(sameSelection ? [...list.querySelectorAll('[data-habit-id][open]')].map(item => item.dataset.habitId) : []);
+    const showPast = sameSelection && list.querySelector('.es-persona-habit-history')?.open;
+    const personal = [], directed = [], history = [];
+    for (const row of rows) {
+        if (row.audience === 'user' && (!player?.key || (row.audienceKey && row.audienceKey !== player.key))) continue;
+        if (row.status !== 'established') history.push(row);
+        else if (row.audience === 'shared') personal.push(row);
+        else if (row.audience === 'user') directed.push(row);
+        else history.push(row);
+    }
+    const nodes = [];
+    for (const [title, group] of [['个人习惯', personal], [player?.name ? '对 ' + player.name + ' 的习惯' : '对当前玩家的习惯', directed]]) {
+        const section = make('section', 'es-persona-habit-group');
+        const head = make('div', 'es-record-group-heading');
+        head.append(make('h5', '', title), make('small', '', group.length + ' 条'));
+        section.append(head);
+        if (group.length) section.append(...group.map(row => habitDetails(row, open)));
+        else section.append(make('p', 'es-record-empty', '暂无已确认的习惯。'));
+        nodes.push(section);
+    }
+    if (history.length) {
+        const box = make('details', 'es-persona-habit-history');
+        box.open = Boolean(showPast);
+        box.append(make('summary', '', '观察、历史与其他适用范围 · ' + history.length), ...history.map(row => habitDetails(row, open)));
+        nodes.push(box);
+    }
+    list.replaceChildren(...nodes);
+}
+
+// A motivation event can identify a sourced clue about a goal directed at this
+// player. The save format does not identify the parties to a promise or its status.
+function commitmentClues(state, characterId, player) {
+    if (!player?.key) return [];
+    const owners = new Map();
+    for (const turn of state.personalityTimeline || []) {
+        if (!owners.has(turn.turnId)) owners.set(turn.turnId, new Set());
+        owners.get(turn.turnId).add(turn.playerKey || '');
+    }
+    const belongsToPlayer = id => owners.get(id)?.size === 1 && owners.get(id).has(player.key);
+    const names = new Set([player.name, ...(player.aliases || [])].filter(Boolean));
+    const goals = state.characters?.[characterId]?.desires || {};
+    const clues = new Map();
+    for (const log of [...(state.eventLog || [])].reverse()) {
+        if (log?.characterId !== characterId || !log.eventId || !belongsToPlayer(log.turnId)
+            || !Array.isArray(log.desireChanges) || !Array.isArray(log.facts)) continue;
+        for (const change of log.desireChanges) {
+            if (!change?.evidenceId || !Array.isArray(change.eventTypes) || !change.eventTypes.includes('commitment')) continue;
+            const goal = goals[change.desireId];
+            if (!goal?.target || !belongsToPlayer(goal.createdTurn)) continue;
+            if (goal.target !== '{{user}}' && !names.has(goal.target)) continue;
+            const facts = log.facts.filter(f => f?.evidenceId === change.evidenceId);
+            const fact = facts.length === 1 ? facts[0] : null;
+            if (fact?.type !== 'present' || typeof fact.reactionQuote !== 'string' || !fact.reactionQuote.trim()) continue;
+            const id = JSON.stringify([log.turnId, log.eventId, change.desireId]);
+            if (!clues.has(id)) clues.set(id, { id, turnId: log.turnId, title: change.label || goal.label, quotes: new Set() });
+            const quotes = clues.get(id).quotes;
+            if (typeof fact.anchorQuote === 'string' && fact.anchorQuote.trim()) quotes.add(fact.anchorQuote);
+            quotes.add(fact.reactionQuote);
+        }
+    }
+    return [...clues.values()];
+}
+
+function renderCommitments(state, characterId, player, sameSelection) {
+    const list = el('commitments-list');
+    if (!list) return;
+    const clues = commitmentClues(state, characterId, player);
+    if (!clues.length) {
+        list.replaceChildren(make('p', 'es-record-empty', '暂无可核对的承诺记录。'),
+            make('p', 'es-record-explanation', '当前版本尚未单独记录角色与玩家的承诺及履行状态。'));
+        return;
+    }
+    const open = new Set(sameSelection ? [...list.querySelectorAll('[data-commitment-clue][open]')].map(e => e.dataset.commitmentClue) : []);
+    const heading = make('div', 'es-record-group-heading');
+    heading.append(make('h5', '', '与目标有关的承诺线索'), make('small', '', clues.length + ' 条'));
+    const explanation = make('p', 'es-record-explanation',
+        '这些正文记录来自与' + (player.name || '当前玩家') + '有关的目标。承诺双方及履行状态尚未单独记录。');
+    const records = clues.map(clue => {
+        const item = make('details', 'es-record-pledge');
+        item.dataset.commitmentClue = clue.id;
+        item.open = open.has(clue.id);
+        const summary = make('summary');
+        summary.append(make('strong', '', clue.title || '目标记录'), make('small', '', floorName(clue.turnId)));
+        item.append(summary, ...[...clue.quotes].map(quote => make('blockquote', '', quote)));
+        return item;
+    });
+    list.replaceChildren(heading, explanation, ...records);
+}
+
 function chartRow(domain, selected, choose, otherValue, otherLabel) {
     const row = make('button', 'es-persona-axis');
     row.type = 'button';
@@ -181,7 +330,9 @@ function chartRow(domain, selected, choose, otherValue, otherLabel) {
 }
 
 export function createPersonalityPage({ getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze, selectCharacter }) {
+    const tide = createTidePortrait();
     let selectedId = '';
+    let selectedPlayerKey = '';
     let domainId = '';
     let groupId = 'all';
     let lens = 'others';
@@ -206,6 +357,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         el('body').hidden = !character;
         const button = el('analyze');
         if (!character) {
+            tide.reset();
             button.disabled = true;
             el('status').textContent = '当前聊天还没有角色。可在角色管理页同步来源或建立档案。';
             return;
@@ -231,6 +383,10 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         el('user').setAttribute('aria-pressed', String(lens === 'user'));
         el('others').setAttribute('aria-pressed', String(lens === 'others'));
         const model = saved?.personality;
+        const sameRecords = sameCharacter && selectedPlayerKey === (player?.key || '');
+        renderHabits(model, player, sameRecords);
+        renderCommitments(state, selectedId, player, sameRecords);
+        selectedPlayerKey = player?.key || '';
         const changedPlayer = Boolean(model && player?.key && model.playerKey !== player.key);
         const visibleModel = changedPlayer ? { ...model, playerKey: player.key } : model;
         const view = getPersonalityView(visibleModel, lens);
@@ -279,6 +435,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
             el('domain-title').focus({ preventScroll: true });
             el('domain-title').scrollIntoView({ block: 'nearest' });
         }, comparisonValue(domain.id), otherLabel)));
+        tide.render(chart, view.domains);
         const open = new Set(sameCharacter ? [...el('body').querySelectorAll('details[open][data-facet-id]')].map((node) => node.dataset.facetId) : []);
         const details = (facet) => facetDetails(facet, open.has(facet.id), otherFacets.get(facet.id), otherLabel);
         const hasVisibleEvidence = (facet) => hasEvidence(facet) || (other && hasEvidence(otherFacets.get(facet.id)));
@@ -291,6 +448,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
                 return option;
             }));
             groupPicker.value = groupId;
+            syncFilterButtons(groupPicker);
         }
         el('back').hidden = !chartMode;
         const showUnknown = el('show-unknown');
@@ -354,16 +512,18 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
     }
 
     function reset() {
+        tide.reset();
         generation++;
         lens = 'others';
         selectedId = '';
+        selectedPlayerKey = '';
         domainId = '';
         groupId = 'all';
         if (el('show-unknown')) el('show-unknown').checked = false;
         notices.clear();
         if (el('compare')) el('compare').checked = false;
         pending.clear();
-        for (const id of ['status', 'character', 'chart', 'facets', 'dark-list', 'notes-list', 'group', 'domain-title', 'caption']) {
+        for (const id of ['status', 'character', 'chart', 'facets', 'dark-list', 'notes-list', 'habits-list', 'commitments-list', 'group', 'domain-title', 'caption']) {
             el(id)?.replaceChildren();
         }
         if (el('body')) el('body').hidden = true;

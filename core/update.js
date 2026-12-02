@@ -370,6 +370,10 @@ export function restoreLatestSnapshot(currentState) {
     const snapshot = next.snapshots.at(-1);
     if (!snapshot) return { state: next, restored: false };
     next.characters = ensureChatState({ characters: snapshot.characters }).characters;
+    if (next.affectHistory) {
+        next.affectHistory.rows = next.affectHistory.rows.filter(row => row.turnId !== snapshot.turnId);
+        if (!next.affectHistory.rows.length) delete next.affectHistory;
+    }
     next.snapshots = next.snapshots.slice(0, -1);
     next.processedTurns = next.processedTurns.filter((id) => id !== snapshot.turnId);
     next.relationshipSourceSnapshots = next.relationshipSourceSnapshots.filter(row => row.turnId !== snapshot.turnId);

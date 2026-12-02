@@ -164,3 +164,13 @@
     margin: 4px 0;
     padding-inline-start: 1.3em;
 }
+
+.es-persona-habit-group h5 { margin: .7rem 0 .25rem; font-size: .92em; color: var(--es-accent); }
+.es-persona-habit-group + .es-persona-habit-group,
+.es-persona-habit-history { margin-top: .8rem; }
+.es-persona-habit { border-top: 1px solid var(--es-border); overflow-wrap: anywhere; }
+.es-persona-habit summary { padding: .55rem 0; cursor: pointer; }
+.es-persona-habit summary small { margin-inline-start: .6rem; color: var(--es-muted); }
+.es-persona-habit-detail p, .es-persona-habit-detail blockquote { margin: .25rem 0 .55rem; }
+.es-persona-habit-detail blockquote { border-inline-start: 2px solid var(--es-border); padding-inline-start: .55rem; color: var(--es-muted); }
+.es-persona-habit-history > summary { cursor: pointer; color: var(--es-muted); }

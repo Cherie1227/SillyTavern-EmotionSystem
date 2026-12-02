@@ -2,9 +2,10 @@ import { DEFAULT_SETTINGS, EXTENSION_VERSION, STORAGE_KEY } from './core/constan
 import { BACKUP_STORAGE_KEY, addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
 import { clone, createCharacterState, createChatState, ensureChatState } from './core/state.js';
 import { packRelationshipState } from './core/relationship-storage.js';
-import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
+import { affectBefore, checkAffectAfter, inputSignature, keepAffectInput, prepareAffectHistory, recordAffect, remapAffectHistory, replaceAffectFloor, settleAffectEdit } from './core/affect-history.js';
+import { restoreLatestSnapshot } from './core/update.js';
 import { getDriveId, getMotivationView } from './core/motivation.js';
-import { deletedRange, prunePersonalityTurns, reindexChatHistory } from './core/chat-history.js';
+import { deletedRange, prunePersonalityTurns, reindexChatHistory, updatePersonalityMinutes } from './core/chat-history.js';
 import { getEmotionAppraisalSchema, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
 import { buildInjectionPlan } from './core/injection.js';
 import { filterJudgeText } from './core/input-filter.js';
@@ -539,6 +540,34 @@ function relevantCharacterIds(state = getChatState(), candidates = getCandidates
         .map((candidate) => candidate.characterId);
 }
 
+function currentHabitContext(state, player, settings, generationType) {
+    const chat = context.chat || [];
+    let index = chat.findLastIndex(message => message && !message.is_system && String(message.mes || '').trim());
+    // A discarded alternative is not the scene used to generate its replacement.
+    if (index >= 0 && !chat[index].is_user && ['swipe', 'regenerate'].includes(generationType)) {
+        do { index--; } while (index >= 0 && (!chat[index] || chat[index].is_system || !String(chat[index].mes || '').trim()));
+    }
+    if (index < 0) return null;
+    const message = chat[index], turnId = createTurnId(index, message);
+    if (message.is_user) {
+        const avatar = message.original_avatar || message.avatar;
+        const belongsToPlayer = avatar && player.key !== player.name
+            ? avatar === player.key : !message.name || player.aliases.includes(message.name);
+        if (!belongsToPlayer) return null;
+    } else {
+        const owner = state.personalityTimeline?.findLast(row => row.turnId === turnId)?.playerKey;
+        if (owner && owner !== player.key) return null;
+    }
+    const body = String(message.mes || '').replace(/<角色状态集(?:\s[^>]*)?>[\s\S]*?(?:<\/角色状态集\s*>|$)/gu, '');
+    if (/\[ANIMA_(?:Chat_History|Knowledge)_Container\]/iu.test(body)) return null;
+    const { text } = filterJudgeText(body, { preprocessRules: settings.judgePreprocessRules });
+    if (!text) return null;
+    const directCard = context.groupId == null && context.characterId != null
+        ? context.characters?.[context.characterId] : null;
+    return { text, speakerName: message.name || '', isUser: Boolean(message.is_user), turnId,
+        directCharacterId: directCard?.avatar || directCard?.name || '' };
+}
+
 function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
     const settings = getSettings();
     const candidates = getCandidates();
@@ -548,6 +577,8 @@ function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
     const lookup = new Map(candidates.map(row => [row.characterId, row]));
     const plan = buildInjectionPlan(rawState, {
         playerKey: player.key, playerName: player.name, playerAliases: player.aliases,
+        injectHabits: settings.injectHabits,
+        habitContext: settings.injectHabits ? currentHabitContext(rawState, player, settings, sourceOptions.generationType) : null,
         relationshipSeed: relationshipSeed(rawState),
         relationshipSources: id => lookup.has(id) ? currentRelationshipSources(liveContext(), rawState, lookup.get(id), player.key, sourceOptions) : {},
         relationshipLastSources: id => {
@@ -762,7 +793,11 @@ function analyzeLatestMessage(manual = false, messageIndex = latestCharacterMess
     const playerKey = getPersonalityPlayer().key;
     const current = () => originSession === session && chat === chatIdentity() && getPersonalityPlayer().key === playerKey
         && context.chat?.[messageIndex] && createTurnId(messageIndex, context.chat[messageIndex]) === turnId;
-    const run = () => current() && analyzeMessage(manual, messageIndex, turnId, current);
+    const run = async () => {
+        if (!current()) return;
+        if (affectWork(getChatState()) && !await retryAffectQueue(manual)) return;
+        if (current()) return analyzeMessage(manual, messageIndex, turnId, current);
+    };
     analysisQueue = analysisQueue.then(run, run);
     return analysisQueue;
 }
@@ -774,12 +809,69 @@ function setRelationshipFrame(state, frame) {
     state.relationshipSourceSnapshots.push(frame);
 }
 
+function affectFrame(candidates, userPersona, settings) {
+    return { candidates: candidates.map(({characterId, characterName, characterKind, profile, profileSource}) =>
+        ({characterId, characterName, characterKind, profile, profileSource})), userPersona, excludes: excludedCharacterNames(),
+        historyLength: settings.historyLength, preprocessRules: settings.judgePreprocessRules,
+        trackNarrativeNpcs: settings.trackNarrativeNpcs, maxUpdatedCharacters: settings.maxUpdatedCharacters };
+}
+
+function affectDigest(state, judgeInput, candidates) {
+    const states = promptStates(state, candidates);
+    return inputSignature([judgeInput.contextMessages.map(m => [m.name, m.isUser, m.text]),
+        Object.keys(states).sort().map(id => [id, states[id] || null])]);
+}
+
+async function judgeEmotionFloor({ state, candidates, known, turnId, judgeInput, settings, userPersona, trace, excludes }) {
+    const currentStates = promptStates(state, candidates);
+    const worldInfoSnapshot = worldSnapshotForTurn(state, turnId);
+    const prompt = buildJudgeMessages({
+        turnId,
+        targetMessage: judgeInput.targetMessage,
+        contextMessages: judgeInput.contextMessages,
+        candidates,
+        currentStates,
+        trackNarrativeNpcs: settings.trackNarrativeNpcs,
+        excludedCharacterNames: excludes || excludedCharacterNames(),
+        maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
+        maxUpdatedCharacters: settings.maxUpdatedCharacters,
+        userPersona,
+        activatedWorldInfoEntries: worldInfoSnapshot.entries,
+        worldInfoContext: { status: worldInfoSnapshot.status, turnId },
+    });
+    const raw = await requestAppraisal(prompt, settings, getEmotionAppraisalSchema(currentStates), { kind: 'emotion', turnId, trace });
+    const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
+        targetText: judgeInput.targetMessage.text,
+        backgroundTexts: [
+            ...judgeInput.contextMessages.map((entry) => entry.text),
+            ...worldInfoSnapshot.entries.map((entry) => entry.content),
+            ...candidates.map((entry) => entry.profile),
+            ...Object.values(currentStates).map((entry) => entry?.profile),
+            userPersona.description,
+        ],
+        reservedEvidenceIds: worldInfoSnapshot.entries.flatMap((entry) => [entry.entryId, entry.uid, entry.title]),
+        currentStates,
+        allowedCharacterIds: known.map((candidate) => candidate.characterId),
+        knownCharacters: known,
+        allowNarrativeNpcs: settings.trackNarrativeNpcs,
+        excludedCharacterNames: excludes || excludedCharacterNames(),
+        maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
+        maxUpdatedCharacters: settings.maxUpdatedCharacters,
+    });
+    if (appraisal.turnId !== turnId) throw new Error('判定结果 turnId 不一致，已放弃本次结算。');
+    return appraisal;
+}
+
+function affectSettings(settings) {
+    return { padHalfLifeMinutes: settings.padHalfLifeMinutes, aftershockMultiplier: settings.aftershockMultiplier };
+}
+
 async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame) {
     const settings = getSettings();
     if (!settings.enabled && !manual) return;
     const message = context.chat[messageIndex];
     const state = getChatState();
-    if (state.processedTurns.includes(turnId)) {
+    if (state.processedTurns.includes(turnId) || state.affectHistory?.rows.some(r => r.turnId === turnId && !r.pending)) {
         if (manual) notify('这条正文已经完成结算，无需重复处理。', 'info');
         return;
     }
@@ -816,47 +908,12 @@ async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame
             }
             throw new Error('最新正文经过预处理后为空，已取消判定。请检查提取／排除规则。');
         }
-        const currentStates = promptStates(state, candidates);
-        const worldInfoSnapshot = worldSnapshotForTurn(state, turnId);
-        const prompt = buildJudgeMessages({
-            turnId,
-            targetMessage: judgeInput.targetMessage,
-            contextMessages: judgeInput.contextMessages,
-            candidates,
-            currentStates,
-            trackNarrativeNpcs: settings.trackNarrativeNpcs,
-            excludedCharacterNames: excludedCharacterNames(),
-            maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
-            maxUpdatedCharacters: settings.maxUpdatedCharacters,
-            userPersona,
-            activatedWorldInfoEntries: worldInfoSnapshot.entries,
-            worldInfoContext: { status: worldInfoSnapshot.status, turnId },
-        });
-        const raw = await requestAppraisal(prompt, settings, getEmotionAppraisalSchema(currentStates), { kind: 'emotion', turnId, trace });
+        const appraisal = await judgeEmotionFloor({ state, candidates, known, turnId, judgeInput, settings, userPersona, trace });
         if (!current()) return;
-        const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
-            targetText: judgeInput.targetMessage.text,
-            backgroundTexts: [
-                ...judgeInput.contextMessages.map((entry) => entry.text),
-                ...worldInfoSnapshot.entries.map((entry) => entry.content),
-                ...candidates.map((entry) => entry.profile),
-                ...Object.values(currentStates).map((entry) => entry?.profile),
-                userPersona.description,
-            ],
-            reservedEvidenceIds: worldInfoSnapshot.entries.flatMap((entry) => [entry.entryId, entry.uid, entry.title]),
-            currentStates,
-            allowedCharacterIds: known.map((candidate) => candidate.characterId),
-            knownCharacters: known,
-            allowNarrativeNpcs: settings.trackNarrativeNpcs,
-            excludedCharacterNames: excludedCharacterNames(),
-            maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
-            maxUpdatedCharacters: settings.maxUpdatedCharacters,
-        });
-        if (appraisal.turnId !== turnId) throw new Error('判定结果 turnId 不一致，已放弃本次结算。');
-        const result = applyAppraisal(getChatState(), appraisal, {
-            padHalfLifeMinutes: settings.padHalfLifeMinutes,
-            aftershockMultiplier: settings.aftershockMultiplier,
-        });
+        const result = recordAffect(getChatState(), appraisal, affectSettings(settings), getPersonalityPlayer().key, {
+            frame: affectFrame(candidates, userPersona, settings), digest: affectDigest(state, judgeInput, candidates) });
+
+        if (!result.applied) return;
         setRelationshipFrame(result.state, staticFrame);
         const participants = timelineParticipants(candidates, appraisal, message, judgeInput.targetMessage.text);
         const personalityIds = participants.filter(id => personalityFields(candidates.find(entry => entry.characterId === id)));
@@ -1102,6 +1159,122 @@ function sourceSnapshotForVariant(state, index, turnId, playerKey) {
     return end.length ? { turnId, playerKey, pre: [], end } : null;
 }
 
+function affectWork(state) {
+    return Boolean(state.affectHistory?.rows.some(row => row.pending || row.check) || state.deferredAffectTurns?.length);
+}
+
+async function resumeAffectEdits(manual = false) {
+    const originSession = session, owner = chatIdentity(), player = getPersonalityPlayer().key;
+    const live = () => session === originSession && chatIdentity() === owner && player === getPersonalityPlayer().key;
+    const settings = getSettings();
+    if (!settings.enabled && !manual) return false;
+    const rows = getChatState().affectHistory?.rows.filter(row => row.pending || row.check) || [];
+    for (const row of rows) {
+        if (!live()) return false;
+        const index = Number(/^m(\d+)-s/.exec(row.turnId)?.[1]);
+        const matches = () => live() && context.chat?.[index] && createTurnId(index, context.chat[index]) === row.turnId;
+        if (!matches()) return false;
+        const state = getChatState();
+        if (!state.affectHistory?.rows.some(r => r.turnId === row.turnId && (r.pending || r.check))) continue;
+        const before = affectBefore(state, row.turnId);
+        const frame = state.affectHistory.frames?.[row.frameKey];
+        // Modern rows retain their own source roster and player, even after a
+        // persona switch. Legacy rows have only their checkpoint and owner.
+        if (!frame && (!row.playerKey || row.playerKey !== player)) return false;
+        const historicalSettings = frame ? { ...settings, ...frame } : settings;
+        const candidates = frame ? frame.candidates.filter(c => c.profileSource !== 'narrative' || Object.hasOwn(before.characters,c.characterId))
+            : Object.values(before.characters).filter(c => c.trackingEnabled);
+        const known = knownCharacters(before, candidates);
+        const judgeInput = buildJudgeInput({ chat: context.chat, targetMessageIndex: index,
+            historyLength: historicalSettings.historyLength, preprocessRules: historicalSettings.preprocessRules || settings.judgePreprocessRules });
+        const digest = affectDigest(before, judgeInput, candidates);
+        const commit = (update) => {
+            const latest = getChatState();
+            if (!update(latest)) return;
+            latest.revision++;
+            return saveChatState(latest);
+        };
+        if (!row.pending && row.check && row.digest && row.digest === digest) {
+            await commit(latest => keepAffectInput(latest, row.turnId));
+            continue;
+        }
+        const trace = {};
+        try {
+            const appraisal = judgeInput.targetMessage.text
+                ? await judgeEmotionFloor({ state: before, candidates, known,
+                    turnId: row.turnId, judgeInput, settings: historicalSettings, userPersona: frame?.userPersona || {name: row.playerKey},
+                    excludes: frame?.excludes || [], trace })
+                : { turnId: row.turnId, characters: [], storyTimeAdvanceMinutes: 0, sceneTransition: false };
+            if (!matches()) return false;
+            await commit(latest => {
+                if (!settleAffectEdit(latest, appraisal, {digest: affectDigest(before,judgeInput,candidates)})) return false;
+                updatePersonalityMinutes(latest, row.turnId, appraisal.storyTimeAdvanceMinutes || 0);
+                return true;
+            });
+        } catch (error) {
+            if (matches()) {
+                trace.fail?.(error);
+                notify(`历史楼情绪与欲望判定未完成，后续楼层已暂停，可重试判定：${error.message}`, 'warning');
+            }
+            return false;
+        }
+    }
+    if (rows.length && live()) refreshInjection();
+    return live();
+}
+
+async function retryAffectQueue(manual = false) {
+    if (!affectWork(getChatState())) return true;
+    if (!await resumeAffectEdits(manual)) return false;
+    const state = getChatState(), owner = chatIdentity(), version = session, player = getPersonalityPlayer().key;
+    for (const row of state.deferredAffectTurns || []) {
+        const index = Number(/^m(\d+)-s/.exec(row.turnId)?.[1]);
+        const current = () => session === version && owner === chatIdentity() && getPersonalityPlayer().key === player
+            && context.chat?.[index] && createTurnId(index, context.chat[index]) === row.turnId;
+        if (version !== session || owner !== chatIdentity() || getPersonalityPlayer().key !== player) return false;
+        if (!current()) {
+            const latest = getChatState();
+            latest.deferredAffectTurns = latest.deferredAffectTurns.filter(r => r.turnId !== row.turnId);
+            await saveChatState(latest);
+            continue;
+        }
+        if (row.playerKey !== player) {
+            setStatus('有之前玩家身份下尚未处理的正文，切回该身份后将继续结算。');
+            return false;
+        }
+        const saved = getChatState();
+        const frame = saved.relationshipSourceSnapshots.find(r => r.turnId === row.turnId && r.playerKey === player);
+        await analyzeMessage(manual, index, row.turnId, current, frame);
+        if (!current()) return false;
+        const latest = getChatState();
+        if (!latest.processedTurns.includes(row.turnId) && !latest.personalityTimeline.some(r => r.turnId === row.turnId)) return false;
+        latest.deferredAffectTurns = latest.deferredAffectTurns.filter(r => r.turnId !== row.turnId);
+        await saveChatState(latest);
+    }
+    return true;
+}
+
+async function deferAffect(turnId, frame) {
+    const state = getChatState();
+    state.deferredAffectTurns ||= [];
+    if (state.deferredAffectTurns.some(r => r.turnId === turnId)) return;
+    const position = turnId.split('-s')[0];
+    const replaced = state.deferredAffectTurns.find(r => r.turnId.split('-s')[0] === position);
+    if (replaced) replaced.turnId = turnId;
+    else state.deferredAffectTurns.push({ turnId, playerKey: getPersonalityPlayer().key });
+    setRelationshipFrame(state, frame);
+    await saveChatState(state);
+}
+
+function scheduleHistoricalEdit(index) {
+    const owner = chatIdentity(), version = session;
+    const wanted = context.chat[index] && createTurnId(index,context.chat[index]);
+    const run = () => owner === chatIdentity() && version === session && context.chat[index]
+        && createTurnId(index,context.chat[index]) === wanted && refreshEditedPersonality(index);
+    analysisQueue = analysisQueue.then(run,run);
+    return analysisQueue;
+}
+
 async function refreshEditedPersonality(index) {
     const state = getChatState(), playerKey = getPersonalityPlayer().key;
     const position = state.personalityTimeline.findIndex(row => row.turnId.startsWith(`m${index}-s`));
@@ -1110,9 +1283,22 @@ async function refreshEditedPersonality(index) {
     const turnId = message && createTurnId(index, message);
     const related = relatedHistoryTurns(state, id => id.startsWith(`m${index}-s`) && id !== turnId);
     if (previous && previous.turnId !== turnId) related.ids.add(previous.turnId);
-    if (!related.ids.size) return;
+    const sameFloor = id => id.startsWith(`m${index}-s`) && id !== turnId;
+    const oldAffect = state.affectHistory?.rows.find(r => sameFloor(r.turnId))?.turnId
+        || state.snapshots.find(r => sameFloor(r.turnId))?.turnId || state.processedTurns.find(sameFloor);
+    if (oldAffect) related.ids.add(oldAffect);
+    const deferred = state.deferredAffectTurns?.find(row => sameFloor(row.turnId));
+    if (deferred) deferred.turnId = turnId;
+    const contextChange = !oldAffect && checkAffectAfter(state, index);
+    if (!related.ids.size && !deferred && !contextChange) return retryAffectQueue();
+    if (oldAffect && turnId && !message?.is_user && !message?.is_system) {
+        if (prepareAffectHistory(state, oldAffect, playerKey, affectSettings(getSettings()))) {
+            replaceAffectFloor(state, oldAffect, turnId);
+        } else {
+            notify('这条旧版存档的情绪结算早于可恢复快照，当前无法无损重算它对情绪和欲望的影响。', 'warning');
+        }
+    }
     const frame = turnId && !message.is_user && !message.is_system && sourceSnapshotForVariant(state,index,turnId,playerKey);
-    invalidateAnalysis(true);
     prunePersonalityTurns(state, related.ids);
     if (frame) state.relationshipSourceSnapshots.push(frame);
     const ids = [];
@@ -1129,12 +1315,13 @@ async function refreshEditedPersonality(index) {
     const origin = chatIdentity(), originSession = session;
     await saveChatState(state, { backupReason: 'before-history-edit' });
     if (origin !== chatIdentity() || originSession !== session) return;
+    await retryAffectQueue();
+    if (origin !== chatIdentity() || originSession !== session) return;
     panelController?.render();
     if (getSettings().enabled && (!previous || previous.playerKey === playerKey)) {
-        for (const id of ids) await analyzePersonality(id);
-        if (getSettings().relationshipAutoAnalysis) {
-            for (const id of related.actors) if (getCandidates().some(entry => entry.characterId === id)) await analyzeRelationship(id);
-        }
+        const current = () => origin === chatIdentity() && originSession === session && getPersonalityPlayer().key === playerKey;
+        await analyzePersonalities(ids, current);
+        await analyzeRelationships([...related.actors].filter(id => getCandidates().some(entry => entry.characterId === id)), current, turnId);
     }
     refreshInjection();
 }
@@ -1143,7 +1330,7 @@ async function onMessageSwiped(index) {
     const messageIndex = Number(index);
     if (!Number.isInteger(messageIndex)) return;
     rememberChatMessages();
-    if (messageIndex < latestCharacterMessageIndex()) return refreshEditedPersonality(messageIndex);
+    if (messageIndex < latestCharacterMessageIndex()) return scheduleHistoricalEdit(messageIndex);
     const message = context.chat?.[messageIndex];
     if (message?.swipes?.[message.swipe_id] === message?.mes && message?.mes) {
         return onMessageReceived(messageIndex, 'selected-swipe');
@@ -1300,6 +1487,11 @@ async function onMessageReceived(index, type) {
             try { await saveChatState(state); }
             catch (error) { notify(`生成来源记录保存失败：${error.message}`, 'warning'); }
         }
+        if (current() && affectWork(getChatState())) {
+            await deferAffect(turnId, captureNow ? null : relationshipSnapshot);
+            await retryAffectQueue();
+            return;
+        }
         if (current()) await analyzeMessage(false, messageIndex, turnId, current, captureNow ? null : relationshipSnapshot);
     }
     analysisQueue = analysisQueue.then(settleReceived, settleReceived);
@@ -1316,6 +1508,7 @@ function onChatChanged() {
     pendingInjectionOwner = undefined;
     panelController?.resetSelection();
     buildInitialPersonalities();
+    analysisQueue = analysisQueue.then(() => retryAffectQueue(), () => retryAffectQueue());
     refreshInjection();
     panelController?.render();
 }
@@ -1329,6 +1522,7 @@ export function onActivate() {
     const { eventSource, event_types } = context;
     eventSource.on(event_types.APP_READY, () => {
         buildInitialPersonalities();
+        analysisQueue = analysisQueue.then(() => retryAffectQueue(), () => retryAffectQueue());
         return initializeUi();
     });
     if (document.getElementById('extensions_settings2') || document.getElementById('extensionsMenu')) {
@@ -1356,7 +1550,7 @@ export function onActivate() {
         eventSource.on(event_types.MESSAGE_EDITED, (index) => {
             rememberChatMessages();
             if (Number(index) === latestCharacterMessageIndex()) return onMessageReceived(Number(index), 'edited');
-            return refreshEditedPersonality(Number(index)).catch((error) => notify(`人格资料更新失败：${error.message}`, 'warning'));
+            return scheduleHistoricalEdit(Number(index)).catch((error) => notify(`人格资料更新失败：${error.message}`, 'warning'));
         });
     }
     if (event_types.MESSAGE_DELETED) {
@@ -1368,8 +1562,20 @@ export function onActivate() {
             if (range && range.start < chat.length) {
                 if (!state.processedTurns.length && !state.personalityTimeline.length && !Object.values(state.characters).some(row => row.relationship)
                     && !state.generationInjectionLog.length && !state.worldInfoSnapshots.length && !state.relationshipSourceSnapshots.length) return;
+                const inRange = id => {
+                    const index = Number(/^m(\d+)-s/.exec(id)?.[1]);
+                    return index >= range.start && index < range.start + range.count;
+                };
+                const old = state.personalityTimeline.find(row => inRange(row.turnId))?.turnId
+                    || state.processedTurns.find(inRange);
+                if (old && !prepareAffectHistory(state, old, getPersonalityPlayer().key, affectSettings(getSettings()))
+                    && state.eventLog.some(e => inRange(e.turnId))) {
+                    notify('删除的旧版楼层早于可恢复快照，其情绪与欲望影响无法无损重算。', 'warning');
+                }
                 reindexChatHistory(state, range.start, range.count);
                 await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });
+                analysisQueue = retryAffectQueue();
+                await analysisQueue;
                 refreshInjection();
                 return;
             }
@@ -1384,10 +1590,15 @@ export function onActivate() {
                 const match = /^m(\d+)-s/.exec(row.turnId);
                 return match && Number(match[1]) < chat.length;
             });
-            if (firstRemoved >= 0 || discarded.size || retainedSources.length !== state.worldInfoSnapshots.length) {
+            const deferredRemoved = state.deferredAffectTurns?.some(row => removed(row.turnId));
+            if (firstRemoved >= 0 || discarded.size || retainedSources.length !== state.worldInfoSnapshots.length || deferredRemoved) {
+                if (deferredRemoved) state.deferredAffectTurns = state.deferredAffectTurns.filter(row => !removed(row.turnId));
                 state.worldInfoSnapshots = retainedSources;
                 if (firstRemoved >= 0) while (state.snapshots.length > firstRemoved) state = restoreLatestSnapshot(state).state;
                 prunePersonalityTurns(state, discarded);
+                if (state.affectHistory?.rows.some(row => removed(row.turnId))) {
+                    remapAffectHistory(state, id => removed(id) ? null : id);
+                }
                 await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });
                 // Regeneration removes the old message before creating its replacement.
                 // Update the pre-generation capture to the state that the host now uses.

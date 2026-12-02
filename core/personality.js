@@ -1,6 +1,7 @@
 import { PERSONALITY_DOMAINS, PERSONALITY_FACETS, getPersonalityFacet } from './personality-catalog.js';
 import { developPersonality, noteStatuses } from './personality-development.js';
 import { createPersonalityEvidenceGate } from './evidence.js';
+import { collectHabitRecords, habitDetails, habitIdentity, legacyHabitNote } from './habits.js';
 
 export { PERSONALITY_DOMAINS, PERSONALITY_FACETS } from './personality-catalog.js';
 const scopes = ['general', 'situation', 'relationship'];
@@ -30,11 +31,11 @@ function readContext(row) {
 function readScope(row) {
     const facet = getPersonalityFacet(row?.facet);
     const context = readContext(row);
-    if (!context || !facet || row.evidenceType !== 'personality' || (facet.code === '44' && !context.domain)) return null;
+    if (!context || !facet || row.mode === 'habit' || row.evidenceType !== 'personality' || (facet.code === '44' && !context.domain)) return null;
     const stabilityQuote = text(row.stabilityQuote);
     const stability = stabilityQuote && ['local', 'general', 'core'].includes(row.stability) ? row.stability : 'unknown';
     return { ...context, facet: facet.id, evidenceType: 'personality', stability, stabilityQuote,
-        mode: ['habit', 'skill'].includes(row.mode) ? row.mode : 'trait' };
+        mode: row.mode === 'skill' ? 'skill' : 'trait' };
 }
 
 function readBaseline(row) {
@@ -70,7 +71,7 @@ function readObservation(row) {
 
 function readNote(row) {
     const context = readContext(row);
-    if (!context || (row.evidenceType && row.evidenceType !== 'personality')
+    if (!context || (row.evidenceType && row.evidenceType !== 'personality' && !(row.type === 'habit' && row.evidenceType === 'behavior'))
         || !['principle', 'habit', 'description'].includes(row.type) || !text(row.meaning) || !text(row.quote)) return null;
     const turnId = text(row.turnId);
     const currentQuote = text(row.currentQuote) || text(row.triggerQuote);
@@ -78,6 +79,7 @@ function readNote(row) {
         || !['observe', 'start', 'repeat', 'confirmation'].includes(row.kind))) return null;
     const storyMinutes = Number.isFinite(row.storyMinutes) ? row.storyMinutes : null;
     return { ...context, type: row.type, meaning: text(row.meaning), noteKey: text(row.noteKey) || text(row.meaning),
+        ...(row.type === 'habit' ? { ...habitDetails(row), legacyHabit: row.legacyHabit === true } : {}),
         quote: text(row.quote), source: text(row.source), trigger: text(row.trigger), exception: text(row.exception),
         reactions: Array.isArray(row.reactions) ? row.reactions.map(text).filter(Boolean) : [],
         stability: ['general','core','local'].includes(row.stability) && text(row.stabilityQuote) ? row.stability : 'unknown',
@@ -92,11 +94,32 @@ function rows(value, read) {
 }
 
 export function readPersonality(raw) {
+    const notes = rows(raw?.notes, row => readNote(row?.type === 'habit' && !Object.hasOwn(row, 'habitState')
+        ? { ...row, legacyHabit: true } : row));
+    const bases = Array.isArray(raw?.baselines) ? raw.baselines : [];
+    const events = Array.isArray(raw?.observations) ? raw.observations : [];
+    // Old versions stored the same action both as a numbered facet and a note.
+    // Migrate each original quotation once, within its own audience and scope.
+    const origin = n => JSON.stringify([n.audience, n.audienceKey, n.target, n.scope, n.scopeKey, n.condition, n.domain, n.stage, n.turnId, n.quote]);
+    const known = new Set(notes.filter(n => n.type === 'habit').map(origin));
+    for (const [list, story] of [[bases, false], [events, true]]) {
+        for (const item of list) {
+            const old = legacyHabitNote(item, story);
+            if (!old) continue;
+            const note = readNote(old);
+            if (!note || known.has(origin(note))) continue;
+            notes.push(note);
+            known.add(origin(note));
+        }
+    }
     return {
         cardKey: text(raw?.cardKey), playerKey: text(raw?.playerKey),
-        baselines: rows(raw?.baselines, readBaseline), observations: rows(raw?.observations, readObservation),
-        notes: rows(raw?.notes, readNote),
+        baselines: rows(bases, readBaseline), observations: rows(events, readObservation), notes,
     };
+}
+
+export function getHabitRecords(raw, playerKey = raw?.playerKey) {
+    return collectHabitRecords(readPersonality(raw).notes, playerKey);
 }
 
 // Ambiguous audiences never create a second generalization. For the outside
@@ -141,6 +164,20 @@ function checkStability(row, original) {
     return row;
 }
 
+function groundHabit(note, sourceText, story) {
+    // A supporting quotation must belong to the same accepted passage, not a
+    // second person's action somewhere else in a long turn or card field.
+    const within = quote => quote && sourceText.includes(quote) && (note.quote.includes(quote) || note.currentQuote.includes(quote));
+    if (!within(note.habitQuote)) {
+        note.habitState = 'unknown';
+        note.habitQuote = '';
+    }
+    if (!story || !within(note.habitTriggerQuote) || !note.currentQuote.includes(note.habitTriggerQuote)) {
+        note.habitTriggerStatus = 'unknown';
+        note.habitTriggerQuote = '';
+    }
+}
+
 function recordKey(row) {
     // Named interlocutors are observations for the outside lens, not separate
     // trait slots, unless the source expressly describes a particular person.
@@ -156,6 +193,7 @@ export function applyPersonality(previous, report = {}, source = {}) {
         const original = originalField(row, source);
         if (typeof original !== 'string' || !original.includes(row.quote) || !acceptAudience(row, source, false)) return false;
         checkStability(row, original);
+        if (row.type === 'habit') groundHabit(row, original, false);
         return true;
     };
     if (Array.isArray(report?.baselines)) {
@@ -200,13 +238,16 @@ export function applyPersonality(previous, report = {}, source = {}) {
         else seen.set(key, new Set([sign]));
         model.observations.push(checkStability(row, body));
     }
-    const noteId = row => JSON.stringify([row.type, row.noteKey, recordKey(row), row.eventId]);
+    const noteId = row => row.type === 'habit'
+        ? JSON.stringify([row.type, habitIdentity(row), row.eventId, row.habitState, row.habitTriggerStatus])
+        : JSON.stringify([row.type, row.noteKey, recordKey(row), row.eventId]);
     const seenNotes = new Set(model.notes.filter(row => row.turnId).map(noteId));
     for (const raw of Array.isArray(report.notes) ? report.notes : []) {
         const row = readNote({ ...raw, turnId: source.turnId, source: 'story', ...evidenceTime(raw, source) });
         if (!row || !body.includes(row.quote) || !acceptAudience(row, source, true)
             || !isCurrent({ ...raw, currentQuote: row.currentQuote, sourceType: row.sourceType })) continue;
         row.audienceKey = keyAudience(row).audienceKey;
+        if (row.type === 'habit') groundHabit(row, body, true);
         if (seenNotes.has(noteId(row))) continue;
         seenNotes.add(noteId(row));
         model.notes.push(checkStability(row, body));
@@ -492,5 +533,5 @@ export function getPersonalityView(raw, lens = 'others') {
             ? Math.round(known.reduce((sum, facet) => sum + facet[field], 0) / known.length * 10) / 10 : null;
         return { id, label, known: known.length, total: domainFacets.length, baseline: mean('baseline'), current: mean('current') };
     });
-    return { facets, domains, audience, notes: noteStatuses(model.notes.filter(row => visible(row, model.playerKey, audience)), recordKey) };
+    return { facets, domains, audience, notes: noteStatuses(model.notes.filter(row => row.type !== 'habit' && visible(row, model.playerKey, audience)), recordKey) };
 }

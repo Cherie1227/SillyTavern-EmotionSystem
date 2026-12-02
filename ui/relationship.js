@@ -1,6 +1,7 @@
 import { getRelationshipView } from '../core/relationship.js';
+import { relationshipBounds, signedRelationship } from '../core/relationship-development.js';
 import { readRelationshipBindings } from '../core/relationship-sources.js';
-import { byId, make } from './elements.js';
+import { byId, make, showChangeLink } from './elements.js';
 
 const el = (name) => byId('emotion-system-rel-' + name);
 const fieldNames = { liking: '好感', trust: '信任', care: '长期牵挂', romance: '恋慕', resentment: '长期怨恨', custom: '作者自定义' };
@@ -8,12 +9,13 @@ const sources = { generic: '通用估算', external: '绑定读数', card: '角�
 const routes = { absolute: '明确水平', relative: '明确变化', inferred: '事件估计', weak: '日常积累', daily: '日常积累', baseline: '初始建档', external: '绑定读数', author_delta: '作者增量' };
 const outcomes = { active:'条件成立', inactive:'条件未到', conflict:'条款冲突', unknown:'条件未知', available:'机会已开放', fulfilled:'已发生', blocked:'做法受限', unresolved:'条件未确定', 'awaiting-external':'等待作者结果', 'not-drawn':'本次未抽中', 'no-opportunity':'尚无机会' };
 const kinds = { gate: '行动条件', timing: '决策时机', style: '阶段表现', required: '约定行动', chance: '概率机会' };
-const fmt = (value) => {
+const fmt = (value, field) => {
     if (!Number.isFinite(value)) return '未知';
     const a = Math.abs(value), rounded = Math.round(a * 100) / 100;
     // A displayed score must remain on the same side of a stage boundary.
     const safe = Math.floor(rounded) > Math.floor(a) ? Math.floor(a * 100) / 100 : rounded;
-    return value === 0 ? '0' : (value < 0 ? '−' : '+') + (safe === 0 ? '<0.01' : String(safe));
+    const prefix = value < 0 ? '−' : field === 'resentment' ? '' : '+';
+    return value === 0 ? '0' : prefix + (safe === 0 ? '<0.01' : String(safe));
 };
 const turn = (id) => id ? String(id).replace(/^m(\d+)-.*$/, '第 $1 楼') : '';
 const join = (items) => items.filter((v) => v !== null && v !== undefined && v !== '').join(' · ');
@@ -32,45 +34,75 @@ function renderPicker(picker, roster, id) {
     picker.disabled = !id;
 }
 
-function reading(row) {
-    if (Number.isFinite(row.value)) return fmt(row.value);
+function displayedRange(row) {
+    if (!Number.isFinite(row.rangeMin) || !Number.isFinite(row.rangeMax)) return null;
+    const a = signedRelationship(row.field, row.rangeMin, row.scale);
+    const b = signedRelationship(row.field, row.rangeMax, row.scale);
+    if (a === null || b === null) return { text: row.rangeMin + ' 至 ' + row.rangeMax, raw: true };
+    return { text: Math.min(a, b) + ' 至 ' + Math.max(a, b), raw: false };
+}
+
+function reading(row, range = displayedRange(row)) {
+    if (Number.isFinite(row.value)) return fmt(row.value, row.field);
     if (Number.isFinite(row.rawValue)) return String(row.rawValue);
-    if (Number.isFinite(row.rangeMin) && Number.isFinite(row.rangeMax)) return row.rangeMin + ' 至 ' + row.rangeMax;
+    if (range) return range.text;
+    if (row.field === 'resentment' && (row.trend || row.direction)) {
+        return (row.trend || row.direction) > 0 ? '怨恨加深 · 分数未知' : '怨恨减弱 · 分数未知';
+    }
     if (row.trend) return row.trend > 0 ? '趋升 · 分数未知' : '趋降 · 分数未知';
     if (row.direction) return row.direction > 0 ? '偏正 · 分数未知' : '偏负 · 分数未知';
     return '未知';
 }
 
 function bar(row) {
-    const value = Math.min(100, Math.max(-100, row.value));
+    const [min, max] = relationshipBounds(row.field);
+    const value = Math.max(min, Math.min(max, row.value));
+    const start = 100 * (Math.min(value, 0) - min) / (max - min);
     const meter = make('span', 'es-rel-meter');
+    meter.dataset.scale = min === 0 ? 'strength' : 'bipolar';
     meter.setAttribute('role', 'meter');
     meter.setAttribute('aria-label', row.label || fieldNames[row.field]);
-    meter.setAttribute('aria-valuemin', '-100');
-    meter.setAttribute('aria-valuemax', '100');
+    meter.setAttribute('aria-valuemin', String(min));
+    meter.setAttribute('aria-valuemax', String(max));
     meter.setAttribute('aria-valuenow', String(value));
-    const fill = make('i', value < 0 ? 'is-negative' : 'is-positive');
-    fill.style.width = Math.abs(value) / 2 + '%';
-    fill.style.left = (value < 0 ? 50 + value / 2 : 50) + '%';
+    const style = row.field === 'resentment' ? 'is-resentment' : value < 0 ? 'is-negative' : 'is-positive';
+    const fill = make('i', style);
+    fill.style.width = 100 * Math.abs(value) / (max - min) + '%';
+    fill.style.left = start + '%';
     meter.append(fill);
     return meter;
 }
 
+function changeReading(change) {
+    const hasScore = Number.isFinite(change.before) || Number.isFinite(change.after);
+    if (hasScore && change.before !== change.after) return fmt(change.before, change.field) + ' → ' + fmt(change.after, change.field);
+    if (change.beforeRaw !== change.afterRaw && (Number.isFinite(change.beforeRaw) || Number.isFinite(change.afterRaw))) {
+        return (change.beforeRaw ?? '未知') + ' → ' + (change.afterRaw ?? '未知') + '（作者原刻度）';
+    }
+    return change.direction > 0 ? '方向趋升' : change.direction < 0 ? '方向趋降' : '方向未定';
+}
+
+function fieldIdentity(row) {
+    return JSON.stringify([row.field, row.scope || '', row.binding || '']);
+}
+
 function fieldCard(row, changes, open, cutoff) {
     const card = make('details', 'es-rel-field');
-    const key = JSON.stringify([row.field, row.scope, row.binding]);
+    const key = fieldIdentity(row);
     card.dataset.field = row.field;
     card.dataset.identity = key;
     card.open = open.has(key);
     const head = make('summary');
     const labels = make('span', 'es-rel-field-label');
     labels.append(make('strong', '', row.label || fieldNames[row.field]), make('small', '', row.scope || '整体'));
-    const value = make('span', 'es-rel-value', reading(row));
+    const range = displayedRange(row);
+    const value = make('span', 'es-rel-value', reading(row, range));
     if (Number.isFinite(row.value)) value.dataset.sign = String(Math.sign(row.value));
     head.append(labels, value);
     if (Number.isFinite(row.value)) head.append(bar(row));
     const state = [];
-    if (Number.isFinite(row.rawValue) && !Number.isFinite(row.value)) state.push('作者原刻度');
+    if ((Number.isFinite(row.rawValue) || range?.raw) && !Number.isFinite(row.value)) state.push('作者原刻度');
+    else if (row.field === 'resentment' && (Number.isFinite(row.value) || range)) state.push('0 无怨恨 · 100 最强');
     if (row.stage && row.stage !== '未知') state.push(row.stage);
     if (row.locked) state.push('作者锁定');
     if (row.pendingCount) state.push('日常线索 ' + row.pendingCount + ' / 3');
@@ -80,11 +112,11 @@ function fieldCard(row, changes, open, cutoff) {
     const source = sources[row.owner] || sources[row.source] || row.source;
     const provenance = [...new Set([source, row.binding, row.evidenceSource && (sources[row.evidenceSource] || row.evidenceSource), turn(row.turnId)].filter(Boolean))];
     if (provenance.length) contents.append(note(join(provenance)));
-    if (Number.isFinite(row.openingValue) && row.openingValue !== row.baseline) contents.append(note('开场 ' + fmt(row.openingValue)));
+    if (Number.isFinite(row.openingValue) && row.openingValue !== row.baseline) contents.append(note('开场 ' + fmt(row.openingValue, row.field)));
     else if (!Number.isFinite(row.openingValue) && Number.isFinite(row.openingRawValue)) contents.append(note('作者开场原值 ' + row.openingRawValue));
-    if (Number.isFinite(row.rangeMin) && Number.isFinite(row.rangeMax)) contents.append(note('作者区间 ' + row.rangeMin + ' 至 ' + row.rangeMax));
+    if (range) contents.append(note('来源原区间 ' + row.rangeMin + ' 至 ' + row.rangeMax));
     if (cutoff && Number.isFinite(row.baseline)) contents.append(note('建档截至' + turn(cutoff)));
-    if (Number.isFinite(row.baseline)) contents.append(note('初始 ' + fmt(row.baseline) + ' → 当前 ' + reading(row)));
+    if (Number.isFinite(row.baseline)) contents.append(note('初始 ' + fmt(row.baseline, row.field) + ' → 当前 ' + reading(row)));
     if (row.scale !== 'signed' && Number.isFinite(row.rawValue) && Number.isFinite(row.value)) contents.append(note('来源原值 ' + row.rawValue));
     if (row.reason) contents.append(make('p', '', row.reason));
     if (row.quote) contents.append(make('blockquote', '', row.quote));
@@ -96,14 +128,12 @@ function fieldCard(row, changes, open, cutoff) {
         if (e.quote && e.quote !== row.quote) item.append(make('blockquote', '', e.quote));
         contents.append(item);
     }
-    const relevant = changes.filter((c) => c.field === row.field && (c.scope || '') === (row.scope || '') && (c.binding || '') === (row.binding || ''));
+    const relevant = changes.filter((c) => fieldIdentity(c) === key);
     for (const c of relevant.slice().reverse()) {
         const line = make('div', 'es-rel-change');
-        const before = c.before == null && Number.isFinite(c.beforeRaw) ? c.beforeRaw : fmt(c.before);
-        const after = c.after == null && Number.isFinite(c.afterRaw) ? c.afterRaw : fmt(c.after);
-        const change = c.before == null && c.after == null && c.beforeRaw == null && c.afterRaw == null
-            ? (c.direction > 0 ? '方向趋升' : '方向趋降') : before + ' → ' + after;
-        line.append(make('strong', '', change), make('small', '', join([turn(c.turnId), routes[c.route] || c.route])));
+        line.dataset.eventKey = JSON.stringify([c.turnId, c.eventId]);
+        line.tabIndex = -1;
+        line.append(make('strong', '', changeReading(c)), make('small', '', join([turn(c.turnId), routes[c.route] || c.route])));
         if (Number.isFinite(c.speed) || Number.isFinite(c.novelty)) line.append(note(join([Number.isFinite(c.speed) ? '速度 ' + c.speed : '', Number.isFinite(c.novelty) ? '新意 ' + c.novelty : ''])));
         if (c.reason && c.reason !== row.reason) line.append(make('p', '', c.reason));
         if (c.quote && c.quote !== row.quote) line.append(make('blockquote', '', c.quote));
@@ -145,7 +175,21 @@ function bindingEditor(binding = {}) {
     const tag = add('tag', '状态栏标签名', null, binding.tag);
     const label = add('label', '状态栏字段名', null, binding.label);
     const field = add('field', '关系分项', { '': '仅作为决策条件', liking:'好感', trust:'信任', care:'长期牵挂', romance:'恋慕', resentment:'长期怨恨' }, binding.field);
-    const scale = add('scale', '来源刻度', { native: '保留作者刻度', signed: '带符号的关系分', legacy_50_neutral: '0–100，50 为中立' }, binding.scale || 'native');
+    const scale = add('scale', '来源刻度', {}, '');
+    function showScales(previous) {
+        const bipolar = field.value === 'trust' || field.value === 'liking';
+        const choices = [['native', '保留作者刻度']];
+        if (field.value === 'resentment') {
+            choices.push(['intensity100', '怨恨强度 0 至 100'], ['negative100', '旧怨恨刻度 0 至 −100']);
+            if (binding.field === 'resentment' && binding.scale === 'signed' && previous === 'signed') choices.push(['signed', '沿用已有负向绑定（0 至 −100）']);
+        } else {
+            choices.push(['signed', bipolar ? '−100 至 +100，中立为 0' : '0 至 100，强度递增']);
+            if (bipolar) choices.push(['legacy_50_neutral', '0 至 100，50 为中立']);
+        }
+        scale.replaceChildren(...choices.map(([id, label]) => option(id, label)));
+        scale.value = choices.some(([id]) => id === previous) ? previous : 'native';
+    }
+    showScales(binding.scale || 'native');
     const scope = add('scope', '适用事项（可空）', null, binding.scope);
     const advanced = make('details', 'es-rel-binding-extra');
     advanced.append(make('summary', '', '机会与参与人（可选）'));
@@ -169,7 +213,7 @@ function bindingEditor(binding = {}) {
         scale.parentElement.hidden = scope.parentElement.hidden = !field.value;
     }
     kind.addEventListener('change', show);
-    field.addEventListener('change', show);
+    field.addEventListener('change', () => { showScales(scale.value); show(); });
     show();
     const remove = make('button', 'menu_button', '移除此来源');
     remove.type = 'button';
@@ -232,7 +276,10 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const status = el('status');
         status.classList.toggle('is-error', Boolean(notices.get(key)?.error));
         status.textContent = actor ? notices.get(key)?.text || '' : '当前聊天没有角色。可在角色管理页同步来源。';
-        if (!actor) return;
+        if (!actor) {
+            showChangeLink(byId('es-rel-latest'), '');
+            return;
+        }
         const view = getRelationshipView(getChatState().characters[actor]?.relationship, player().key);
         const fields = el('fields');
         const open = new Set(same ? [...fields.querySelectorAll('details[open]')].map((n) => n.dataset.identity) : []);
@@ -240,6 +287,11 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const shown = view.fields.filter((r) => (Number.isFinite(r.rangeMin) && Number.isFinite(r.rangeMax)) || el('unknown').checked || Number.isFinite(r.value) || Number.isFinite(r.rawValue) || r.direction || r.trend || r.pendingCount || r.quote || r.locked);
         const nodes = shown.map((r) => fieldCard(r, view.changes, open, view.cutoffTurnId));
         fields.replaceChildren(...(nodes.length ? nodes : [note('还没有可显示的关系依据。可分析当前资料，或勾选「显示未知项」查看各分项。')]));
+        const shownCards = new Map(nodes.map((node) => [node.dataset.identity, node]));
+        const latest = view.changes.findLast((change) => shownCards.has(fieldIdentity(change)));
+        const card = latest && shownCards.get(fieldIdentity(latest));
+        showChangeLink(byId('es-rel-latest'), card && [latest.label, latest.scope, changeReading(latest)].filter(Boolean).join(' · '),
+            latest?.turnId, () => card, latest && JSON.stringify([latest.turnId, latest.eventId]));
         if (focus) nodes.find((n) => n.dataset.identity === focus)?.querySelector('summary')?.focus({ preventScroll: true });
         const facts = [...view.facts.map((r) => contextItem(r, '关系事实')), ...view.stages.map((r) => contextItem(r, '卡片阶段'))];
         el('context').hidden = !facts.length;

@@ -89,7 +89,6 @@ function hostReadings(snapshot, actor, phase) {
         && row.playerKey === actor.player.key && row.key && row.value != null
         && ['number','string','boolean'].includes(typeof row.value)).map(row => ({
             ...row, field:row.field || 'custom', binding:row.key, phase:row.phase || snapshot.phase || phase,
-            scale:({legacy_50_neutral:'center50', signed:'signed'})[row.scale] || 'raw',
         }));
 }
 
@@ -103,18 +102,22 @@ function compactPersonality(character, playerKey, index) {
         if (quote) speedSources[`profile:${id}:${hashString(quote)}`] = quote;
     };
     for (const facet of effective.facets) {
-        for (const scope of [facet,...facet.local]) {
-            const latest = scope.changes?.at(-1);
-            if (latest || scope.establishedQuote) remember(facet.id, latest?.quote || scope.establishedQuote);
-        }
+        const quote = facet.changes?.at(-1)?.quote || facet.establishedQuote;
+        remember(facet.id, quote);
     }
-    for (const note of effective.notes) {
-        if (['baseline','established'].includes(note.status)) remember(note.type,note.quote);
+    // Conditional traits remain visible with their qualifiers. An unqualified
+    // citation cannot establish that this floor meets a local condition.
+    const notes = effective.notes.filter(note => note.type !== 'habit' && note.status !== 'observation');
+    for (const note of notes) {
+        if (['baseline','established'].includes(note.status) && !note.condition && !note.domain && !note.trigger && !note.exception && note.scope !== 'situation') {
+            remember(note.type, note.quote);
+        }
     }
     return { speedSources, fields:effective.facets.filter(row => row.current != null || row.direction != null || row.local.length)
         .map(({id,label,current,direction,trend,local}) => ({ id,label,current,direction,trend,
             conditional:local.map(({condition,scope,scopeKey,domain,target,current,direction}) => ({condition,scope,scopeKey,domain,target,current,direction})) })),
-        notes:effective.notes.filter(row => row.status !== 'observation').map(({type,meaning,trigger,reactions,exception}) => ({type,meaning,trigger,reactions,exception})) };
+        notes:notes.map(({type,meaning,audience,target,scope,scopeKey,domain,condition,trigger,reactions,exception}) =>
+            ({type,meaning,audience,target,scope,scopeKey,domain,condition,trigger,reactions,exception})) };
 }
 
 function relevantTurns(state, actor, chat) {

@@ -1,4 +1,4 @@
-import { applyPersonality, getPersonalityView, readPersonality } from './personality.js';
+import { applyPersonality, getHabitRecords, getPersonalityView, readPersonality } from './personality.js';
 import { pendingPersonalityTurns, personalityBackgroundTexts, personalityCardKey, personalityRequest, readPersonalityResponse } from './personality-analysis.js';
 import { createTurnId } from './prompt.js';
 import { createCharacterState } from './state.js';
@@ -30,7 +30,8 @@ function previousProfile(model, positions, turnId, playerKey) {
                 condition: local.condition, domain: local.domain, mode: local.mode, ...compact(local),
             })) }));
     }
-    return { baselines, notes, history, currentProfile: { user: readings('user'), others: readings('others') } };
+    return { baselines, notes: notes.filter(row => row.type !== 'habit'),
+        habits: getHabitRecords(active, playerKey).filter(row => row.status !== 'observed'), history, currentProfile: { user: readings('user'), others: readings('others') } };
 }
 
 function applyReport(character, report, source, positions) {

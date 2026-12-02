@@ -1,0 +1,193 @@
+/* Habit and commitment records share disclosure controls while retaining their own visual identity. */
+#emotion-system-floating-panel .es-record-habits {
+    --record-ink: var(--es-positive);
+    --record-glass: #8fd6bd;
+}
+#emotion-system-floating-panel .es-record-pledges {
+    --record-ink: var(--es-relation);
+    --record-glass: #e6bd7f;
+}
+#emotion-system-floating-panel .emotion-system-card.es-record-panel {
+    min-width: 0;
+    overflow: hidden;
+    border-color: color-mix(in srgb, var(--record-ink) 35%, var(--es-border));
+    background:
+        radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--record-glass) 8%, transparent), transparent 60%),
+        var(--es-panel);
+}
+#emotion-system-floating-panel .es-record-heading {
+    display: flex;
+    align-items: center;
+    gap: .67rem;
+    padding-bottom: .68rem;
+    margin-bottom: .72rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--record-ink) 20%, transparent);
+}
+#emotion-system-floating-panel .es-record-heading h4 {
+    margin: 0;
+    color: var(--es-heading);
+    font: 640 1.07rem/1.4 var(--es-serif, serif);
+    letter-spacing: .05em;
+}
+#emotion-system-floating-panel .es-record-mark {
+    position: relative;
+    display: block;
+    flex: 0 0 1.95rem;
+    height: 1.95rem;
+    border: 1px solid color-mix(in srgb, var(--record-ink) 47%, var(--es-border));
+    border-radius: 9px;
+    color: var(--record-ink);
+    background: linear-gradient(145deg, color-mix(in srgb, var(--record-glass) 22%, var(--es-panel)), var(--es-panel));
+    pointer-events: none;
+}
+#emotion-system-floating-panel .es-record-habits .es-record-mark::before,
+#emotion-system-floating-panel .es-record-habits .es-record-mark::after {
+    content: '';
+    position: absolute;
+    width: 51%;
+    height: 26%;
+    left: 14%;
+    top: 41%;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    transform: rotate(-31deg);
+}
+#emotion-system-floating-panel .es-record-habits .es-record-mark::after { left: 35%; top: 31%; }
+#emotion-system-floating-panel .es-record-pledges .es-record-mark::before {
+    content: '';
+    position: absolute;
+    inset: 18% 29% 16%;
+    background: linear-gradient(90deg, var(--record-ink), color-mix(in srgb, var(--record-ink) 75%, var(--tide-sand)));
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 77%, 0 100%);
+}
+#emotion-system-floating-panel .es-record-pledges .es-record-mark::after {
+    content: '';
+    position: absolute;
+    top: 33%;
+    left: 36%;
+    width: 28%;
+    height: 1px;
+    background: var(--es-panel);
+}
+#emotion-system-floating-panel .es-record-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .6rem;
+}
+#emotion-system-floating-panel .es-record-groups .es-persona-habit-group {
+    min-width: 0;
+    margin: 0;
+    padding: .62rem .72rem;
+    border: 1px solid var(--es-border);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--record-glass) 4%, var(--es-panel));
+}
+#emotion-system-floating-panel .es-record-group-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .45rem;
+}
+#emotion-system-floating-panel .es-record-group-heading h5 {
+    margin: 0;
+    color: var(--es-text);
+    font-size: .87rem;
+    line-height: 1.5;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+#emotion-system-floating-panel .es-record-group-heading small {
+    color: var(--record-ink);
+    flex-shrink: 0;
+    font-size: .73rem;
+    font-variant-numeric: tabular-nums;
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-record-empty, .es-record-explanation) {
+    color: var(--es-muted);
+    font-size: .81rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+    margin: .35rem 0 0;
+}
+#emotion-system-floating-panel .es-record-pledges .es-record-empty {
+    margin-top: 0;
+    color: var(--es-text);
+    font-weight: 550;
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) {
+    margin-top: .4rem;
+    border-top: 1px solid color-mix(in srgb, var(--record-ink) 19%, transparent);
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto .48rem;
+    gap: .4rem;
+    align-items: start;
+    padding: .54rem .14rem;
+    margin: 0;
+    cursor: pointer;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary::-webkit-details-marker { display: none; }
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary strong {
+    font-size: .87rem;
+    font-weight: 540;
+    line-height: 1.55;
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary small {
+    margin: .14rem 0 0;
+    color: var(--record-ink);
+    font-size: .7rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary::after {
+    content: '';
+    width: .32rem;
+    height: .32rem;
+    margin: .48rem 0 0;
+    border-right: 1px solid var(--record-ink);
+    border-bottom: 1px solid var(--record-ink);
+    transform: rotate(45deg);
+}
+#emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge)[open] > summary::after { transform: rotate(225deg); }
+#emotion-system-floating-panel .es-persona-habit-detail { display: grid; gap: .27rem; padding-bottom: .5rem; }
+#emotion-system-floating-panel .es-record-fact {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(4em, auto) 1fr;
+    gap: .55rem;
+    margin: 0;
+    font-size: .79rem;
+    line-height: 1.6;
+}
+#emotion-system-floating-panel .es-record-fact dt { color: var(--es-muted); }
+#emotion-system-floating-panel .es-record-fact dd { margin: 0; overflow-wrap: anywhere; }
+#emotion-system-floating-panel .es-record-panel blockquote {
+    margin: .2rem 0 .45rem;
+    padding: .38rem .65rem;
+    border: 0;
+    border-inline-start: 2px solid var(--record-ink);
+    border-radius: 0 6px 6px 0;
+    color: var(--es-text);
+    background: color-mix(in srgb, var(--record-glass) 9%, var(--es-bg));
+    font-size: .82rem;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+#emotion-system-floating-panel .es-persona-habit-history {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: .4rem .7rem;
+    border: 1px dashed var(--es-border);
+    border-radius: 8px;
+}
+#emotion-system-floating-panel .es-persona-habit-history > summary { font-size: .79rem; }
+@container es-shell (max-width: 610px) {
+    #emotion-system-floating-panel .es-record-groups { grid-template-columns: minmax(0, 1fr); }
+}
+@media (hover: hover) {
+    #emotion-system-floating-panel .es-record-panel :is(.es-persona-habit, .es-record-pledge) > summary:hover strong { color: var(--record-ink); }
+}
