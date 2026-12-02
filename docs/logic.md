@@ -46,6 +46,8 @@ flowchart LR
 
 **核对位置**　人格页可切换对象、展开字段及其实际依据。在输入输出页可检查建档与观察的请求、返回值及错误。[字段词典](../core/personality-catalog.js) · [人格计算](../core/personality.js) · [建档与观察](../core/personality-workflow.js)
 
+<a id="relationship"></a>
+
 ## 关系从哪里来，如何影响决策
 
 关系按“当前聊天 × 角色 × 玩家人设”保存。身份、作者定义的阶段和数值分项可以同时成立。比如“搭档”需要身份依据，本身无法证明角色已经信任玩家。
@@ -71,7 +73,7 @@ flowchart LR
 
 **读取的时点。** 静态规则来自有原句的卡字段、该次有效的世界书或启用的自定义预设条目，也可由玩家在配置中补充。Chat Completion 使用当前启用顺序和适用的生成类型。其他宿主模式可用手动规则与命名绑定。状态栏只从本楼原始回复中读取所绑定的角色、标签和字段，判定正文仍经过用户配置的过滤。楼末读数最早影响之后的选择。世界书的激活取决于酒馆事件时序，生成前未能确认本次生效的条目不能为该次行动解锁。采集不到的旧楼变量也无法回溯。
 
-**审核入口。** “关系”页展示分项、依据、已知阶段和变化。“输入输出及注入配置”分别保留关系基线、楼后关系观察的原始收发与生成前实际 XML。基线回包包括 `baselines / facts / stages / rules`，逐楼回包包括 `effects / facts / stages`。可入正文的关系分项一般用阶段词，并按当前目标、场景或正在判断的规则筛选。适用时会出现 `<对玩家关系>`、`<关系阶段>`、`<行动限制>`、`<条件表现>` 或 `<作者触发>`。[来源读取](../core/relationship-sources.js) · [关系变化公式](../core/relationship-development.js) · [本轮决策](../core/relationship-decision.js) · [收发流程](../core/relationship-workflow.js)
+**审核入口。** “关系”页展示分项、依据、已知阶段和变化。“输入输出及注入配置”分别保留关系基线、楼后关系观察的原始收发与生成前实际 XML。基线回包包括 `baselines / facts / stages / stageDefinitions / rules`，逐楼回包包括 `effects / facts / stages`。可入正文的关系分项一般用阶段词，并按当前目标、场景或正在判断的规则筛选。适用时会出现 `<对玩家关系>`、`<关系阶段>`、`<行动限制>`、`<条件表现>` 或 `<作者触发>`。[来源读取](../core/relationship-sources.js) · [关系变化公式](../core/relationship-development.js) · [本轮决策](../core/relationship-decision.js) · [收发流程](../core/relationship-workflow.js)
 
 ## 03　情绪如何跨楼、回落和联动
 
