@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_SETTINGS } from '../core/constants.js';
+import { DEFAULT_SETTINGS, EXTENSION_VERSION } from '../core/constants.js';
 
 const settings = readFileSync(new URL('../settings.html', import.meta.url), 'utf8');
 const panel = readFileSync(new URL('../panel.html', import.meta.url), 'utf8');
@@ -106,10 +106,10 @@ test('更新保护提供滚动备份、文件导入导出和安全恢复入口',
 });
 
 test('发布版本一致且保留在线更新声明', () => {
-    assert.equal(manifest.version, '0.2.0');
-    assert.equal(pkg.version, '0.2.0');
-    assert.match(panel, /v0\.2\.0/);
-    assert.match(settings, /v0\.2\.0/);
+    assert.equal(manifest.version, EXTENSION_VERSION);
+    assert.equal(pkg.version, EXTENSION_VERSION);
+    assert.ok(panel.includes(`v${EXTENSION_VERSION}`));
+    assert.ok(settings.includes(`v${EXTENSION_VERSION}`));
     assert.equal(manifest.auto_update, true);
     assert.equal(manifest.homePage, 'https://github.com/Cherie1227/SillyTavern-EmotionSystem');
 });

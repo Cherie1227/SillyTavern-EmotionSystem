@@ -45,6 +45,9 @@ test('滚动备份保留原始旧字段、跳过重复与空状态，最多保�
     assert.equal(metadata[BACKUP_STORAGE_KEY][0].state.characters['A.png'].emotions.sadness.value, 25);
     assert.deepEqual(metadata[BACKUP_STORAGE_KEY][0].state.futureCompatibilityField, { keepMe: true });
     assert.equal(addRollingStateBackup(metadata, original), false);
+    original.revision += 1;
+    original.judgeInputLog.push({ turnId: 'debug-only' });
+    assert.equal(addRollingStateBackup(metadata, original), false);
     assert.equal(addRollingStateBackup(metadata, createChatState()), false);
 
     for (const value of [70, 80, 90]) addRollingStateBackup(metadata, demoState(value));

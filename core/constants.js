@@ -1,6 +1,6 @@
 export const STORAGE_KEY = 'emotion_system_v1';
-export const SCHEMA_VERSION = 1;
-export const EXTENSION_VERSION = '0.2.0';
+export const SCHEMA_VERSION = 2;
+export const EXTENSION_VERSION = '0.3.0';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
@@ -51,7 +51,7 @@ export const EMOTION_DEFINITIONS = Object.freeze([
     definition('attachment', '眷恋', 'state', '关系与趋近'),
     definition('trust', '信任', 'state', '关系与趋近'),
     definition('anticipation', '期待', 'state', '关系与趋近'),
-    definition('desire', '渴望', 'release', '关系与趋近'),
+    definition('desire', '渴望', 'state', '关系与趋近'),
     definition('curiosity', '好奇', 'state', '关系与趋近'),
     definition('fear', '恐惧', 'release', '威胁、防御与排斥'),
     definition('anxiety', '焦虑', 'release', '威胁、防御与排斥'),

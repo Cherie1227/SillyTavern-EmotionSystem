@@ -1,7 +1,8 @@
 import { DEFAULT_SETTINGS, EXTENSION_VERSION, STORAGE_KEY } from './core/constants.js';
-import { addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
+import { BACKUP_STORAGE_KEY, addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
 import { clone, createCharacterState, createChatState, ensureChatState } from './core/state.js';
 import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
+import { deletedRange, reindexChatHistory } from './core/chat-history.js';
 import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
 import { buildInjectionPlan } from './core/injection.js';
 import { buildJudgeMessages, createTurnId } from './core/prompt.js';
@@ -14,15 +15,39 @@ import { buildTestLog } from './core/log-export.js';
 import { buildJudgeInput } from './core/judge-input.js';
 import { buildCharacterRoster, createWorldCharacter, synchronizeCharacterRoster } from './core/roster.js';
 
-const EXTENSION_FOLDER = 'SillyTavern-EmotionSystem';
 const PROMPT_ID = STORAGE_KEY;
 let context;
 let initialized = false;
-let uiInitialized = false;
-let processing = false;
+let settingsLoading;
+let panelLoading;
+// A chat switch or explicit state replacement starts a new queue. Late replies
+// from the previous queue must never write into the current chat.
+let analysisQueue = Promise.resolve();
+let session = 0;
 let panelController;
 let activatedWorldInfoEntries = [];
 let pendingGenerationInjection = null;
+let observedMessages = [];
+
+function rememberChatMessages() {
+    observedMessages = (liveContext().chat || []).slice();
+}
+
+function invalidateAnalysis() {
+    session += 1;
+    analysisQueue = Promise.resolve();
+}
+
+function liveContext() {
+    context = globalThis.SillyTavern.getContext();
+    return context;
+}
+
+function chatIdentity() {
+    const current = liveContext();
+    return current.chatId == null ? current.chatMetadata
+        : JSON.stringify([current.groupId, current.characterId, current.chatId]);
+}
 
 function notify(message, type = 'info') {
     globalThis.toastr?.[type]?.(message, '长线情绪系统');
@@ -37,7 +62,7 @@ function setStatus(message) {
 }
 
 function getSettings() {
-    const store = context.extensionSettings;
+    const store = liveContext().extensionSettings;
     if (!store[STORAGE_KEY]) store[STORAGE_KEY] = clone(DEFAULT_SETTINGS);
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
         if (!Object.hasOwn(store[STORAGE_KEY], key)) store[STORAGE_KEY][key] = clone(value);
@@ -46,25 +71,41 @@ function getSettings() {
 }
 
 function getChatState() {
-    if (!context.chatMetadata) return createChatState();
+    if (!liveContext().chatMetadata) return createChatState();
     // Reading or previewing must not replace the stored object. Keeping it detached
     // also lets saveChatState capture the actual pre-write state as a backup.
     return ensureChatState(context.chatMetadata[STORAGE_KEY]);
 }
 
-async function saveChatState(state, { backupReason = 'before-save' } = {}) {
-    if (!context.chatMetadata) throw new Error('当前没有可保存状态的聊天。');
-    addRollingStateBackup(context.chatMetadata, context.chatMetadata[STORAGE_KEY], {
+async function saveChatState(state, { backupReason = 'before-save', cancelPending = false } = {}) {
+    const metadata = liveContext().chatMetadata;
+    if (!metadata) throw new Error('当前没有可保存状态的聊天。');
+    if (cancelPending) invalidateAnalysis();
+    const previous = metadata[STORAGE_KEY];
+    const previousBackups = metadata[BACKUP_STORAGE_KEY];
+    const next = ensureChatState(state);
+    addRollingStateBackup(metadata, previous, {
         extensionVersion: EXTENSION_VERSION,
         reason: backupReason,
     });
-    context.chatMetadata[STORAGE_KEY] = ensureChatState(state);
-    await context.saveMetadata();
+    metadata[STORAGE_KEY] = next;
+    try {
+        await context.saveMetadata();
+    } catch (error) {
+        // A rejected write must remain retryable without undoing a newer local edit.
+        if (metadata[STORAGE_KEY] === next) {
+            if (previous === undefined) delete metadata[STORAGE_KEY];
+            else metadata[STORAGE_KEY] = previous;
+            if (previousBackups === undefined) delete metadata[BACKUP_STORAGE_KEY];
+            else metadata[BACKUP_STORAGE_KEY] = previousBackups;
+        }
+        throw error;
+    }
     panelController?.renderBackups?.();
 }
 
 function latestCharacterMessageIndex() {
-    if (!Array.isArray(context.chat)) return -1;
+    if (!Array.isArray(liveContext().chat)) return -1;
     for (let index = context.chat.length - 1; index >= 0; index -= 1) {
         const message = context.chat[index];
         if (!message?.is_user && !message?.is_system && String(message?.mes || '').trim()) return index;
@@ -72,8 +113,9 @@ function latestCharacterMessageIndex() {
     return -1;
 }
 
-function getCandidates() {
-    const cards = discoverCandidates({
+function getCardCandidates() {
+    liveContext();
+    return discoverCandidates({
         characters: context.characters,
         characterId: context.characterId,
         groups: context.groups,
@@ -81,18 +123,15 @@ function getCandidates() {
         chat: context.chat,
         historyLength: getSettings().historyLength,
     });
-    return buildCharacterRoster({
-        state: getChatState(),
-        candidates: cards,
-        userPersona: getUserPersona(),
-        worldInfoEntries: activatedWorldInfoEntries,
-    }).characters;
+}
+
+function getCandidates() {
+    return getRoster().characters.filter((character) => character.trackingEnabled !== false);
 }
 
 function getRoster(state = getChatState()) {
     return buildCharacterRoster({
-        state,
-        candidates: getCandidates(),
+        state, candidates: getCardCandidates(),
         userPersona: getUserPersona(),
         worldInfoEntries: activatedWorldInfoEntries,
     });
@@ -100,11 +139,11 @@ function getRoster(state = getChatState()) {
 
 async function syncCharacterRoster() {
     const result = synchronizeCharacterRoster(getChatState(), {
-        candidates: getCandidates(),
+        candidates: getCardCandidates(),
         userPersona: getUserPersona(),
         worldInfoEntries: activatedWorldInfoEntries,
     });
-    if (result.addedCharacterIds.length) await saveChatState(result.state);
+    if (result.changed) await saveChatState(result.state);
     panelController?.render();
     return result.roster;
 }
@@ -115,7 +154,7 @@ async function setCharacterTracking(characterId, enabled) {
     if (!character) throw new Error('当前聊天还没有这名角色的状态，请先刷新角色来源。');
     character.trackingEnabled = enabled === true;
     state.revision += 1;
-    await saveChatState(state);
+    await saveChatState(state, { cancelPending: true });
     refreshInjection();
 }
 
@@ -151,6 +190,9 @@ function getUserPersona() {
 
 function excludedCharacterNames() {
     const names = [context.name1, getUserPersona().name];
+    for (const character of Object.values(getChatState().characters)) {
+        if (character.trackingEnabled === false) names.push(character.characterName);
+    }
     for (const message of context.chat || []) {
         if (message?.is_user && message.name) names.push(message.name);
     }
@@ -179,8 +221,10 @@ function promptStates(state, candidates) {
             pad: character.pad,
             stress: character.stress,
             fatigue: character.fatigue,
+            immediateEmotions: character.immediateEmotions,
             emotions: character.emotions,
             desires: character.desires,
+            drives: character.drives,
             processedEvents: character.processedEvents.slice(-60),
         } : null];
     }));
@@ -199,6 +243,8 @@ function getInjectionPreview(rawState = getChatState()) {
     const candidates = getCandidates();
     const plan = buildInjectionPlan(rawState, {
         maxCharacters: settings.maxInjectedCharacters,
+        currentSpeakerNames: (context.chat || []).slice(-2).filter((message) => !message?.is_system)
+            .map((message) => message?.name).filter(Boolean),
         maxEmotions: settings.maxInjectedEmotions,
         maxDesires: settings.maxInjectedDesires,
         maxChars: settings.maxInjectionChars,
@@ -314,12 +360,16 @@ function getStateBackups() {
     return listStateBackups(context.chatMetadata).map(({ state, ...metadata }) => metadata);
 }
 
-async function importStateBackup(text) {
+async function importStateBackup(file) {
+    const destination = chatIdentity();
+    const originSession = session;
+    const text = typeof file === 'string' ? file : await file.text();
+    if (destination !== chatIdentity() || originSession !== session) return { cancelled: true };
     const imported = parseStateBackup(text);
     const current = getChatState();
     if ((Object.keys(current.characters).length || current.processedTurns.length)
         && !globalThis.confirm('导入会替换当前聊天的情绪系统状态，但会先自动备份当前状态。确定继续吗？')) return { cancelled: true };
-    await saveChatState(imported, { backupReason: 'before-import' });
+    await saveChatState(imported, { backupReason: 'before-import', cancelPending: true });
     refreshInjection();
     setStatus(`已导入 ${Object.keys(imported.characters).length} 名角色的状态；导入前状态已保留在自动备份中。`);
     notify('聊天状态备份导入完成。', 'success');
@@ -331,27 +381,35 @@ async function restoreStateBackup(backupId) {
     if (!backup) throw new Error('这份自动备份已不存在，请刷新备份列表。');
     if (!globalThis.confirm(`恢复 ${backup.createdAt || '这份'} 的备份吗？当前状态会先另存为自动备份。`)) return { cancelled: true };
     const restored = parseStateBackup(JSON.stringify({ format: 'sillytavern-emotion-system-state', formatVersion: 1, state: backup.state }));
-    await saveChatState(restored, { backupReason: 'before-restore' });
+    await saveChatState(restored, { backupReason: 'before-restore', cancelPending: true });
     refreshInjection();
     setStatus(`已恢复 ${Object.keys(restored.characters).length} 名角色的状态；恢复前状态仍可找回。`);
     notify('已恢复所选聊天状态备份。', 'success');
     return { characterCount: Object.keys(restored.characters).length };
 }
 
-async function analyzeLatestMessage(manual = false) {
+function analyzeLatestMessage(manual = false, messageIndex = latestCharacterMessageIndex()) {
     const settings = getSettings();
-    if (processing) {
-        if (manual) notify('正在判定上一条正文，请稍候。', 'warning');
-        return;
-    }
     if (!settings.enabled && !manual) return;
-    const messageIndex = latestCharacterMessageIndex();
-    if (messageIndex < 0) {
+    const message = context.chat?.[messageIndex];
+    if (!message || message.is_user || message.is_system || !String(message.mes || '').trim()) {
         if (manual) notify('当前聊天没有可分析的角色正文。', 'warning');
         return;
     }
-    const message = context.chat[messageIndex];
     const turnId = createTurnId(messageIndex, message);
+    const chat = chatIdentity();
+    const originSession = session;
+    const current = () => originSession === session && chat === chatIdentity()
+        && context.chat?.[messageIndex] && createTurnId(messageIndex, context.chat[messageIndex]) === turnId;
+    const run = () => current() && analyzeMessage(manual, messageIndex, turnId, current);
+    analysisQueue = analysisQueue.then(run, run);
+    return analysisQueue;
+}
+
+async function analyzeMessage(manual, messageIndex, turnId, current) {
+    const settings = getSettings();
+    if (!settings.enabled && !manual) return;
+    const message = context.chat[messageIndex];
     const state = getChatState();
     if (state.processedTurns.includes(turnId)) {
         if (manual) notify('这条正文已经完成结算，无需重复处理。', 'info');
@@ -364,7 +422,6 @@ async function analyzeLatestMessage(manual = false) {
         return;
     }
 
-    processing = true;
     setStatus(`正在判定 ${message.name || '角色'} 的最新正文……`);
     try {
         const judgeInput = buildJudgeInput({
@@ -390,6 +447,7 @@ async function analyzeLatestMessage(manual = false) {
             activatedWorldInfoEntries,
         });
         const raw = await requestAppraisal(prompt, settings);
+        if (!current()) return;
         const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
             allowedCharacterIds: known.map((candidate) => candidate.characterId),
             knownCharacters: known,
@@ -399,7 +457,7 @@ async function analyzeLatestMessage(manual = false) {
             maxUpdatedCharacters: settings.maxUpdatedCharacters,
         });
         if (appraisal.turnId !== turnId) throw new Error('判定结果 turnId 不一致，已放弃本次结算。');
-        const result = applyAppraisal(state, appraisal, {
+        const result = applyAppraisal(getChatState(), appraisal, {
             padHalfLifeMinutes: settings.padHalfLifeMinutes,
             aftershockMultiplier: settings.aftershockMultiplier,
         });
@@ -430,16 +488,16 @@ async function analyzeLatestMessage(manual = false) {
             },
         ].slice(-100);
         await saveChatState(result.state);
+        if (!current()) return;
         refreshInjection();
         const count = result.appliedCharacterIds?.length || 0;
         setStatus(`判定完成：${count} 名角色进入结算，${result.changedCharacterIds.length} 名角色状态变化。`);
         if (manual) notify('最新正文判定完成。', 'success');
     } catch (error) {
+        if (!current()) return;
         console.error('[EmotionSystem] Appraisal failed:', error);
         setStatus(`判定失败：${error.message}`);
         notify(`情绪判定失败：${error.message}`, 'error');
-    } finally {
-        processing = false;
     }
 }
 
@@ -449,7 +507,7 @@ async function restoreSnapshot() {
         notify('没有可撤销的情绪结算。', 'warning');
         return;
     }
-    await saveChatState(result.state);
+    await saveChatState(result.state, { cancelPending: true });
     refreshInjection();
     setStatus(`已撤销 ${result.restoredTurnId} 的情绪结算。`);
     notify('已恢复最近一次结算前的状态。', 'success');
@@ -457,7 +515,7 @@ async function restoreSnapshot() {
 
 async function resetChat() {
     if (!globalThis.confirm('确定清空当前聊天所有角色的情绪、欲望、压力、疲劳和名单吗？清空前会自动备份，正文和其他聊天不受影响。')) return;
-    await saveChatState(createChatState(), { backupReason: 'before-reset' });
+    await saveChatState(createChatState(), { backupReason: 'before-reset', cancelPending: true });
     refreshInjection();
     setStatus('当前聊天的情绪状态已重置，清空前状态已保留在自动备份中。');
     notify('当前聊天状态已重置，可从备份恢复。', 'success');
@@ -480,7 +538,7 @@ function installWandEntry() {
     const button = document.getElementById('emotion-system-wand-button');
     const open = (event) => {
         event.preventDefault();
-        panelController?.open();
+        void openPanel();
     };
     button?.addEventListener('click', open);
     button?.addEventListener('keydown', (event) => {
@@ -488,19 +546,22 @@ function installWandEntry() {
     });
 }
 
-async function initializeUi() {
-    if (uiInitialized) return;
-    uiInitialized = true;
+async function readUiTemplate(name, anchor) {
+    // These are static HTML files shipped alongside index.js. Resolve from the
+    // loaded module so renamed, case-sensitive and user-scoped installs work.
+    const response = await fetch(new URL(`./${name}.html`, import.meta.url), { cache: 'no-cache' });
+    if (!response.ok) throw new Error(`${name}.html 加载失败（HTTP ${response.status}）`);
+    const fragment = document.createRange().createContextualFragment(await response.text());
+    if (!fragment.querySelector(anchor)) throw new Error(`${name}.html 缺少面板入口 ${anchor}`);
+    return fragment;
+}
+
+async function mountPanel() {
+    const fragment = await readUiTemplate('panel', '#emotion-system-floating-panel');
+    const element = fragment.querySelector('#emotion-system-floating-panel');
+    document.body.append(fragment);
     try {
-        const [settingsHtml, panelHtml] = await Promise.all([
-            context.renderExtensionTemplateAsync(`third-party/${EXTENSION_FOLDER}`, 'settings', {}),
-            context.renderExtensionTemplateAsync(`third-party/${EXTENSION_FOLDER}`, 'panel', {}),
-        ]);
-        const container = document.getElementById('extensions_settings2');
-        if (!container) throw new Error('找不到酒馆扩展设置容器。');
-        container.insertAdjacentHTML('beforeend', settingsHtml);
-        document.body.insertAdjacentHTML('beforeend', panelHtml);
-        panelController = createEmotionPanelController({
+        const controller = createEmotionPanelController({
             getChatState,
             getSettings,
             getInjectionPreview,
@@ -527,27 +588,99 @@ async function initializeUi() {
             onImportBackup: importStateBackup,
             onRestoreBackup: restoreStateBackup,
         });
-        panelController.bind();
-        installWandEntry();
-        const settings = getSettings();
-        setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定默认关闭'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
-        refreshInjection();
+        controller.bind();
+        panelController = controller;
+        return controller;
     } catch (error) {
-        console.error('[EmotionSystem] Failed to initialize settings UI:', error);
+        element.remove();
+        throw error;
     }
 }
 
-function onMessageSwiped() {
-    void restoreSnapshot().catch((error) => console.error('[EmotionSystem] Snapshot restore failed:', error));
+async function openPanel() {
+    if (panelLoading) return;
+    try {
+        if (!panelController) {
+            panelLoading = mountPanel();
+            await panelLoading;
+        }
+        panelController.open();
+    } catch (error) {
+        const message = `无法打开情绪面板：${error.message}。点击入口可重试。`;
+        const status = document.getElementById('emotion-system-status');
+        if (status) status.textContent = message;
+        notify(message, 'error');
+        console.error('[EmotionSystem] Panel open failed:', error);
+    } finally {
+        panelLoading = undefined;
+    }
 }
 
-function onGenerationAfterCommands() {
+async function mountSettings(container) {
+    let button;
+    try {
+        const fragment = await readUiTemplate('settings', '#emotion-system-open-panel');
+        button = fragment.querySelector('#emotion-system-open-panel');
+        container.append(fragment);
+    } catch (error) {
+        console.error('[EmotionSystem] Settings template unavailable:', error);
+        button = document.createElement('button');
+        button.id = 'emotion-system-open-panel';
+        button.type = 'button';
+        button.className = 'menu_button';
+        button.textContent = '打开独立情绪面板';
+        container.append(button);
+    }
+    button.addEventListener('click', () => void openPanel());
+    const settings = getSettings();
+    setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定默认关闭'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
+}
+
+function initializeUi() {
+    installWandEntry();
+    const container = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+    if (container && !document.getElementById('emotion-system-open-panel')) {
+        settingsLoading ??= mountSettings(container).finally(() => { settingsLoading = undefined; });
+    }
+    return settingsLoading;
+}
+
+// Only undo a turn belonging to the message actually replaced by the host.
+// An unprocessed swipe must not roll back an earlier, unrelated floor.
+function undoReplacedTurn(messageIndex) {
+    const state = getChatState();
+    const previous = state.snapshots.at(-1)?.turnId;
+    if (!previous?.startsWith(`m${messageIndex}-s`)) return;
+    const message = context.chat?.[messageIndex];
+    if (message && createTurnId(messageIndex, message) === previous) return;
+    const restored = restoreLatestSnapshot(state);
+    return saveChatState(restored.state, { backupReason: 'before-branch-change', cancelPending: true }).then(refreshInjection);
+}
+
+async function onMessageSwiped(index) {
+    const messageIndex = Number(index);
+    if (!Number.isInteger(messageIndex)) return;
+    const chat = chatIdentity();
+    const undo = undoReplacedTurn(messageIndex);
+    const originSession = session;
+    if (undo) await undo;
+    if (originSession !== session || chat !== chatIdentity()) return;
+    const message = context.chat?.[messageIndex];
+    // Overswiping creates a new variant; MESSAGE_RECEIVED will settle it.
+    if (message?.swipes?.[message.swipe_id] === message?.mes && message?.mes) {
+        void analyzeLatestMessage(false, messageIndex);
+    }
+}
+
+function onGenerationAfterCommands(type, _args, dryRun) {
+    if (dryRun || type === 'quiet' || type === 'impersonate') return;
     activatedWorldInfoEntries = [];
     const preview = refreshInjection();
     if (!preview) {
         pendingGenerationInjection = null;
         return;
     }
+    rememberChatMessages();
     const previousCharacterMessageIndex = latestCharacterMessageIndex();
     let lastVisibleIndex = -1;
     for (let index = (context.chat || []).length - 1; index >= 0; index -= 1) {
@@ -556,7 +689,9 @@ function onGenerationAfterCommands() {
             break;
         }
     }
-    const replacesExistingMessage = lastVisibleIndex >= 0 && !context.chat[lastVisibleIndex]?.is_user;
+    const replacesExistingMessage = type == null
+        ? lastVisibleIndex >= 0 && !context.chat[lastVisibleIndex]?.is_user
+        : ['swipe', 'regenerate', 'continue', 'append'].includes(type);
     pendingGenerationInjection = {
         kind: 'generation-input',
         capturedAt: new Date().toISOString(),
@@ -567,37 +702,50 @@ function onGenerationAfterCommands() {
     };
 }
 
-async function onMessageReceived() {
-    const capture = pendingGenerationInjection;
-    pendingGenerationInjection = null;
-    const messageIndex = latestCharacterMessageIndex();
+async function onMessageReceived(index, type) {
+    const chat = chatIdentity();
+    const capture = type === 'edited' ? null : pendingGenerationInjection;
+    if (type !== 'edited') pendingGenerationInjection = null;
+    const messageIndex = Number.isInteger(index) ? index : latestCharacterMessageIndex();
+    const received = context.chat?.[messageIndex];
+    const sameMessage = received === observedMessages.at(-1);
+    rememberChatMessages();
+    if (!received || received.is_user || received.is_system) return;
+    const turnId = createTurnId(messageIndex, received);
+    const replacesMessage = ['continue', 'append', 'regenerate', 'swipe', 'edited'].includes(type)
+        || (type == null && (sameMessage || capture?.generationKind === 'existing-message'));
+    const undo = replacesMessage && undoReplacedTurn(messageIndex);
+    const originSession = session;
+    if (undo) await undo;
+    if (originSession !== session || chat !== chatIdentity() || !context.chat?.[messageIndex]
+        || createTurnId(messageIndex, context.chat[messageIndex]) !== turnId) return;
     if (capture && messageIndex >= 0) {
-        if (capture.expectedMessageIndex !== messageIndex) {
+        // The host may insert the user's new input *after* GENERATION_AFTER_COMMANDS.
+        if (capture.expectedMessageIndex !== messageIndex
+            && !(capture.generationKind === 'new-message' && messageIndex > capture.expectedMessageIndex)) {
             console.warn('[EmotionSystem] Generation injection capture did not match the received message index.', {
                 expectedMessageIndex: capture.expectedMessageIndex,
                 messageIndex,
             });
         } else {
-            const message = context.chat[messageIndex];
-            const turnId = createTurnId(messageIndex, message);
             const state = getChatState();
             state.generationInjectionLog = [
                 ...(state.generationInjectionLog || []).filter((entry) => entry.turnId !== turnId),
-                { ...capture, turnId, messageIndex },
+                { ...capture, expectedMessageIndex: messageIndex, turnId, messageIndex },
             ].slice(-100);
             state.revision += 1;
-            try {
-                await saveChatState(state);
-            } catch (error) {
+            void saveChatState(state).catch((error) => {
                 console.error('[EmotionSystem] Failed to save generation injection:', error);
                 notify(`生成前注入日志保存失败：${error.message}`, 'warning');
-            }
+            });
         }
     }
-    await analyzeLatestMessage(false);
+    await analyzeLatestMessage(false, messageIndex);
 }
 
 function onChatChanged() {
+    rememberChatMessages();
+    invalidateAnalysis();
     activatedWorldInfoEntries = [];
     pendingGenerationInjection = null;
     panelController?.resetSelection();
@@ -609,16 +757,57 @@ export function onActivate() {
     if (initialized) return;
     initialized = true;
     context = globalThis.SillyTavern.getContext();
+    rememberChatMessages();
     getSettings();
     const { eventSource, event_types } = context;
     eventSource.on(event_types.APP_READY, initializeUi);
-    eventSource.on(event_types.MESSAGE_RECEIVED, () => void onMessageReceived());
+    if (document.getElementById('extensions_settings2') || document.getElementById('extensionsMenu')) {
+        void initializeUi();
+    }
+    if (event_types.MESSAGE_SENT) {
+        eventSource.on(event_types.MESSAGE_SENT, rememberChatMessages);
+    }
+    eventSource.on(event_types.MESSAGE_RECEIVED, (index, type) => void onMessageReceived(index, type).catch((error) => console.error('[EmotionSystem] Message processing failed:', error)));
     eventSource.on(event_types.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
     eventSource.on(event_types.WORLD_INFO_ACTIVATED, (entries) => {
         activatedWorldInfoEntries = normalizeWorldInfoEntries(entries);
     });
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.on(event_types.MESSAGE_SWIPED, onMessageSwiped);
+    if (event_types.MESSAGE_EDITED) {
+        eventSource.on(event_types.MESSAGE_EDITED, (index) => {
+            if (Number(index) === latestCharacterMessageIndex()) return onMessageReceived(Number(index), 'edited');
+        });
+    }
+    if (event_types.MESSAGE_DELETED) {
+        eventSource.on(event_types.MESSAGE_DELETED, async () => {
+            const chat = liveContext().chat || [];
+            const range = deletedRange(observedMessages, chat);
+            rememberChatMessages();
+            let state = getChatState();
+            if (range && range.start < chat.length) {
+                if (!state.processedTurns.length && !state.generationInjectionLog.length) return;
+                reindexChatHistory(state, range.start, range.count);
+                await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });
+                refreshInjection();
+                return;
+            }
+            const firstRemoved = state.snapshots.findIndex((snapshot) => {
+                const match = /^m(\d+)-s/.exec(snapshot?.turnId);
+                return match && Number(match[1]) >= chat.length;
+            });
+            if (firstRemoved >= 0) {
+                while (state.snapshots.length > firstRemoved) state = restoreLatestSnapshot(state).state;
+                await saveChatState(state, { backupReason: 'before-message-delete', cancelPending: true });
+                // Regeneration removes the old message before creating its replacement.
+                // Update the pre-generation capture to the state that the host now uses.
+                const preview = refreshInjection();
+                if (preview && pendingGenerationInjection?.generationKind === 'existing-message') {
+                    Object.assign(pendingGenerationInjection, injectionSnapshot(preview));
+                }
+            }
+        });
+    }
     refreshInjection();
     console.log('[EmotionSystem] Extension activated.');
 }

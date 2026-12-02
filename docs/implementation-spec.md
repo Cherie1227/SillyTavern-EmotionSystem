@@ -1,6 +1,6 @@
-# SillyTavern 长线情绪系统：初版技术规格
+# SillyTavern 长线情绪系统：情绪结算技术规格
 
-版本：0.2.0 功能基线
+0.3.0 延续原有情绪曲线，并按独立起因保存与结算。即时欲求、分领域目标和性欲显示见 [状态与欲望](../README.md#状态与欲望)。
 
 ## 1. 初版目标
 
@@ -62,7 +62,10 @@ chatMetadata.emotion_system_v1
   "pad": {"P": 0, "A": 0, "D": 0},
   "stress": 0,
   "fatigue": 0,
+  "immediateEmotions": [],
   "emotions": {},
+  "drives": [],
+  "desires": {},
   "processedEvents": [],
   "lastChangedTurn": null
 }
@@ -76,6 +79,7 @@ chatMetadata.emotion_system_v1
   "label": "嫉妒",
   "value": 0,
   "criticalType": "release",
+  "roots": [],
   "rootId": "",
   "cause": "",
   "unresolvedFloor": 0,
@@ -92,7 +96,7 @@ chatMetadata.emotion_system_v1
 | 分组 | 情绪 ID | 中文标签 | 临界类型 |
 |---|---|---|---|
 | 愉悦与修复 | joy、security、contentment、gratitude | 喜悦、安心、满足、感激 | 均为 state |
-| 关系与趋近 | attachment、trust、anticipation、desire、curiosity | 眷恋、信任、期待、渴望、好奇 | desire 为 release，其余为 state |
+| 关系与趋近 | attachment、trust、anticipation、desire、curiosity | 眷恋、信任、期待、渴望、好奇 | 均为 state |
 | 威胁、防御与排斥 | fear、anxiety、vigilance、anger、disgust、contempt | 恐惧、焦虑、戒备、愤怒、厌恶、轻蔑 | 均为 release |
 | 失落与自我评价 | sadness、hurt、disappointment、loneliness、helplessness、guilt、shame、regret | 悲伤、委屈、失望、孤独、无助、愧疚、羞耻、后悔 | 均为 release |
 | 社会比较与复合 | jealousy、envy、resentment | 嫉妒、羡慕、怨恨 | 均为 release |
@@ -203,7 +207,7 @@ result = clamp(afterRepair, unresolvedFloor, 100)
 
 ### 6.2 剧情时间衰减
 
-在具体事件更新前，对本轮涉及角色按声明的剧情时间衰减：
+在具体事件更新前，对已启用追踪的角色按本轮剧情推进时长衰减。每个持续起因独立计算。
 
 ```text
 E = floor + (E - floor) × 2^(-minutes / halfLife(E))
@@ -227,7 +231,7 @@ Q < 100：value = max(floor, 60 - 0.6Q)
 
 1. 检查 `turnId`，已成功处理的正文不重复执行；
 2. 保存更新前快照；
-3. 对每个角色检查 `eventId`，已结算根事件跳过；
+3. 按角色检查 `eventId` 以避免旧证据再次结算，保留新楼引起的即时反应；
 4. 按剧情时间执行 PAD 与情绪衰减，必要时清除余波；
 5. 处理上一轮待释放情绪的 `releaseUpdates`；
 6. 更新 PAD、stress、fatigue；
@@ -249,7 +253,7 @@ Swipe／重生成优先恢复最近一次快照，同时删除该 `turnId` 的�
 - `injectionLog` 保存 `turnId`、现实创建时间、启用状态、实际文本、截断与角色取舍，最多 100 条；旧版本聊天没有记录时不得伪造历史；
 - 只解释数值语义与当前状态，不给行为或台词命令；
 - 不注入完整目录、完整公式、人物卡、用户人设、世界书或完整记忆；
-- 没有活跃情绪、显著 PAD、压力或疲劳时不注入。
+- 根据情绪、欲求和其他有效状态生成注入，仅发送实际入选的角色状态。
 
 示例：
 
@@ -267,7 +271,7 @@ Swipe／重生成优先恢复最近一次快照，同时删除该 `turnId` 的�
 - `manifest.json`：`display_name`、`js`、`css`、`version`、`auto_update: true`；
 - 使用 GitHub 公开仓库 URL 安装与更新；
 - 通过 `getContext()` 使用 `chatMetadata`、`saveMetadata`、`generateRaw`、`setExtensionPrompt`、事件系统；
-- 在 `APP_READY` 渲染 `settings.html` 与 `panel.html`；魔法棒 `#extensionsMenu` 打开可拖动、可关闭的页内悬浮面板，设置页只保留备用入口；
+- 宿主入口可用时注册按钮，并在 `APP_READY` 再次检查。扩展从自身安装目录加载面板和设置模板，模板加载失败后可以再次点击重试。
 - 判定、注入、NPC、API、原始 JSON、撤销、重置和日志导出均位于悬浮面板；
 - 默认 `enabled: false`、`injectionEnabled: true`、`trackNarrativeNpcs: true`；只有主动启用自动判定才进行后台模型调用；
 - 独立 API 使用浏览器 `fetch` 请求 OpenAI 兼容 `/chat/completions`，远程服务必须支持 HTTPS 与 CORS；
@@ -304,4 +308,4 @@ Swipe／重生成优先恢复最近一次快照，同时删除该 `turnId` 的�
 - API Key 不进入普通字段自动持久化流程；
 - 悬浮面板全部功能、魔法棒入口、唯一 ID 和设置字段注册。
 
-当前自动与模拟测试共 62 项。酒馆实测仍需另外进行，Node 测试通过不等于已经完成客户端兼容性验收。
+运行 `npm run check` 查看当前自动测试结果。0.3.0 的两个面板入口和四个页签已在 SillyTavern 1.19.1 的桌面与移动触屏模拟环境通过验证。后台判定的自动化测试使用模拟响应。

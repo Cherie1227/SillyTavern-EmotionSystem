@@ -54,7 +54,12 @@ test('读取预览不改写原始聊天，下一次结算前保留更新前的�
     for (let attempt = 0; attempt < 50 && saves === 0; attempt += 1) await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(saves, 1);
-    assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.sadness.value, 33);
+    const sadness = context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.sadness;
+    // A v1 aggregate with no known cause remains distinct from the newly identified cause.
+    assert.deepEqual(sadness.roots.map(({ rootId, value }) => [rootId, value]), [
+        ['legacy:sadness', 25], ['goodbye', 20],
+    ]);
+    assert.equal(sadness.value, 40);
     const backups = context.chatMetadata[BACKUP_STORAGE_KEY];
     assert.equal(backups.length, 1);
     assert.equal(backups[0].revision, 7);

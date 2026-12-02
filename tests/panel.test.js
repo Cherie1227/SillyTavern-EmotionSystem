@@ -49,3 +49,32 @@ test('最近变化包含结算前后数值与原因', () => {
     assert.equal(event.changes[0].delta, 30);
     assert.equal(event.changes[0].cause, '对方离开');
 });
+
+test('面板区分即时情绪、不同起因、无对象冲动和定向吸引，亲密目标仅存一项', () => {
+    const a = createCharacterState('A', '角色 A');
+    a.immediateEmotions = [{ emotionId: 'anger', rootId: 'message', cause: '读到回复', value: 59.16798 }];
+    a.emotions.anxiety = { roots: [
+        { rootId: 'audience', value: 30, cause: '等待反馈' },
+        { rootId: 'weather', value: 20, cause: '演出当日的天气预报' },
+    ] };
+    a.drives = [
+        { kind: 'impulse', label: '透口气', target: '', value: 29, cause: '房间闷热' },
+        { kind: 'sexualUrge', target: '', value: 37, cause: '本轮明确写到自身感受' },
+        { kind: 'attraction', target: '乙', value: 70, cause: '明确持续受到乙吸引' },
+    ];
+    a.desires.d1 = {
+        id: 'd1', label: '亲密关系', target: '乙', polarity: 'constructive', direction: 'approach', status: 'active',
+        domains: ['intimacy', 'relationship'], strength: 66, urgencyCue: 'fading', lastOutcome: '双方表达了心意',
+    };
+    const { selected } = buildPanelModel({ characters: { A: a } }, 'A');
+    assert.deepEqual(selected.emotions[0].roots.map((root) => root.cause), ['等待反馈', '演出当日的天气预报']);
+    assert.equal(selected.immediateEmotions[0].label, '愤怒');
+    assert.equal(selected.immediateEmotions[0].value, 59.17);
+    assert.deepEqual(selected.impulses.map((item) => item.label), ['透口气']);
+    assert.deepEqual(selected.intimateDrives.map((item) => [item.kind, item.target]), [['attraction', '乙'], ['sexualUrge', '']]);
+    assert.equal(selected.desires.length, 1);
+    assert.equal(selected.desires[0].id, 'd1');
+    assert.deepEqual(selected.desires[0].domainLabels, ['亲密', '关系']);
+    assert.equal(selected.desires[0].lastOutcome, '双方表达了心意');
+    assert.equal(selected.desires[0].urgencyCue, 'fading');
+});
