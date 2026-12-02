@@ -1198,6 +1198,7 @@ async function mountPanel() {
         let autoEnabled = getSettings().enabled;
         let autoBuild = autoEnabled && getSettings().relationshipAutoAnalysis;
         const controller = createEmotionPanelController({
+            getHostContext: liveContext,
             getChatState,
             getSettings,
             getInjectionPreview,

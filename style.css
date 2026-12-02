@@ -11,6 +11,8 @@
 @import url('./ui/tideline.css');
 @import url('./ui/worldbook-browser.css');
 @import url('./ui/manual-analysis.css');
+@import url('./ui/notebook-shell.css');
+@import url('./ui/persona-notebook.css');
 
 /* Shared extension tokens and the small settings entry. */
 .emotion-system-settings {

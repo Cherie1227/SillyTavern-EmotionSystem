@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-emotion-system",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "type": "module",
   "description": "Persistent multi-character emotion state extension for SillyTavern",
