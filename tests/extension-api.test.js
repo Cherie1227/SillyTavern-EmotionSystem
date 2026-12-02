@@ -13,7 +13,7 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
     const context = {
         extensionSettings: {
             [STORAGE_KEY]: {
-                enabled: true,
+                enabled: true, relationshipAutoAnalysis: false,
                 independentApiEnabled: true,
                 apiEndpoint: 'https://api.example.com/v1',
                 apiModel: 'emotion-judge',
