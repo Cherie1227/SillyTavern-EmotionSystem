@@ -10,8 +10,8 @@ export const JUDGE_SYSTEM_PROMPT = `你为长篇角色扮演正文结算人物�
 - turnId 原样返回。每人 eventId 标识一次实际事件，重复同一事件沿用原 ID，实质新进展才换 ID。rootId 标识跨楼持续在意的具体问题。能分别解决的起因各自保留。evidenceId 标识一次独立发生的事实或心理过程，重提参考 recentEmotionEvidence 沿用原值。同一事实跨各类更新复用同一 evidenceId。storyTimeAdvanceMinutes 只填本楼明确或无歧义的剧情时间，否则为 0。现实离线时间不参与。
 
 楼后输出契约 evidence.v1
-- 顶层返回 contractVersion="evidence.v1"、turnId、storyTimeAdvanceMinutes、timeQuote、sceneTransition、sceneQuote、characters。明确的剧情时间推进、转场各摘录 targetMessage.text 中独立的本楼依据，无据分别填 0 和空串、false 和空串。跳过倒叙里的时间。
-- 每名人物先列 facts，每个事实含 evidenceId、type、anchorQuote、reactionQuote、connection。证据引文逐字摘录本楼完整语义片段，足以区分在场人物、指代和不同事件；同一人的每段经历单独判断。世界书 sourceType=anima-history 是召回历史，anima-knowledge 是记忆知识，world 是普通设定。使用方式 activated、pinned 或 both 只说明来源。三者、旧楼和档案均为参考；容器 ID、书名和条目 UID 不用作 evidenceId。资料为空也不等于事情没有发生。
+- 顶层返回 contractVersion="evidence.v1"、turnId、storyTimeAdvanceMinutes、timeQuote、sceneTransition、sceneQuote、characters。明确的剧情时间推进、转场各摘录 targetMessage.text 中独立的本楼依据，无据分别填 0 和空串、false 和空串。只有已过去的明确时长或可对齐的一对起止时刻才填写分钟；单个钟点、将来的约定、地点变化、次日但不知相隔多久，可单独判定转场。跳过倒叙里的时间。
+- 每名人物先列 facts，每个事实含 evidenceId、type、anchorQuote、reactionQuote、connection。subjectId 填当前状态变化当事人的角色 ID；awareness 填 self（自身感受／选择）、witnessed（亲历或目击）、learned（获知）或 unknown（无法证明当下知情）。若触发事件属于旁人，请另引当事人感知或反应的原句。证据引文逐字摘录本楼完整语义片段，足以区分在场人物、指代和不同事件；同一人的每段经历单独判断。世界书 sourceType=anima-history 是召回历史，anima-knowledge 是记忆知识，world 是普通设定。使用方式 activated、pinned 或 both 只说明来源。三者、旧楼和档案均为参考；容器 ID、书名和条目 UID 不用作 evidenceId。资料为空也不等于事情没有发生。
 - present 表示本楼实际新发生且角色已感知的事实，anchorQuote 摘录该事实，reactionQuote 可补本楼反应，无须补时留空，connection 可留空。过去已经发生的事情第一次被角色获知用 first_learning；本楼回想、想象或反刍旧事用 recall；对旧事产生新理解用 reinterpretation。这三类要分别摘录当下触发/获知情境 anchorQuote 与当下具体新感受/认识 reactionQuote，并用 connection 说明该角色情境如何联系所指旧事及眼下变化。触发可以是独处时正在做的事或自然展开的思绪。只有旁白复述、回放或资料本身用 background，缺项不更新。参考 currentStates.recentFacts 沿用旧事实 ID；同一人对旧事真正发生另一轮新反应可给新 ID。
 - 六个数组的每一条变化都填本人物 facts 中唯一的 evidenceId 和对应原句 evidenceQuote。普通事实引该事实的锚句或反应；回忆、重评、首次获知必须引其新反应。相邻事件或其他人物的引文不可挪用。即时读数、长线刺激、缓解、目标、驱力及机会/选择分别放入各自的数组。整体 PAD、stress、fatigue 的实际变化另外共用 stateEvidenceId、stateEvidenceQuote，只填能由同一个事实支持的增减，其余为零。无身体/整体变化两项留空。无条目更新填写空数组。
 - 已知行动和已知结果如果是两个事实，分别记录；行动映射 motivationUpdates.response，结果进入 desireUpdates.observedOutcome 或确有相应证据的数值变化。仅引用背景、重复旧状态或证据不足的条目直接省略，保留同楼其他独立且有据的变化。
@@ -25,10 +25,10 @@ export const JUDGE_SYSTEM_PROMPT = `你为长篇角色扮演正文结算人物�
 - PAD 记录整体即时心理；stress 表示心理负荷，fatigue 表示生理疲惫。分别按同一轮事实评价，不从一个数值重复反推其余数值。
 
 欲求与目标
-- driveUpdates 记录短时 impulse、当下性欲 sexualUrge（对象可空）或有明确对象的持续性吸引 attraction。持续性吸引是对这个人的感受，只作观察，不能推出性欲、同意或下一步行动。性欲也不能从好感、高唤醒或场合自动推出。明确出现的微弱欲求仍可记录。
-- desireUpdates 记录角色希望获得、改变或维持的结果。欲求可能涉及他人、自己、工作或事情。domains 可交叉 relationship、work、life、experience、intimacy。horizon=current 表示在当前事项内可完成，long 需要跨事件的一贯追求、明确长期打算或承诺，时程不明用 unspecified。一次冲动不足以新建长期目标。目标之间结果可独立满足才拆分，未提到的目标原样保留。
+- driveUpdates 记录短时 impulse、当下性欲 sexualUrge（对象可空）或有明确对象的持续性吸引 attraction。持续性吸引是对这个人的感受，只作观察，不能推出性欲、同意或下一步行动。当下性欲只接受 observed：evidenceQuote 逐字摘录当事角色此刻明确的性欲体验，或此前已确认的同一性欲现在怎样变化。好感、高唤醒、性知识、假想和持续吸引均不能单独建立性欲。明确出现的微弱欲求仍可记录。
+- desireUpdates 记录角色希望获得、改变或维持的结果。欲求可能涉及他人、自己、工作或事情。domains 可交叉 relationship、work、life、experience、intimacy。horizon=current 表示在当前事项内可完成，long 需要跨事件的一贯追求、明确长期打算或承诺，时程不明用 unspecified。一次冲动不足以新建长期目标。结果可独立满足时分开创建并写明各自 successCriteria；同一既有目标须用它的 desireId 更新，未提到的目标原样保留。
 - 有依据才创建目标。operation=create 并留空 desireId，给出结果 label、对象 target、动机根源分类 rootId（取自 desireRootCategories）、可核验 successCriteria、polarity、direction、horizon 及 cause。已有目标用 update 及其原 ID。同楼刚创建的目标若又收到独立反馈，第二项用 update，desireId 留空，完整沿用同一 label、target 并另给新事实的 evidenceId。polarity 可为 constructive、destructive、中性 neutral、不确定 undetermined；direction 表示趋近 approach 或回避 avoidance。依据实际目标确定，不能用倾向标签预设角色善恶。
-- eventTypes 限于线索激活 activation、实际受阻 blockage、进展／满足 fulfillment、承诺强化 commitment、重新评价 reappraisal。deltaMode 填 relative，strength、urgency、frustration 分别是对执着、基础迫切、实际受挫的影响（-100～100 的相对百分比）。基础迫切只含独立的期限、机会等变化，由情绪联动产生的分量另算。同一分量只报一次。执着与受挫不因普通时间或暂时未提而归零。urgencyCue 表示线索持续 ongoing、消退 fading 或未变 unchanged；程序处理的自然减弱不再扣一次。
+- eventTypes 限于线索激活 activation、实际受阻 blockage、进展／满足 fulfillment、承诺强化 commitment、重新评价 reappraisal。deltaMode 填 relative，strength、urgency、frustration 分别是对执着、基础迫切、实际受挫的影响（-100～100 的相对百分比）。改变基础迫切时，该行 evidenceId、evidenceQuote 应指向实际期限、成本、机会或进展的独立事实；只有感受改变时，将基础迫切增量填 0，并在 motivationUpdates 记录情绪关联。期限与感受各有实际依据时分开列事实。同一分量只报一次。执着与受挫不因普通时间或暂时未提而归零。urgencyCue 表示线索持续 ongoing、消退 fading 或未变 unchanged；程序处理的自然减弱不再扣一次。
 - status 可为 active、dormant、satisfied、abandoned。尝试或阶段性进展通常保留 active；observedOutcome 只写本楼已发生且角色已知的结果，无则留空。已知结果确实达到 successCriteria 才以 fulfillment 标 satisfied；只在确有重新评价和放弃时用 reappraisal 标 abandoned。暂时克制、缺少机会或等待结果都可以保留目标。
 - driveUpdates.salience 是有证据的楼末即时冲动绝对值，含明确的 0；没有直接读数填 null。delta 是独立变化的相对幅度，只有直接读数时填 0。关联已有目标时填其 desireId；同一变化不要在基础迫切、直接读数与推算冲动中多次累计。持续性吸引只填自身的 delta，salience 留 null。正文直接表现时 origin=observed。只有从情绪推断的即时欲求用 origin=inferred、salience=null、delta=0，并为这条新项提供 label、target 完全一致的 motivationUpdates（两种 ID 均留空）。必须有人物在意具体结果的依据。程序检验相关度乘该起因强度比例的平方是否达到 0.25；明确表现的微弱欲求不受此门槛影响。
 

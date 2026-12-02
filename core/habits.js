@@ -8,6 +8,8 @@ const singleOccasion = /今天|今晚|今日|这一次|这次|这回|此次|这�
 const lastingChange = /从此|从今|以后|今后|再也不|永[远久]|彻底|废止|取消.{0,10}(?:惯例|习惯)|改掉.{0,8}(?:习惯|惯例)|(?:习惯|惯例).{0,8}(?:取消|废止|改掉)|\b(?:for good|permanent\w*|no longer a habit|from now on)\b/iu;
 const pause = /暂停|暂缓|暂时.{0,8}(?:停|搁置|不再)|先停|中断|\b(?:suspend(?:ed)?|paus(?:e|ed)|on hold|temporarily stopped)\b/iu;
 const end = /不再|停止|取消|作废|废止|戒掉|戒了|放弃|结束|废除|改掉|改为|终止|再也不|\b(?:no longer|quit|gave up|abandoned|permanently stopped|ended|retired|dropped)\b/iu;
+const question = /[?？]|(?:吗|么|是否|能否|是不是|有没有)(?:[，。！!?？\s]|$)|^\s*(?:does|did|do|would|is|was)\b/iu;
+const stoppedRoutine = /不再|再也不|戒掉|戒了|改掉|(?:停止|取消|终止|放弃|结束)(?:了)?(?:原来|原有的)?(?:每天|每日|每晚|每周|每次|每回|每年)|(?:停止|取消|作废|废止|放弃|结束|废除|改为|终止|暂停|中断).{0,8}(?:习惯|惯例|例行)|(?:习惯|惯例).{0,8}(?:停止|取消|废止|结束|中断|暂停|暂缓)|\b(?:no longer|quit|gave up|abandoned|permanently stopped|retired)\b/iu;
 const historical = /(?:以前|此前|从前|曾经|儿时|小时候|当年).{0,16}(?:习惯|总是|常常|每[天次])|\b(?:used to|formerly)\b/iu;
 const ongoing = /(?:至今|现在仍|仍然|一直到现在|直到今天|如今仍|依然|仍旧)|\b(?:still|continues to)\b/iu;
 
@@ -33,15 +35,15 @@ function evidencedState(note) {
     const grounded = note.habitQuote && (note.quote.includes(note.habitQuote) || note.currentQuote.includes(note.habitQuote));
     const proof = grounded ? note.habitQuote : note.quote;
     if (note.habitState !== 'unknown' && !grounded) return '';
-    const surrounding = note.quote.split(/[。！？.!?；;\n]/u).find(sentence => sentence.includes(proof)) || proof;
-    if (tentative.test(surrounding)) return '';
+    const surrounding = note.quote.match(/[^。！？.!?；;\n]+[。！？.!?；;]?/gu)?.find(sentence => sentence.includes(proof)) || proof;
+    if (question.test(surrounding) || tentative.test(surrounding)) return '';
     if (note.habitState === 'retired') {
-        return end.test(proof) && (!singleOccasion.test(surrounding) || lastingChange.test(surrounding)) ? 'retired' : '';
+        return end.test(proof) && stoppedRoutine.test(proof) && (!singleOccasion.test(surrounding) || lastingChange.test(surrounding)) ? 'retired' : '';
     }
     if (note.habitState === 'paused') return pause.test(proof) && !singleOccasion.test(surrounding) ? 'paused' : '';
-    if (note.habitState === 'established' || !note.turnId || note.legacyHabit) {
+    if (note.habitState === 'established' || note.legacyHabit) {
         if (denied.test(surrounding) || (historical.test(surrounding) && !ongoing.test(surrounding))) return '';
-        if (regular.test(proof) && !pause.test(proof) && !end.test(proof)) return 'established';
+        if (regular.test(proof) && !stoppedRoutine.test(proof)) return 'established';
     }
     return '';
 }
@@ -55,7 +57,44 @@ export function legacyHabitNote(row, fromStory) {
         kind: 'observe', current: fromStory, currentQuote: text(row.currentQuote) || row.quote };
 }
 
-export function collectHabitRecords(notes, playerKey) {
+const mentionsTopic = /提(?:起|及|到)|谈(?:起|论|及|到)|说起|聊(?:起|到)|说到|\b(?:mentions?|mentioned|talk(?:s|ed)? about|bring(?:s)? up|brought up)\b/iu;
+const toward = /(?:和|同|与|跟|给|对|向|替|帮|问|陪|告诉|招呼|迎接|回应|安慰|递给|挡在|当着|面对|陪伴|\b(?:with|toward[s]?|to|for|tells?|asks?)\s*)$/iu;
+const acting = /^(?:一[同起]|来访|来找|开口|发来|来信|来电|叫住|问[他她我]|跟[他她我]|和[他她我]|向[他她我]|请[他她我]|\s+(?:asks?|speaks?|arrives?|calls?|tells?|joins?)\b)/iu;
+const compact = value => text(value).normalize('NFKC').replace(/\s+/gu,'').replace(/[。.!！]$/u,'');
+
+// A name in the topic of a conversation is not evidence that this person
+// participated in it. Preserve unambiguous dialogue or a directed action.
+function topicHasParticipant(note, proof, names) {
+    if (!mentionsTopic.test(proof) || note.audience === 'shared') return true;
+    const targets = note.audience === 'user' ? [note.target, ...names, '{{user}}', '你', 'you'] : [note.target];
+    // Within “提起和某人的往事时”, the embedded “和某人” still belongs
+    // to the topic. A separately attested recipient can occur in another clause.
+    const source = proof.toLowerCase().replace(/(?:提起|提及|提到|谈起|谈论|谈及|谈到|说起|聊起|聊到|说到)[^，,。；;！？!?\n]*?(?=(?:的时候|时)(?:[，,。她他便就总会仍把]|$)|[，,。；;！？!?\n]|$)/gu, ' ');
+    for (const target of new Set(targets.map(text).filter(Boolean))) {
+        const name = target.toLowerCase();
+        for (let i = source.indexOf(name); i >= 0; i = source.indexOf(name, i + name.length)) {
+            if (toward.test(source.slice(Math.max(0, i - 20), i)) || acting.test(source.slice(i + name.length))) return true;
+        }
+    }
+    return false;
+}
+
+function supportedHabit(record, names) {
+    const quoted = text(record.quote);
+    const proof = record.habitQuote && quoted.includes(record.habitQuote) ? record.habitQuote : quoted;
+    const grounded = value => Boolean(compact(value) && compact(proof).includes(compact(value)));
+    // Keep a concise literal action when available. If an interpreter supplied
+    // a motive or an unsupported paraphrase, use the author's own passage.
+    const keepContext = /(?:每当|每逢|当.{1,60}时|因为|由于|出于|之所以|不|没|未必|假装|装作|佯装|看似|似乎|\b(?:whenever|because|every time|not|never|pretends?)\b)/iu.test(proof);
+    const meaning = grounded(record.meaning) && !keepContext ? record.meaning : proof;
+    const concerned = topicHasParticipant(record, quoted, names);
+    const displayConditions = [record.condition, record.trigger, record.scope === 'situation' ? record.scopeKey : '']
+        .filter(grounded);
+    return { ...record, meaning, reactions: record.reactions.filter(grounded), displayConditions,
+        ...(concerned ? {} : { audience: 'unknown', target: '' }) };
+}
+
+export function collectHabitRecords(notes, playerKey, names = []) {
     const grouped = new Map();
     const evidence = new Set();
     // A fresh card reading may have been appended after story rows in storage.
@@ -82,5 +121,5 @@ export function collectHabitRecords(notes, playerKey) {
                 quote: note.habitTriggerQuote, eventId: note.eventId, reason: note.reason };
         }
     }
-    return [...grouped.values()];
+    return [...grouped.values()].map(record => supportedHabit(record, names));
 }

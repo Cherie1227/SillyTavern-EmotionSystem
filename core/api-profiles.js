@@ -1,3 +1,11 @@
+export const DEFAULT_API_TIMEOUT_MS = 0;
+export const SHORT_API_TIMEOUT_MS = 60000;
+
+export function normalizeApiTimeout(value) {
+    const ms = Number(value);
+    return Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.round(ms))) : DEFAULT_API_TIMEOUT_MS;
+}
+
 function legacyProfile(settings) {
     return {
         id: 'default',
@@ -6,7 +14,7 @@ function legacyProfile(settings) {
         model: String(settings.apiModel || ''),
         apiKey: settings.rememberApiKey ? String(settings.apiKey || '') : '',
         rememberApiKey: settings.rememberApiKey === true,
-        timeoutMs: Number(settings.apiTimeoutMs) || 60000,
+        timeoutMs: normalizeApiTimeout(settings.apiTimeoutMs),
     };
 }
 
@@ -19,7 +27,7 @@ function normalizedProfile(profile, index = 0) {
         model: String(profile?.model || '').trim(),
         apiKey: rememberApiKey ? String(profile?.apiKey || '') : '',
         rememberApiKey,
-        timeoutMs: Math.max(1000, Math.min(300000, Number(profile?.timeoutMs) || 60000)),
+        timeoutMs: normalizeApiTimeout(profile?.timeoutMs),
     };
 }
 
@@ -27,9 +35,11 @@ export function ensureApiProfiles(settings) {
     const source = Array.isArray(settings.apiProfiles) && settings.apiProfiles.length
         ? settings.apiProfiles
         : [legacyProfile(settings)];
+    const upgrade = settings.apiTimeoutPolicyVersion !== 2;
     const used = new Set();
     settings.apiProfiles = source.map((profile, index) => {
         const normalized = normalizedProfile(profile, index);
+        if (upgrade && normalized.timeoutMs === 60000) normalized.timeoutMs = DEFAULT_API_TIMEOUT_MS;
         const baseId = normalized.id;
         let suffix = 2;
         while (used.has(normalized.id)) normalized.id = `${baseId}-${suffix++}`;
@@ -38,6 +48,10 @@ export function ensureApiProfiles(settings) {
     });
     if (!settings.apiProfiles.some((profile) => profile.id === settings.activeApiProfileId)) {
         settings.activeApiProfileId = settings.apiProfiles[0].id;
+    }
+    if (upgrade) {
+        settings.apiTimeoutPolicyVersion = 2;
+        settings.apiTimeoutMs = settings.apiProfiles.find(profile => profile.id === settings.activeApiProfileId).timeoutMs;
     }
     return settings;
 }

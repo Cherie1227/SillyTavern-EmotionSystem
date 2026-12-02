@@ -16,7 +16,7 @@ export function deletedRange(previous, current) {
 
 // Remove evidence with a deleted source and preserve its offset *within* each
 // surviving floor when a preceding interval disappears from the story.
-function remapPersonalityHistory(state, turnId) {
+export function remapPersonalityHistory(state, turnId) {
     const removedTimeAtTurn = new Map();
     let deletedMinutes = 0;
     state.personalityTimeline = (state.personalityTimeline || []).flatMap((entry) => {

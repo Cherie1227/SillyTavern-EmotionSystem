@@ -325,6 +325,8 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
         const desireResult = applyDesireUpdates(character, desireUpdates, {
             turnId, eventId, driveUpdates, allowGoalDriveUpdates: newEvent,
             motivationUpdates: update?.motivationUpdates || [], immediateUpdates: fastUpdates,
+            facts: grounded ? new Map((update?.facts || []).map(fact => [fact.evidenceId, fact])) : null,
+            emotionEvidence: [...(update?.emotionUpdates || []), ...(update?.immediateEmotionUpdates || []), ...(update?.releaseUpdates || [])],
         });
         const motivationChanges = applyMotivationUpdates(character, update?.motivationUpdates || [], {
             turnId, eventId, sceneTransition: appraisal.sceneTransition, immediateUpdates: fastUpdates,

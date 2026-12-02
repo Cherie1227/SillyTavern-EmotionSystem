@@ -87,7 +87,8 @@ function textReport(data) {
                 const delta = Number.isFinite(change.before) && Number.isFinite(change.after) && Number.isFinite(change.delta)
                     ? `（${change.delta > 0 ? '+' : ''}${change.delta}）` : '';
                 const before = change.before === '' || change.before == null ? '新建' : change.before;
-                lines.push(`  欲望｜${change.label}｜${change.field} ${before} → ${change.after ?? '已结束'}${delta}｜${(change.eventTypes || []).join('／')}｜${change.cause || ''}`);
+                const unit = Number.isFinite(change.inputDelta) ? `｜输入 ${change.inputDelta}${change.deltaMode === 'relative' ? '%（相对）' : ' 点（旧协议）'}` : '';
+                lines.push(`  欲望｜${change.label}｜${change.field} ${before} → ${change.after ?? '已结束'}${delta}${unit}｜${(change.eventTypes || []).join('／')}｜${change.cause || ''}`);
             }
             if (!(event.changes || []).length && !(event.desireChanges || []).length) {
                 const note = event.stressDelta || event.fatigueDelta ? '' : '｜无数值变化记录';
@@ -96,7 +97,7 @@ function textReport(data) {
         }
         appendInjection(
             lines,
-            '生成前实际注入（本次生成命令阶段注册）',
+            '生成前实际注入（插件在本次生成准备期间注册的文本）',
             floor.inputInjection,
             '未捕获，或旧版本未保存；无法回溯。',
         );

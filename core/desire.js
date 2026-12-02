@@ -1,5 +1,6 @@
 import { clamp, createDesireState, DESIRE_HORIZONS, DESIRE_POLARITIES, describeDrive, driveKey, getDriveId, normalizeDesireDomains, readMotivation, round, stableHash } from './state.js';
 
+import { hasLibidoEvidence } from './libido-evidence.js';
 import { inferredDriveObservation } from './motivation.js';
 
 export { DESIRE_HORIZONS, DESIRE_POLARITIES };
@@ -29,14 +30,22 @@ function normalizedText(value) {
     return String(value || '').normalize('NFKC').trim().replace(/\s+/gu, ' ');
 }
 
-function identityOf(desire, polarity = desire.polarity || 'undetermined') {
-    return [desire.label, desire.target, desire.rootId, polarity, desire.direction]
+function criteriaKey(value) {
+    return normalizedText(value).replace(/[。.!！?？；;]+$/u, '').trim().toLocaleLowerCase('en-US');
+}
+
+function identityOf(desire, polarity = desire.polarity || 'undetermined', includeCriteria = true) {
+    const parts = [desire.label, desire.target, desire.rootId, polarity, desire.direction];
+    if (includeCriteria) parts.push(criteriaKey(desire.successCriteria));
+    return parts
         .map((value) => normalizedText(value).toLocaleLowerCase('en-US'))
         .join('\n');
 }
 
-function newDesireId(character, identity) {
-    const base = `desire:${stableHash(identity)}`;
+function newDesireId(character, update) {
+    // Keep old IDs for goals already referenced by saved appraisals and branches.
+    const base = `desire:${stableHash(identityOf(update, undefined, false))}`;
+    const identity = identityOf(update);
     let id = base;
     let suffix = 2;
     while (character.desires[id] && identityOf(character.desires[id]) !== identity) id = `${base}-${suffix++}`;
@@ -58,7 +67,7 @@ function resolveStatus(desire, update, isNew) {
     let next = DESIRE_STATUSES.includes(update.status) ? update.status : previous;
     if (update.eventTypes.includes('activation')
         && (next === 'dormant' || (next === 'satisfied' && !update.eventTypes.includes('fulfillment')))) next = 'active';
-    if (next === 'active' && ['satisfied', 'abandoned'].includes(previous) && !update.eventTypes.includes('activation')
+    if (['active', 'dormant'].includes(next) && ['satisfied', 'abandoned'].includes(previous) && !update.eventTypes.includes('activation')
         && !(previous === 'abandoned' && update.eventTypes.includes('commitment'))) return previous;
     const hasEvidence = Boolean(normalizedText(update.cause));
     // Older judge responses only had a cause; current schema also reports the observed outcome.
@@ -67,6 +76,15 @@ function resolveStatus(desire, update, isNew) {
         || !normalizedText(desire.successCriteria) || !hasOutcome)) next = previous;
     if (next === 'abandoned' && (!update.eventTypes.includes('reappraisal') || !hasEvidence)) next = previous;
     return next;
+}
+
+function resetDecisionCycle(desire, keepOutcome) {
+    const old = desire.motivation || {};
+    // Replay guards survive the end of an episode. Its action window and
+    // emotional links need fresh evidence before affecting the next one.
+    desire.motivation = readMotivation({ evidenceIds: old.evidenceIds, lastActionEvidence: old.lastActionEvidence,
+        lastOutcomeEvidence: old.lastOutcomeEvidence });
+    if (!keepOutcome) desire.lastOutcome = '';
 }
 
 function relativeIntensity(before, delta) {
@@ -86,6 +104,16 @@ function recordIntensityChange(changes, row, field, before, after, operation, ca
         field, before, after, delta: round(after - before), operation,
         eventTypes: [], cause, eventId, evidenceId,
     });
+}
+
+function recordDriveObservation(goal, driveId, value, turnId) {
+    goal.motivation = readMotivation(goal.motivation);
+    const zero = new Set(goal.motivation.zeroDriveIds);
+    if (value) zero.delete(driveId);
+    else zero.add(driveId);
+    goal.motivation.zeroDriveIds = [...zero];
+    goal.motivation.observedZero = !value;
+    goal.motivation.observationTurn = turnId;
 }
 
 export function decayDesireState(character, minutes) {
@@ -110,9 +138,7 @@ export function decayDesireState(character, minutes) {
             drive.value = fade(before);
             if (!drive.value && drive.goalRef && character.desires[drive.goalRef]) {
                 const goal = character.desires[drive.goalRef];
-                goal.motivation = readMotivation(goal.motivation);
-                goal.motivation.observedZero = true;
-                goal.motivation.observationTurn = drive.lastChangedTurn || '';
+                recordDriveObservation(goal, getDriveId(drive), 0, drive.lastChangedTurn || '');
             }
             recordIntensityChange(changes, drive, drive.kind, before, drive.value, 'decay', cause);
         }
@@ -122,7 +148,7 @@ export function decayDesireState(character, minutes) {
 }
 
 function applyDriveUpdates(character, updates, settledUrgency, changes, desireIds, options) {
-    const { turnId, eventId, allowGoalDriveUpdates, motivationUpdates, immediateUpdates, evidence } = options;
+    const { turnId, eventId, allowGoalDriveUpdates, motivationUpdates, immediateUpdates, evidence, facts } = options;
     if (!updates?.length) return;
     const seen = new Set();
     for (const update of updates) {
@@ -132,7 +158,7 @@ function applyDriveUpdates(character, updates, settledUrgency, changes, desireId
         if (!incoming) continue;
         const inferred = update.origin === 'inferred';
         const estimate = inferred ? inferredDriveObservation(character, incoming, motivationUpdates, immediateUpdates) : null;
-        if (inferred && (estimate === null || delta || salience !== null || incoming.kind === 'attraction')) continue;
+        if (inferred && (estimate === null || delta || salience !== null || incoming.kind !== 'impulse')) continue;
         if (!inferred && !delta && salience === null) continue;
         let goal;
         if (update.desireId && incoming.kind !== 'attraction') {
@@ -158,6 +184,8 @@ function applyDriveUpdates(character, updates, settledUrgency, changes, desireId
             const standaloneKey = driveKey({ ...incoming, goalRef: '' });
             existing = character.drives.find((row) => !row.goalRef && driveKey(row) === standaloneKey);
         }
+        if (facts && incoming.kind === 'sexualUrge' &&
+            !hasLibidoEvidence(update, facts.get(evidenceId), existing)) continue;
         const driveEvidence = JSON.stringify([getDriveId(existing || incoming), incoming.kind, evidenceId]);
         if (evidenceId && evidence.has(driveEvidence)) continue;
         if (inferred && existing) continue;
@@ -189,11 +217,12 @@ function applyDriveUpdates(character, updates, settledUrgency, changes, desireId
             || (!existing && incoming.kind === 'impulse' && incoming.label === normalizedText(goal.label)))) continue;
         const value = inferred ? estimate : salience === null || incoming.kind === 'attraction'
             ? relativeIntensity(before, delta) : salience;
-        const afterMeasuredZero = Boolean(goal?.motivation?.observedZero && !inferred && !legacyCue && delta);
-        if (goal && (salience !== null || afterMeasuredZero)) {
-            goal.motivation = readMotivation(goal.motivation);
-            goal.motivation.observedZero = value === 0;
-            goal.motivation.observationTurn = turnId;
+        const driveId = getDriveId(existing || incoming);
+        const priorZero = goal?.motivation?.zeroDriveIds?.length
+            ? goal.motivation.zeroDriveIds.includes(driveId) : goal?.motivation?.observedZero;
+        const afterMeasuredZero = Boolean(priorZero && !inferred && !legacyCue && delta);
+        if (goal && (salience !== null || afterMeasuredZero || Number.isFinite(existing?.lastSalience))) {
+            recordDriveObservation(goal, driveId, value, turnId);
         }
         if (evidenceId) evidence.add(driveEvidence);
         if (!value && !existing && !inferred) continue;
@@ -215,7 +244,22 @@ function applyDriveUpdates(character, updates, settledUrgency, changes, desireId
     }
 }
 
-export function applyDesireUpdates(character, updates, { turnId, eventId, driveUpdates = [], allowGoalDriveUpdates = true, motivationUpdates = [], immediateUpdates = [] }) {
+// Only a separate current fact can add base urgency on top of a linked feeling.
+function usesEmotionEvidence(character, goal, update, context) {
+    const changesUrgency = update.delta?.urgency || ['ongoing', 'fading'].includes(update.urgencyCue);
+    if (!context.facts || !update.evidenceId || !changesUrgency) return false;
+    const matchesGoal = row => {
+        if (row.desireId) return row.desireId === goal.id;
+        if (row.driveId) return character.drives.some(drive => getDriveId(drive) === row.driveId && drive.goalRef === goal.id);
+        return goal.createdTurn === context.turnId && normalizedText(row.label) === goal.label && normalizedText(row.target) === goal.target;
+    };
+    const links = context.motivationUpdates.filter(row => row.relevance > 0 && row.emotionId && row.rootId && matchesGoal(row));
+    if (links.some(row => row.evidenceId === update.evidenceId)) return true;
+    const roots = [...(goal.motivation?.sources || []), ...links];
+    return context.emotionEvidence.some(e => e.evidenceId === update.evidenceId && roots.some(r => r.emotionId === e.emotionId && r.rootId === e.rootId));
+}
+
+export function applyDesireUpdates(character, updates, { turnId, eventId, driveUpdates = [], allowGoalDriveUpdates = true, motivationUpdates = [], immediateUpdates = [], facts, emotionEvidence = [] }) {
     const changes = [];
     const desireIds = [];
     const processed = new Set();
@@ -234,7 +278,8 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
             desire = Object.hasOwn(character.desires, update.desireId) ? character.desires[update.desireId] : null;
             if (!desire && !update.desireId && normalizedText(update.label)) {
                 const matches = Object.values(character.desires).filter((item) => item.createdTurn === turnId
-                    && item.label === normalizedText(update.label) && item.target === normalizedText(update.target));
+                    && item.label === normalizedText(update.label) && item.target === normalizedText(update.target)
+                    && (!normalizedText(update.successCriteria) || criteriaKey(item.successCriteria) === criteriaKey(update.successCriteria)));
                 if (matches.length === 1) desire = matches[0];
             }
             if (!desire) continue;
@@ -253,7 +298,7 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
             if (desire) operation = 'update';
         }
         if (!desire) {
-            const id = newDesireId(character, identityOf(update));
+            const id = newDesireId(character, update);
             desire = createDesireState(id, normalizedText(update.label));
             desire.target = normalizedText(update.target);
             desire.rootId = normalizedText(update.rootId);
@@ -269,7 +314,8 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
         processed.add(goalFact);
         if (evidenceId) evidence.add(goalFact);
         const urgencyFact = JSON.stringify([desire.id, 'urgency', evidenceId]);
-        if (Number(update.delta?.urgency)) settledUrgency.add(urgencyFact);
+        const emotionalUrgency = usesEmotionEvidence(character, desire, update, { facts, emotionEvidence, turnId, motivationUpdates });
+        if (Number(update.delta?.urgency) && !emotionalUrgency) settledUrgency.add(urgencyFact);
 
         const before = {
             strength: desire.strength,
@@ -278,15 +324,20 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
             status: isNew ? '' : desire.status,
             outcome: desire.lastOutcome,
         };
+        const nextStatus = resolveStatus(desire, update, isNew);
+        const reactivates = !isNew && desire.status !== 'active' && nextStatus === 'active'
+            && (update.eventTypes.includes('activation') || (desire.status === 'abandoned' && update.eventTypes.includes('commitment')));
+        if (reactivates) resetDecisionCycle(desire, desire.status === 'dormant');
         const domains = normalizeDesireDomains(update.domains);
         if (domains.length) desire.domains = domains;
         if (DESIRE_HORIZONS.includes(update.horizon) && update.horizon !== 'unspecified') desire.horizon = update.horizon;
         if (desire.polarity === 'undetermined' && DESIRE_POLARITIES.includes(update.polarity)) desire.polarity = update.polarity;
-        if (['fading', 'ongoing'].includes(update.urgencyCue)) desire.urgencyCue = update.urgencyCue;
+        if (!emotionalUrgency && ['fading', 'ongoing'].includes(update.urgencyCue)) desire.urgencyCue = update.urgencyCue;
         if (normalizedText(update.observedOutcome)) {
             desire.lastOutcome = normalizedText(update.observedOutcome).slice(0, 500);
         }
         for (const field of ['strength', 'urgency', 'frustration']) {
+            if (field === 'urgency' && emotionalUrgency) continue;
             const delta = Number(update.delta?.[field]) || 0;
             if (delta) {
                 if (evidenceId && field === 'urgency') {
@@ -298,7 +349,7 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
                     : round(clamp(desire[field] + delta, 0, 100));
             }
         }
-        desire.status = resolveStatus(desire, update, isNew);
+        desire.status = nextStatus;
         if (desire.status === 'satisfied' || desire.status === 'abandoned') {
             desire.urgency = 0;
             desire.frustration = 0;
@@ -321,6 +372,9 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
                 delta: round(desire[field] - before[field]),
                 operation,
                 eventTypes: [...update.eventTypes],
+                ...(update.delta?.[field] && !(field === 'urgency' && emotionalUrgency) ? {
+                    deltaMode: update.deltaMode === 'relative' ? 'relative' : 'points', inputDelta: update.delta[field],
+                } : {}),
                 cause: desire.cause,
                 eventId, evidenceId,
             });
@@ -346,7 +400,7 @@ export function applyDesireUpdates(character, updates, { turnId, eventId, driveU
             });
         }
     }
-    applyDriveUpdates(character, driveUpdates, settledUrgency, changes, desireIds, { turnId, eventId, allowGoalDriveUpdates, motivationUpdates, immediateUpdates, evidence });
+    applyDriveUpdates(character, driveUpdates, settledUrgency, changes, desireIds, { turnId, eventId, allowGoalDriveUpdates, motivationUpdates, immediateUpdates, evidence, facts });
     character.processedDesireEvidence = [...evidence].slice(-600);
     return { changes, desireIds };
 }

@@ -98,10 +98,38 @@ function normalizePlainText(value) {
         .trim();
 }
 
+// Machine envelopes are excluded before user extraction rules can strip their origin.
+export function stripMachineBlocks(input) {
+    const raw = String(input || '').replace(/&lt;(\/?(?:角色状态集|ANIMA_(?:Chat_History|Knowledge)_Container)(?:\s[^<>]*?)?)&gt;/giu, '<$1>');
+    const tokens = /<(\/?)(角色状态集|ANIMA_(?:Chat_History|Knowledge)_Container)(?=[\s/>])[^>]*>|\[(\/|END_)?(ANIMA_(?:Chat_History|Knowledge)_Container)(_END)?\]|<\/?content(?=[\s/>])[^>]*>/giu;
+    const stack = [];
+    let result = '', cursor = 0;
+    for (const match of raw.matchAll(tokens)) {
+        const tag = (match[2] || match[4] || '').toLowerCase();
+        if (!tag) {
+            // An unclosed Anima dump inside a content envelope ends at that envelope.
+            if (stack[0]?.bracket && /^<\/content/i.test(match[0])) {
+                stack.length = 0;
+                cursor = match.index;
+            }
+            continue;
+        }
+        if (!stack.length) result += raw.slice(cursor, match.index) + ' ';
+        if (match[1] || match[3] || match[5]) {
+            const at = stack.findLastIndex(open => open.tag === tag);
+            if (at >= 0) stack.length = at;
+        } else if (!match[0].endsWith('/>')) {
+            stack.push({ tag, bracket: Boolean(match[4]) });
+        }
+        cursor = match.index + match[0].length;
+    }
+    return result + (stack.length ? '' : raw.slice(cursor));
+}
+
 export function filterJudgeText(rawText, { preprocessRules = [] } = {}) {
     const original = String(rawText || '').replace(/\r\n?/gu, '\n');
     const rules = normalizePreprocessRules(preprocessRules);
-    let text = original
+    let text = stripMachineBlocks(original)
         .replace(/<!--[\s\S]*?-->/gu, ' ')
         .replace(/<script(?:\s[^>]*)?>[\s\S]*?<\/script\s*>/giu, ' ')
         .replace(/<style(?:\s[^>]*)?>[\s\S]*?<\/style\s*>/giu, ' ');

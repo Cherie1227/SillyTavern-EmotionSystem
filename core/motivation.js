@@ -80,21 +80,25 @@ export function getMotivationView(character, item, kind = 'desire') {
     const linked = isGoal ? (character.drives || []).filter((drive) => drive.goalRef === item.id && drive.kind !== 'attraction') : [];
     const motivation = item.motivation || {};
     const baseUrgency = isGoal ? clamp(item.urgency, 0, 100) : 0;
+    const drives = isGoal ? linked : [item];
+    const observed = drives.filter(drive => !drive.inferred);
+    const absolute = new Set(observed.filter(drive => Number.isFinite(drive.lastSalience)).map(getDriveId));
+    const zero = new Set(motivation.zeroDriveIds || []);
     let activation = 0;
     let estimated = 0;
     for (const source of motivation.sources || []) {
         const contribution = sourceActivation(character, source);
         activation = Math.max(activation, contribution);
-        estimated = Math.max(estimated, 100 * contribution * source.readiness);
+        // A reading replaces the estimate for its own drive. Older sources that
+        // only identify the goal retain the existing goal-wide observation rule.
+        const measured = source.driveId ? absolute.has(source.driveId) || zero.has(source.driveId)
+            : absolute.size > 0 || motivation.observedZero;
+        if (!measured) estimated = Math.max(estimated, 100 * contribution * source.readiness);
     }
     const urgency = active && isGoal ? baseUrgency + (100 - baseUrgency) * 0.5 * activation : baseUrgency;
-    const drives = isGoal ? linked : [item];
-    const measured = drives.filter((drive) => !drive.inferred && Number.isFinite(drive.lastSalience));
-    const partial = drives.filter((drive) => !drive.inferred).map((drive) => clamp(drive.value, 0, 100));
-    // A delta is a relative cue. Only an absolute reading measures the whole
-    // current impulse and can replace a stronger inference, including with zero.
-    const impulse = !active ? 0 : measured.length ? Math.max(...measured.map((drive) => drive.value))
-        : motivation.observedZero ? 0 : Math.max(estimated, ...partial);
+    // A standalone sexual urge is measured by its own direct evidence.
+    const impulseEstimate = !isGoal && item.kind === 'sexualUrge' ? 0 : estimated;
+    const impulse = active ? Math.max(impulseEstimate, ...observed.map(drive => clamp(drive.value, 0, 100))) : 0;
     const response = motivation.response || 'none';
     const responded = ['acted', 'restrained', 'deferred'].includes(response);
     const opportunity = motivation.opportunity || 'unknown';
@@ -162,7 +166,9 @@ export function applyMotivationUpdates(character, updates = [], { turnId, eventI
             // has gone. An unmatched emotion cannot become its current driver.
             source = null;
         }
-        const sourceKey = source ? JSON.stringify([evidenceId, source.emotionId, source.rootId]) : '';
+        if (source && target.goalRef) source.driveId = getDriveId(target);
+        const sourceKey = source ? JSON.stringify(source.driveId
+            ? [evidenceId, source.emotionId, source.rootId, source.driveId] : [evidenceId, source.emotionId, source.rootId]) : '';
         const isOutcome = row.response === 'unmet' || row.response === 'opportunity';
         const outcomeKey = JSON.stringify([evidenceId, 'outcome']);
         const feedbackKey = isOutcome ? outcomeKey : JSON.stringify([evidenceId, row.response === 'none' ? 'context' : 'action']);
@@ -174,7 +180,7 @@ export function applyMotivationUpdates(character, updates = [], { turnId, eventI
         const before = getMotivationView(character, item, item.kind ? 'drive' : 'desire');
         if (updateSource) {
             if (source.relevance && motivation.observationTurn !== turnId) motivation.observedZero = false;
-            motivation.sources = motivation.sources.filter((existing) => !sameRoot(existing, source));
+            motivation.sources = motivation.sources.filter(existing => !sameRoot(existing, source) || existing.driveId !== source.driveId);
             if (source.relevance && sourceStrength(character, source) > 0) motivation.sources.push(source);
             motivation.sources = motivation.sources.slice(-12);
             motivation.evidenceIds.push(sourceKey);

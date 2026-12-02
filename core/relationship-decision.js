@@ -12,16 +12,24 @@ const every = values => values.includes(false) ? false : values.includes(null) ?
 
 export function readRelationshipCondition(raw) {
     if (!raw || !['field', 'stage', 'fact'].includes(raw.kind) || !str(raw.key)) return null;
+    if (['op','scope','source','initiator','recipient'].some(key => raw[key] !== undefined && typeof raw[key] !== 'string')) return null;
     const op = str(raw.op) || 'eq';
-    if (!['eq', 'neq', 'gt', 'gte', 'lt', 'lte'].includes(op) || !hasValue(raw.value)) return null;
+    const scalar = typeof raw.value === 'string' ? raw.value.trim() !== '' : typeof raw.value === 'boolean' || Number.isFinite(raw.value);
+    if (!['eq', 'neq', 'gt', 'gte', 'lt', 'lte'].includes(op) || !scalar) return null;
     return { kind: raw.kind, key: str(raw.key), scope: str(raw.scope), source: str(raw.source), op,
         value: String(raw.value), ...(raw.legacyResentmentAxis === true ? { legacyResentmentAxis: true } : {}), initiator: str(raw.initiator), recipient: str(raw.recipient) };
 }
 
+export function relationshipConditions(value) {
+    // Missing lists are compatible with older unconditional rules. A supplied
+    // malformed list must stay unknown across repeated save/load cycles.
+    return value === undefined ? [] : Array.isArray(value) ? value.map(readRelationshipCondition) : [null];
+}
+
 export function readRelationshipRule(raw) {
     if (!raw || !RULE_KINDS.includes(raw.kind) || !str(raw.id) || !str(raw.quote)) return null;
-    const conditions = (Array.isArray(raw.conditions) ? raw.conditions : []).map(readRelationshipCondition);
-    const exceptions = (Array.isArray(raw.exceptions) ? raw.exceptions : []).map(readRelationshipCondition);
+    const conditions = relationshipConditions(raw.conditions);
+    const exceptions = relationshipConditions(raw.exceptions);
     // A malformed condition is permanently unresolved rather than an empty
     // conjunction accidentally granting a permission.
     const probability = number(raw.probability);

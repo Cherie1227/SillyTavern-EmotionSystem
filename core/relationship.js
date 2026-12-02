@@ -1,5 +1,5 @@
 import { createPersonalityEvidenceGate } from './evidence.js';
-import { readRelationshipRule, readRelationshipCondition, evaluateRelationshipCondition } from './relationship-decision.js';
+import { readRelationshipRule, relationshipConditions, evaluateRelationshipCondition } from './relationship-decision.js';
 import { bindingRelationshipScale, developRelationship, relationshipFields, relationshipStage, signedRelationship, resolveRelationshipStages } from './relationship-development.js';
 
 const str = value => typeof value === 'string' ? value.trim() : '';
@@ -53,7 +53,7 @@ function baseline(raw) {
 function tag(raw) {
     if (!raw || !str(raw.id || raw.key) || !primitive(raw.value)) return null;
     return { ...stamp(raw), id: str(raw.id || raw.key), key: str(raw.key || raw.id), label: str(raw.label || raw.id || raw.key),
-        value: raw.value, scope: str(raw.scope), initiator: str(raw.initiator), recipient: str(raw.recipient),
+        value: raw.value, scope: str(raw.scope), lifetime: ['persistent','scene'].includes(raw.lifetime) ? raw.lifetime : '', initiator: str(raw.initiator), recipient: str(raw.recipient),
         opportunityId: str(raw.opportunityId), authority: str(raw.authority), sourceId: str(raw.sourceId) };
 }
 
@@ -87,7 +87,7 @@ function stageDefinition(raw) {
     if (!label) return null;
     return { id: str(raw.id), slot: str(raw.slot), label, value: str(raw.value) || label, scope: str(raw.scope),
         source: str(raw.source), quote: str(raw.quote), turnId: str(raw.turnId), effectiveAfter: finite(raw.effectiveAfter) ?? -1, overrides: str(raw.overrides),
-        conditions: array(raw.conditions).map(readRelationshipCondition), exitConditions: array(raw.exitConditions).map(readRelationshipCondition),
+        conditions: relationshipConditions(raw.conditions), exitConditions: relationshipConditions(raw.exitConditions),
         initialActive: raw.initialActive === true && Boolean(str(raw.initialQuote)), initialQuote: str(raw.initialQuote), latched: raw.latched === true };
 }
 
@@ -464,6 +464,18 @@ export function getRelationshipView(raw, playerKey, options = {}) {
     }
     for (const rows of grouped(baselines,slotKey).values()) cells.set(slotKey(rows[0]),buildCell(rows));
     const facts = currentTags(p.facts.filter(visible)), stages = currentTags(p.stages.filter(visible));
+    const opportunityKeys = new Set(p.rules.filter(visible).map(rule => rule.opportunityKey).filter(Boolean));
+    function expireSceneFacts(floor, turnId = '') {
+        for (const [key, row] of facts) {
+            if (row.authority === 'external') continue;
+            const temporary = row.lifetime === 'scene' || !row.lifetime && (
+                /^(?:场景|当前场合|scene)[:：]/iu.test(row.key) || opportunityKeys.has(row.key));
+            if (!temporary) continue;
+            const origin = row.turnId || p.cutoffTurnId;
+            const order = origin ? turnOrder(origin,row.order) : -1;
+            if (order < floor || (order === floor && origin && turnId && origin !== turnId)) facts.delete(key);
+        }
+    }
     const histories = new Map(), changes = [];
     const eligible = row => {
         if (!visible(row)) return false;
@@ -530,15 +542,22 @@ export function getRelationshipView(raw, playerKey, options = {}) {
     let floor;
     for (const entries of opportunities.values()) {
         const order = entries[0][0].order;
-        if (floor !== order && stageDefinitions.length) refreshStages(order - 1);
+        if (floor !== order) {
+            expireSceneFacts(order, entries[0][0].turnId);
+            if (stageDefinitions.length) refreshStages(order - 1);
+        }
         floor = order;
         for (const records of entries) settle(records);
         if (stageDefinitions.length) refreshStages(order - 1);
     }
+    const visibleTurns = p.processedTurns.filter(turnId => visible({turnId}));
+    const latestTurn = [...visibleTurns, options.currentTurnId || ''].filter(Boolean)
+        .reduce((last, id) => !last || turnOrder(id) >= turnOrder(last) ? id : last, '');
+    if (latestTurn) expireSceneFacts(turnOrder(latestTurn),latestTurn);
     if (stageDefinitions.length) refreshStages(end);
     for (const c of cells.values()) c.stage = relationshipStage(c.field,c.value);
     return { playerKey, cardKey: p.cardKey, cutoffTurnId: p.cutoffTurnId,
         fields: [...cells.values()], facts: [...facts.values()], stages: stageView?.stages ?? [...stages.values()], rules: p.rules.filter(visible),
         stageDefinitions, stageState: stageView?.stageState ?? [],
-        events, processedTurns: p.processedTurns.filter(turnId => visible({turnId})), changes };
+        events, processedTurns: visibleTurns, changes };
 }

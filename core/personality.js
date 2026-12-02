@@ -19,12 +19,24 @@ function text(value) {
     return typeof value === 'string' ? value.trim() : '';
 }
 
+// Older extractions also used "others" for a character's unqualified disposition.
+// Only recover a card author's affirmative generalization; an observation about
+// an interlocutor, an explicitly limited audience, or a condition stays local.
+function generalCardDisposition(row) {
+    if (row.audience !== 'others' || row.turnId || row.target || row.scope !== 'general'
+        || row.condition || row.domain || row.stage || !text(row.source)) return false;
+    const quote = text(row.quote);
+    if (/[?？]|只对|仅对|除了|除外|除此|唯独|唯有|唯在|仅在|只在|只有|仅限|私下|公开场合|陌生|不熟|外人|亲友|亲近的人|家人|同事|同学|上司|同僚|敌人|路人|客户|下属|朋友|伙伴|熟人|恋人|玩家|\{\{user\}\}|(?:与|面对|对待|遇到|对着|对|给|跟|在|当)(?!所有人|任何人|每个人|大家|人交往|人相处|人都|人一向|人向来|人总是|人一直)|\b(?:strangers?|outsiders?|friends?|partner|family|colleagues?|except|unless|only|towards?|with|around|when)\b/iu.test(quote)) return false;
+    return /性格|为人|生性|本性|天性|天生|待人|向来|历来|一向|素来|通常|总是|一贯|平时|平日|日常|惯于|惯有|一直|不论是谁|无论是谁|所有人|任何人|每个人|每天|每次|习惯|惯常|\b(?:generally|by nature|naturally|typically|always|usually|everyone|habitually)\b/iu.test(quote);
+}
+
 function readContext(row) {
     if (!row || !audiences.includes(row.audience) || !scopes.includes(row.scope)) return null;
     const scopeKey = row.scope === 'general' ? '' : text(row.scopeKey);
     if (row.scope !== 'general' && !scopeKey) return null;
     const condition = text(row.condition) || (row.scope === 'situation' ? scopeKey : '');
-    return { audience: row.audience, audienceKey: text(row.audienceKey), target: text(row.target),
+    const audience = generalCardDisposition(row) ? 'shared' : row.audience;
+    return { audience, audienceKey: audience === 'shared' ? '' : text(row.audienceKey), target: text(row.target),
         scope: row.scope, scopeKey, domain: text(row.domain), condition };
 }
 
@@ -79,7 +91,7 @@ function readNote(row) {
         || !['observe', 'start', 'repeat', 'confirmation'].includes(row.kind))) return null;
     const storyMinutes = Number.isFinite(row.storyMinutes) ? row.storyMinutes : null;
     return { ...context, type: row.type, meaning: text(row.meaning), noteKey: text(row.noteKey) || text(row.meaning),
-        ...(row.type === 'habit' ? { ...habitDetails(row), legacyHabit: row.legacyHabit === true } : {}),
+        ...(row.type === 'habit' ? { ...habitDetails(row), legacyHabit: row.legacyHabit === true || (!turnId && !Object.hasOwn(row, 'habitState')) } : {}),
         quote: text(row.quote), source: text(row.source), trigger: text(row.trigger), exception: text(row.exception),
         reactions: Array.isArray(row.reactions) ? row.reactions.map(text).filter(Boolean) : [],
         stability: ['general','core','local'].includes(row.stability) && text(row.stabilityQuote) ? row.stability : 'unknown',
@@ -112,14 +124,26 @@ export function readPersonality(raw) {
             known.add(origin(note));
         }
     }
+    const seenSharedBases = new Set();
+    const baselines = rows(bases, readBaseline).filter(row => {
+        if (row.audience !== 'shared') return true;
+        // Old player views could each contain the same quoted general baseline.
+        // Retain actual disagreements and distinct conditions for review.
+        const key = JSON.stringify(row);
+        if (seenSharedBases.has(key)) return false;
+        seenSharedBases.add(key);
+        return true;
+    });
     return {
         cardKey: text(raw?.cardKey), playerKey: text(raw?.playerKey),
-        baselines: rows(bases, readBaseline), observations: rows(events, readObservation), notes,
+        sourceVersions: Object.fromEntries(Object.entries(raw?.sourceVersions || {}).filter(([, value]) => typeof value === 'string')),
+        cardViews: Array.isArray(raw?.cardViews) ? [...new Set(raw.cardViews.filter(value => typeof value === 'string' && value))] : [],
+        baselines, observations: rows(events, readObservation), notes,
     };
 }
 
-export function getHabitRecords(raw, playerKey = raw?.playerKey) {
-    return collectHabitRecords(readPersonality(raw).notes, playerKey);
+export function getHabitRecords(raw, playerKey = raw?.playerKey, names = []) {
+    return collectHabitRecords(readPersonality(raw).notes, playerKey, names);
 }
 
 // Ambiguous audiences never create a second generalization. For the outside
@@ -187,6 +211,7 @@ function recordKey(row) {
 
 export function applyPersonality(previous, report = {}, source = {}) {
     const model = readPersonality(previous);
+    const priorPlayer = model.playerKey;
     if (typeof source.playerKey === 'string') model.playerKey = text(source.playerKey);
     const keyAudience = row => ({ ...row, audienceKey: row.audience === 'shared' ? '' : model.playerKey });
     const groundedCard = row => {
@@ -198,18 +223,38 @@ export function applyPersonality(previous, report = {}, source = {}) {
     };
     if (Array.isArray(report?.baselines)) {
         const upgrade = source.isCatalogUpgrade === true && model.cardKey === text(source.previousCardKey);
-        const prior = model.baselines;
-        model.cardKey = text(source.cardKey);
-        const incoming = rows(report.baselines, readBaseline).filter(groundedCard).map(keyAudience);
+        const incomingSources = source.sourceVersions || {};
+        const versioned = Object.keys(model.sourceVersions).length > 0;
+        const sameVersion = versioned && JSON.stringify(model.sourceVersions) === JSON.stringify(incomingSources);
+        const legacySwitch = !versioned && model.cardKey && priorPlayer && priorPlayer !== model.playerKey;
+        const stillGrounded = row => originalField(row, source)?.includes(row.quote);
+        // Private re-extraction cannot replace another viewer's saved evidence.
+        // On card edits only shared rows from unchanged fields remain authoritative.
+        const reusable = row => row.audience === 'shared'
+            ? (legacySwitch && stillGrounded(row)) || (versioned && model.sourceVersions[row.source] && model.sourceVersions[row.source] === incomingSources[row.source])
+            : row.audienceKey !== model.playerKey && stillGrounded(row);
+        const keepBases = model.baselines.filter(reusable);
+        const keepNotes = model.notes.filter(row => row.turnId || reusable(row));
         const slot = row => JSON.stringify([row.facet, recordKey(row)]);
-        const populated = new Set(incoming.map(slot));
-        const forOtherPlayer = row => row.audience !== 'shared' && row.audienceKey !== model.playerKey;
-        model.baselines = incoming.concat(prior.filter(row =>
-            (forOtherPlayer(row) && originalField(row, source)?.includes(row.quote))
-            || (upgrade && !populated.has(slot(row)) && groundedCard(row))));
+        const noteSlot = row => row.type === 'habit' ? habitIdentity(row) : JSON.stringify([row.type, row.noteKey, recordKey(row)]);
+        const sharedBaseSlots = new Set(keepBases.filter(row => row.audience === 'shared').map(slot));
+        const sharedNoteSlots = new Set(keepNotes.filter(row => !row.turnId && row.audience === 'shared').map(noteSlot));
+        const accept = (row, slots, key) => row.audience !== 'shared'
+            || (!sameVersion && !(legacySwitch && slots.has(key(row))) &&
+                !(versioned && Object.hasOwn(model.sourceVersions, row.source) && model.sourceVersions[row.source] === incomingSources[row.source]));
+        const incoming = rows(report.baselines, readBaseline).filter(groundedCard).map(keyAudience)
+            .filter(row => accept(row, sharedBaseSlots, slot));
+        if (upgrade) {
+            const populated = new Set([...keepBases, ...incoming].map(slot));
+            keepBases.push(...model.baselines.filter(row => !populated.has(slot(row)) && groundedCard(row)));
+        }
+        model.baselines = [...keepBases, ...incoming];
         const incomingNotes = Array.isArray(report.notes) ? report.notes.map(row => ({ ...row, turnId: '' })) : [];
-        model.notes = model.notes.filter(row => row.turnId || (forOtherPlayer(row) && originalField(row, source)?.includes(row.quote)))
-            .concat(rows(incomingNotes, readNote).filter(groundedCard).map(keyAudience));
+        model.notes = keepNotes.concat(rows(incomingNotes, readNote).filter(groundedCard).map(keyAudience)
+            .filter(row => accept(row, sharedNoteSlots, noteSlot)));
+        model.cardKey = text(source.cardKey);
+        model.cardViews = [...new Set([...(sameVersion ? model.cardViews : []), model.cardKey].filter(Boolean))];
+        model.sourceVersions = incomingSources;
     }
     const body = typeof source.bodyText === 'string' ? source.bodyText : '';
     if (!body || !Array.isArray(report?.observations)) return model;
@@ -473,24 +518,23 @@ function facetView(facet, model, lens) {
     const lensBases = generalBaselines.filter(row => row.audience === lens);
     const sharedLegacy = stateForScope(sharedBases, oldEvents.filter(row => row.audience === 'shared'), 'shared');
     const sharedStart = initialState(sharedBases, sharedLegacy, null, true);
-    const modeFor = (bases, events) => bases.find(row => row.mode !== 'trait')?.mode
-        || events.find(row => row.mode !== 'trait')?.mode || 'trait';
+    const modeFor = bases => bases.find(row => row.mode === 'skill')?.mode || 'trait';
     const modern = generalEvents.filter(row => !legacyKinds.includes(row.kind));
     const playbackIndex = new Map(observations.map((row, i) => [row, i]));
     const before = (list, stop) => stop ? list.filter(row => playbackIndex.get(row) < playbackIndex.get(stop)) : list;
     const sharedEvents = modern.filter(row => row.audience === 'shared');
-    const sharedInfo = { audience: 'shared', domain: '', condition: '', mode: modeFor(sharedBases, sharedEvents) };
+    const sharedInfo = { audience: 'shared', domain: '', condition: '', mode: modeFor(sharedBases) };
     const sharedAt = stop => developPersonality(sharedStart, facet, sharedInfo, before(sharedEvents, stop));
     const scopedEvents = modern.filter(row => row.audience === lens);
-    const lensInfo = { audience: lens, domain: '', condition: '', mode: modeFor(lensBases, scopedEvents) };
-    const lensSpecific = lensBases.length > 0 || allLegacy.changes.some(row => row.audience === lens)
+    const lensInfo = { audience: lens, domain: '', condition: '', mode: modeFor(lensBases) };
+    const lensSpecific = baselineDirection(lensBases) !== null || allLegacy.changes.some(row => row.audience === lens)
         || (allLegacy.baselineSource === 'story' && allLegacy.baselineAudience === lens);
     const lensStart = initialState(lensBases.length ? lensBases : sharedBases, allLegacy, sharedStart, lensSpecific);
     const lensAt = stop => {
         const general = sharedAt(stop);
         const specific = developPersonality(lensStart, facet, lensInfo, before(scopedEvents, stop), sharedAt);
-        if (specific.ownsReading) return specific;
-        return { ...general, stability: specific.stability === 'unknown' ? general.stability : specific.stability,
+        if (specific.ownsReading) return { ...specific, readingAudience: lens };
+        return { ...general, readingAudience: 'shared', stability: specific.stability === 'unknown' ? general.stability : specific.stability,
             tier: specific.stability === 'unknown' ? general.tier : specific.tier };
     };
     const general = lensAt(null);
@@ -505,7 +549,7 @@ function facetView(facet, model, lens) {
     observations.forEach(row => collect(row, 'observations'));
     function localAt(group, stop) {
         const { head, baselines: bases, observations: events } = group;
-        const info = { audience: head.audience, mode: modeFor(bases, events), condition: head.condition, domain: head.domain };
+        const info = { audience: head.audience, mode: modeFor(bases), condition: head.condition, domain: head.domain };
         const sharedGroup = head.audience !== 'shared' && groups.get(recordKey({
             ...head, audience: 'shared', audienceKey: '', target: '',
         }));
@@ -513,12 +557,11 @@ function facetView(facet, model, lens) {
         const old = stateForScope(bases, [], head.audience);
         const initial = initialState(bases, old, parentAt(stop), Boolean(bases.length));
         const record = developPersonality(initial, facet, info, before(events, stop).filter(row => !legacyKinds.includes(row.kind)), parentAt);
-        return { ...record, ...info, target: head.target, scope: head.scope, scopeKey: head.scopeKey,
+        return { ...info, ...record, target: head.target, scope: head.scope, scopeKey: head.scopeKey,
             baselines: bases, observations: events };
     }
     const local = [...groups.values()].map(group => localAt(group, null));
-    return { ...facet, ...general, baselineAudience: lensBases.length || allLegacy.baselineAudience === lens
-        || scopedEvents.length && general.ownsReading && general.baselineSource === 'story' ? lens : 'shared',
+    return { ...facet, ...general, baselineAudience: general.readingAudience,
         baselines, observations, local };
 }
 

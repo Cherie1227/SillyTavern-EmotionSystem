@@ -1,20 +1,14 @@
 import { createTurnId, hashString } from './prompt.js';
+import { messageBelongsToPlayer } from './profiles.js';
 import { createCharacterState } from './state.js';
 import { getPersonalityView, readPersonality } from './personality.js';
 import { personalityFields } from './personality-workflow.js';
-import { applyRelationship, getRelationshipView } from './relationship.js';
+import { applyRelationship, getRelationshipView, readRelationship } from './relationship.js';
 import { relationshipBackground, relationshipCardKey, relationshipRequest, readRelationshipResponse } from './relationship-analysis.js';
 
 function indexOfTurn(id) {
     const match = /^m(\d+)-s/.exec(id || '');
     return match ? Number(match[1]) : -1;
-}
-
-function targetPlayer(message, player) {
-    if (!message?.is_user) return true;
-    const avatar = message.original_avatar || message.avatar;
-    if (avatar && player.key !== player.name && player.key !== '{{user}}') return avatar === player.key;
-    return !message.name || (player.aliases || []).includes(message.name) || message.name === player.name;
 }
 
 function validEntry(entry) {
@@ -26,11 +20,11 @@ function collectHistory(host, player, cutoff) {
     // In older chats, floors may precede plugin activation. Only include the
     // recorded player's visible branch up to the initialization cutoff.
     const timeline = new Map((host.getState().personalityTimeline || []).map(t => [t.turnId,t]));
-    let activePlayer = true;
+    let activePlayer = false;
     for (let i=0; i<=cutoff && i<chat.length; i++) {
         const message = chat[i];
         if (!message || message.is_system || !String(message.mes || '').trim()) continue;
-        if (message.is_user) activePlayer = targetPlayer(message, player);
+        if (message.is_user) activePlayer = messageBelongsToPlayer(message, player);
         const turnId = createTurnId(i,message);
         const owner = timeline.get(turnId)?.playerKey;
         if (owner) activePlayer = owner === player.key;
@@ -50,11 +44,11 @@ function playerContext(messages, host, player) {
     let start = first;
     while (start > 0 && !chat[start]?.is_user) start--;
     const visible = new Set();
-    let active = true;
+    let active = false;
     for (let i=start; i<=last; i++) {
         const row = chat[i];
         if (!row || row.is_system) continue;
-        if (row.is_user) active = targetPlayer(row,player);
+        if (row.is_user) active = messageBelongsToPlayer(row,player);
         const owner = timeline.get(createTurnId(i,row));
         if (owner) active = owner === player.key;
         if (active) visible.add(i);
@@ -139,7 +133,7 @@ function compactView(view) {
             ({ eventId, field, scope, kind, quote, currentQuote, reason })) };
 }
 
-export async function runRelationshipAnalysis(characterId, host, current = () => true) {
+export async function runRelationshipAnalysis(characterId, host, current = () => true, { observationTurnId = '' } = {}) {
     const entry=host.getEntry(characterId);
     if (!validEntry(entry)) throw new Error('这名角色尚未开启关系追踪。');
     const player=host.getPlayer();
@@ -153,9 +147,17 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
         if (!active()) return false;
         const state=host.getState(), currentCharacter=character(state);
         if (source.turnId && (!relevantTurns(state,actor,host.chat()).some(row => row.turnId === source.turnId)
-            || view().processedTurns?.includes(source.turnId))) return false;
+            || (!observationTurnId && view().processedTurns?.includes(source.turnId)))) return false;
         if (source.historyRows?.some(row => !host.chat()[row.messageIndex] || createTurnId(row.messageIndex,host.chat()[row.messageIndex]) !== row.turnId)) return false;
-        const saveReport=c => { c.relationship=applyRelationship(c.relationship,report,source); };
+        const saveReport = c => {
+            let previous = c.relationship;
+            if (observationTurnId && source.turnId) {
+                previous = readRelationship(previous);
+                const profile = previous.profiles.find(p => p.playerKey === player.key);
+                if (profile) profile.events = profile.events.filter(row => row.turnId !== source.turnId || row.authority === 'external');
+            }
+            c.relationship = applyRelationship(previous,report,source);
+        };
         saveReport(currentCharacter);
         state.characters[characterId]=currentCharacter;
         for (const snap of state.snapshots || []) {
@@ -197,7 +199,7 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
             recoveredBaseline = priorModel;
             return true;
         }
-        if (!recovering && before.cardKey === inputs.cardKey) return true;
+        if (observationTurnId && before.cardKey || !recovering && before.cardKey === inputs.cardKey) return true;
         const historyRows = collectHistory(host,player,cutoff);
         const cutoffTurnId = historyRows.at(-1)?.turnId || '';
         const payload = {...actor,cardKey:inputs.cardKey,profileFields:inputs.profileFields,bindings:inputs.bindings,
@@ -225,7 +227,10 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
     const initialCutoff=!existing.cardKey && settled.length ? settled.reduce((a,b) => Math.min(a,b))-1
         : indexOfTurn(existing.cutoffTurnId);
     const pending=relevantTurns(host.getState(),actor,host.chat())
-        .filter(row => !existing.processedTurns?.includes(row.turnId) && row.index>initialCutoff);
+        .filter(row => observationTurnId ? row.turnId === observationTurnId : !existing.processedTurns?.includes(row.turnId) && row.index>initialCutoff);
+    if (observationTurnId && (!pending.length || initialCutoff >= pending[0].index)) {
+        throw new Error('本楼缺少可独立重算的关系观察记录，或已被计入旧关系建档。');
+    }
     // On first use establish the current branch from prior floors in one
     // request. Analyze its newest eligible narrative separately as this turn.
     const firstRun=!existing.cardKey && !existing.processedTurns?.length;

@@ -88,7 +88,7 @@ const desireUpdateSchema = {
         observedOutcome: { type: 'string' },
         domains: { type: 'array', items: { type: 'string', enum: DESIRE_DOMAINS } },
         urgencyCue: { type: 'string', enum: ['ongoing', 'fading', 'unchanged'] },
-        deltaMode: { type: 'string', enum: ['relative', 'points'] },
+        deltaMode: { type: 'string', enum: ['relative'] },
         cause: { type: 'string' },
         polarity: { type: 'string', enum: DESIRE_POLARITIES },
         horizon: { type: 'string', enum: DESIRE_HORIZONS },
@@ -160,11 +160,13 @@ const factSchema = {
     properties: {
         evidenceId: { type: 'string' },
         type: { type: 'string', enum: ['present', 'recall', 'reinterpretation', 'first_learning', 'background'] },
+        subjectId: { type: 'string' },
+        awareness: { type: 'string', enum: ['self', 'witnessed', 'learned', 'unknown'] },
         anchorQuote: { type: 'string' },
         reactionQuote: { type: 'string' },
         connection: { type: 'string' },
     },
-    required: ['evidenceId', 'type', 'anchorQuote', 'reactionQuote', 'connection'],
+    required: ['evidenceId', 'type', 'subjectId', 'awareness', 'anchorQuote', 'reactionQuote', 'connection'],
 };
 
 function groundedRow(schema) {
@@ -361,8 +363,8 @@ export function normalizeReleaseUpdate(update) {
     };
 }
 
-function normalizeDesireUpdate(update) {
-    if (!update || typeof update !== 'object') return null;
+function normalizeDesireUpdate(update, live = false) {
+    if (!update || typeof update !== 'object' || (live && update.deltaMode !== 'relative')) return null;
     const operation = update.operation === 'create' ? 'create' : 'update';
     const eventTypes = [...new Set((Array.isArray(update.eventTypes) ? update.eventTypes : [])
         .filter((type) => DESIRE_EVENT_TYPES.includes(type)))];
@@ -403,7 +405,7 @@ function normalizeDriveUpdate(update) {
     const salience = update.salience ?? null;
     const origin = update.origin ?? 'observed';
     if (origin === 'inferred') {
-        if (drive.kind === 'attraction' || salience !== null || delta !== 0) return null;
+        if (drive.kind !== 'impulse' || salience !== null || delta !== 0) return null;
     } else if (origin !== 'observed' || (!delta && (salience === null || drive.kind === 'attraction'))) return null;
     const evidenceId = typeof update.evidenceId === 'string' ? update.evidenceId.trim().slice(0, 200) : '';
     const legacyGoalCue = update.legacyGoalCue === true
@@ -469,6 +471,29 @@ function knownCharacterMaps(options, allowed) {
     return { byId, knownByName };
 }
 
+// Validate the live wire shape before any tolerant normalizers or legacy save adapters.
+function requireLiveShape(value, schema, path) {
+    const kinds = [].concat(schema.type);
+    const kind = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    if (!kinds.includes(kind) && !(kinds.includes('integer') && Number.isInteger(value))) {
+        throw new Error(`判定格式不符：${path} 应为 ${kinds.join('/')}。`);
+    }
+    if (kind === 'object') {
+        for (const key of schema.required || []) {
+            // Earlier evidence.v1 facts have the same five proof fields but no explicit attribution pair.
+            if (schema === factSchema && (key === 'subjectId' || key === 'awareness')
+                && !Object.hasOwn(value, 'subjectId') && !Object.hasOwn(value, 'awareness')) continue;
+            if (!Object.hasOwn(value, key)) throw new Error(`判定格式不完整：缺少 ${path}.${key}。`);
+        }
+        for (const key of Object.keys(value)) {
+            if (!Object.hasOwn(schema.properties, key)) throw new Error(`判定格式不符：未知字段 ${path}.${key}。`);
+            requireLiveShape(value[key], schema.properties[key], path + '.' + key);
+        }
+    } else if (kind === 'array') {
+        value.forEach((item, index) => requireLiveShape(item, schema.items, `${path}[${index}]`));
+    }
+}
+
 export function normalizeAppraisal(input, options = {}) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Error('判定结果必须是 JSON 对象。');
@@ -477,6 +502,7 @@ export function normalizeAppraisal(input, options = {}) {
     if (live && input.contractVersion !== EVIDENCE_CONTRACT) {
         throw new Error('判定返回了缺少本楼逐项证据的旧格式，已取消结算；请用当前判定模板重试。');
     }
+    if (live) requireLiveShape(input, EMOTION_APPRAISAL_SCHEMA.value, 'result');
     const proofText = (value) => typeof value === 'string' ? value.trim() : '';
     const turnId = text(input.turnId, '', 200);
     if (!turnId) throw new Error('判定结果缺少 turnId。');
@@ -546,7 +572,9 @@ export function normalizeAppraisal(input, options = {}) {
             eventId,
             ...(live ? {
                 facts: (Array.isArray(character.facts) ? character.facts : [])
-                    .filter((fact) => fact && typeof fact === 'object' && typeof fact.evidenceId === 'string' && fact.evidenceId.trim().length <= 200),
+                    .filter((fact) => fact && typeof fact === 'object' && typeof fact.evidenceId === 'string' && fact.evidenceId.trim().length <= 200)
+                    .map(fact => fact.subjectId === character.characterId && characterId !== character.characterId
+                        ? { ...fact, subjectId: characterId } : fact),
                 stateEvidenceId: text(character.stateEvidenceId, '', 200),
                 stateEvidenceQuote: proofText(character.stateEvidenceQuote),
             } : {}),
@@ -567,7 +595,7 @@ export function normalizeAppraisal(input, options = {}) {
                 // Its existence is checked against the live state when the step is reached.
                 .filter((item) => supported(item) && (!options.currentStates || item.sequence !== undefined
                     || hasSavedRoot(state, item.emotionId, item.rootId, false))),
-            desireUpdates: rows('desireUpdates', normalizeDesireUpdate)
+            desireUpdates: rows('desireUpdates', row => normalizeDesireUpdate(row, live))
                 .filter(Boolean),
             driveUpdates: rows('driveUpdates', normalizeDriveUpdate)
                 .filter(Boolean),

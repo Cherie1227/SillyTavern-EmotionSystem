@@ -1,5 +1,5 @@
 import { applyPersonality, getHabitRecords, getPersonalityView, readPersonality } from './personality.js';
-import { pendingPersonalityTurns, personalityBackgroundTexts, personalityCardKey, personalityRequest, readPersonalityResponse } from './personality-analysis.js';
+import { pendingPersonalityTurns, personalityBackgroundTexts, personalityCardKey, personalitySourceVersions, personalityRequest, readPersonalityResponse } from './personality-analysis.js';
 import { createTurnId } from './prompt.js';
 import { createCharacterState } from './state.js';
 
@@ -12,7 +12,7 @@ export function personalityFields(entry) {
 
 // Derive the effective readings from evidence that existed before this floor.
 // Retrying an older turn must not use a later realization to judge the past.
-function previousProfile(model, positions, turnId, playerKey) {
+function previousProfile(model, positions, turnId, playerKey, names) {
     const eligible = row => (row.audience === 'shared' || row.audienceKey === playerKey)
         && (!row.turnId || positions.get(row.turnId) < positions.get(turnId));
     const baselines = model.baselines.filter(eligible);
@@ -31,11 +31,18 @@ function previousProfile(model, positions, turnId, playerKey) {
             })) }));
     }
     return { baselines, notes: notes.filter(row => row.type !== 'habit'),
-        habits: getHabitRecords(active, playerKey).filter(row => row.status !== 'observed'), history, currentProfile: { user: readings('user'), others: readings('others') } };
+        habits: getHabitRecords(active, playerKey, names).filter(row => row.status !== 'observed' && row.audience !== 'unknown'), history, currentProfile: { user: readings('user'), others: readings('others') } };
 }
 
 function applyReport(character, report, source, positions) {
-    character.personality = applyPersonality(character.personality, report, source);
+    let previous = character.personality;
+    if (source.replaceObservation) {
+        previous = readPersonality(previous);
+        const retain = row => row.turnId !== source.turnId || (row.audience !== 'shared' && row.audienceKey && row.audienceKey !== source.playerKey);
+        previous.observations = previous.observations.filter(retain);
+        previous.notes = previous.notes.filter(retain);
+    }
+    character.personality = applyPersonality(previous, report, source);
     if (source.turnId) {
         const chronological = (a, b) => (positions.get(a.turnId) ?? -1) - (positions.get(b.turnId) ?? -1);
         character.personality.observations.sort(chronological);
@@ -46,7 +53,7 @@ function applyReport(character, report, source, positions) {
     }
 }
 
-export async function runPersonalityAnalysis(characterId, host, current) {
+export async function runPersonalityAnalysis(characterId, host, current, { observationTurnId = '' } = {}) {
     const entry = host.getEntry(characterId);
     const profileFields = personalityFields(entry);
     if (!profileFields) throw new Error('这名角色缺少可用的卡片设定，或尚未开启追踪。');
@@ -75,7 +82,7 @@ export async function runPersonalityAnalysis(characterId, host, current) {
             const state = host.getState();
             const character = state.characters[characterId] || createCharacterState(characterId, entry.characterName, entry.characterKind);
             if (source.turnId && (!state.personalityTimeline.some((row) => row.turnId === source.turnId)
-                || character.personalityProcessedTurns?.includes(source.turnId))) return false;
+                || (!observationTurnId && character.personalityProcessedTurns?.includes(source.turnId)))) return false;
             const report = readPersonalityResponse(raw, payload, isBaseline);
             source.userAliases = player.aliases;
             source.playerKey = player.key;
@@ -103,21 +110,39 @@ export async function runPersonalityAnalysis(characterId, host, current) {
         }
     }
     if (!stillCurrent()) return result;
-    const previousCardKey = snapshot().personality?.cardKey;
-    if (previousCardKey !== cardKey) {
+    const previous = readPersonality(snapshot().personality);
+    const previousCardKey = previous.cardKey;
+    const sourceVersions = personalitySourceVersions(profileFields);
+    const hasViewerBaseline = previous.cardKey && previous.playerKey === player.key || previous.cardViews.includes(cardKey);
+    if ((!observationTurnId || !hasViewerBaseline) && previousCardKey !== cardKey && !previous.cardViews.includes(cardKey)) {
+        const playerOnly = JSON.stringify(previous.sourceVersions) === JSON.stringify(sourceVersions);
         const isCatalogUpgrade = Boolean(previousCardKey && cardKey === `v2.1:${previousCardKey}`);
-        result.baseline = await requestAndSave({ ...actor, cardKey, profileFields },
-            { cardKey, profileFields, previousCardKey, isCatalogUpgrade }, true);
+        result.baseline = await requestAndSave({ ...actor, cardKey, profileFields, playerOnly },
+            { cardKey, profileFields, sourceVersions, previousCardKey, isCatalogUpgrade }, true);
+    }
+    if (!stillCurrent()) return result;
+    // Returning to a cached viewer only switches the active pointer. The card
+    // and its personality evidence have already been extracted for both.
+    if (!observationTurnId && previous.cardViews.includes(cardKey) && (previous.playerKey !== player.key || previous.cardKey !== cardKey)) {
+        const state = host.getState();
+        const model = state.characters[characterId].personality;
+        model.playerKey = player.key;
+        model.cardKey = cardKey;
+        state.revision++;
+        await host.save(state);
     }
     if (!stillCurrent()) return result;
     const timeline = host.getState().personalityTimeline;
     const positions = new Map(timeline.map((row, index) => [row.turnId, index]));
-    const pending = pendingPersonalityTurns(timeline, host.chat(), snapshot(), createTurnId, player.key);
+    const character = snapshot();
+    const pending = pendingPersonalityTurns(timeline, host.chat(), observationTurnId ? { ...character, personalityProcessedTurns:[] } : character,
+        createTurnId, player.key).filter(turn => !observationTurnId || observationTurnId === turn.turnId);
     for (const turn of pending) {
         if (!stillCurrent()) break;
         const { targetMessage, contextMessages } = host.input(turn.messageIndex);
         if (!targetMessage.text) continue;
-        const model = readPersonality(snapshot().personality);
+        const before = observationTurnId && host.getState().snapshots.find(snap => snap.turnId === observationTurnId)?.characters?.[characterId];
+        const model = readPersonality(before?.personality?.cardKey ? before.personality : snapshot().personality);
         const { turnId, storyMinutes, storyStartMinutes } = turn;
         const accepted = () => {
             const msg = host.chat()[turn.messageIndex];
@@ -128,8 +153,8 @@ export async function runPersonalityAnalysis(characterId, host, current) {
             worldInfo: worldInfo.turnId === turnId ? { turnId, status: worldInfo.status, entries: worldInfo.entries || [] }
                 : { turnId, status: 'missing', entries: [] },
             elapsedStoryMinutes: storyMinutes - storyStartMinutes,
-            ...previousProfile(model, positions, turnId, player.key) };
-        const source = { turnId, messageIndex: turn.messageIndex, bodyText: targetMessage.text, storyMinutes, storyStartMinutes,
+            ...previousProfile(model, positions, turnId, player.key, [player.name, ...(player.aliases || [])]) };
+        const source = { turnId, replaceObservation:Boolean(observationTurnId), messageIndex: turn.messageIndex, bodyText: targetMessage.text, storyMinutes, storyStartMinutes,
             backgroundTexts: personalityBackgroundTexts(payload),
             reservedEvidenceIds: payload.worldInfo.entries.flatMap(row => [row.entryId, row.uid, row.title]) };
         if (accepted() && await requestAndSave(payload, source, false)) result.observed = true;
