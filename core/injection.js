@@ -233,7 +233,7 @@ export function buildInjectionPlan(rawState, options = {}) {
     const maxCharacters = Math.max(0, Number(options.maxCharacters ?? 3));
     const maxEmotions = Math.max(0, Number(options.maxEmotions ?? 4));
     const maxDesires = Math.min(3, Math.max(0, Number(options.maxDesires ?? 2)));
-    const maxChars = Math.max(0, Number(options.maxChars ?? 3500));
+    const maxChars = options.maxChars == null ? Infinity : Math.max(0, Number(options.maxChars));
     const preferences = options.injection || state.injection;
     const mode = preferences?.mode === 'custom' ? 'custom' : 'auto';
     const requestedCharacterIds = mode === 'custom' && Array.isArray(preferences?.characterIds)
@@ -275,7 +275,7 @@ export function buildInjectionPlan(rawState, options = {}) {
             hasState: false, hasActiveContent: false, reason: '当前聊天没有这名角色的状态' });
     }
     return { text, fullText, truncated: fullText.length > maxChars, fullLength: fullText.length,
-        maxChars, maxEmotions, maxDesires, mode, requestedCharacterIds, availableCharacters, includedCharacters, excludedCharacters };
+        maxChars: Number.isFinite(maxChars) ? maxChars : null, maxEmotions, maxDesires, mode, requestedCharacterIds, availableCharacters, includedCharacters, excludedCharacters };
 }
 
 export function buildInjection(rawState, options = {}) {

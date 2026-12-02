@@ -1,11 +1,8 @@
-function characterProfile(character) {
+export function readCardFields(character) {
     const data = character?.data || {};
-    return [
-        data.description || character?.description,
-        data.personality || character?.personality,
-        data.scenario || character?.scenario,
-        data.mes_example || character?.mes_example,
-    ].filter(Boolean).join('\n\n').slice(0, 14000);
+    return Object.fromEntries(['description', 'personality', 'scenario', 'mes_example']
+        .map((key) => [key, String(data[key] || character?.[key] || '')])
+        .filter(([, value]) => value.trim()));
 }
 
 export function discoverCandidates({
@@ -23,10 +20,12 @@ export function discoverCandidates({
         if (!character) return;
         const id = String(character.avatar || character.name || '').trim();
         if (!id || candidates.has(id)) return;
+        const profileFields = readCardFields(character);
         candidates.set(id, {
             characterId: id,
             characterName: String(character.name || id),
-            profile: characterProfile(character),
+            profile: Object.values(profileFields).join('\n\n'),
+            profileFields,
         });
     };
     const addName = (name) => {
