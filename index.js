@@ -245,6 +245,25 @@ function judgeMotivationState(character, item, kind) {
     };
 }
 
+function recentEmotionEvidence(eventLog, characterId) {
+    const facts = [];
+    for (let i = eventLog.length - 1; i >= 0 && facts.length < 6; i--) {
+        const event = eventLog[i];
+        if (event?.characterId !== characterId || !Array.isArray(event.changes)) continue;
+        for (let j = event.changes.length - 1; j >= 0 && facts.length < 6; j--) {
+            const change = event.changes[j];
+            if (!change || !['emotion', 'release'].includes(change.type) || typeof change.emotionId !== 'string'
+                || typeof change.rootId !== 'string' || typeof change.evidenceId !== 'string'
+                || !change.evidenceId || typeof change.cause !== 'string') continue;
+            facts.push({
+                emotionId: change.emotionId.slice(0, 80), rootId: change.rootId.slice(0, 160),
+                evidenceId: change.evidenceId.slice(0, 200), cause: change.cause.slice(0, 120),
+            });
+        }
+    }
+    return facts.reverse();
+}
+
 function promptStates(state, candidates) {
     const known = knownCharacters(state, candidates);
     return Object.fromEntries(known.map(({ characterId }) => {
@@ -263,6 +282,7 @@ function promptStates(state, candidates) {
                 ([id, desire]) => [id, judgeMotivationState(character, desire, 'desire')],
             )),
             drives: character.drives.map((drive) => judgeMotivationState(character, drive, 'drive')),
+            recentEmotionEvidence: recentEmotionEvidence(state.eventLog, characterId),
             processedEvents: character.processedEvents.slice(-60),
         } : null];
     }));
