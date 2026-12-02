@@ -30,7 +30,7 @@ test('没有角色卡时也能从正文创建 NPC，并使用人设和已激活�
                 characters: [{
                     characterId: 'npc:酒馆老板', characterName: '酒馆老板', characterKind: 'npc', eventId: 'broken-promise', appraisal: {},
                     padDelta: { P: -0.2, A: 0.2, D: 0 }, stressDelta: 10, fatigueDelta: 0,
-                    emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: '旅人失约', rootId: 'promise', importantUnresolved: true }],
+                    emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: '旅人失约', rootId: 'promise', evidenceId: 'promise', importantUnresolved: true }],
                     releaseUpdates: [],
                 }],
             });

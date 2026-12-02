@@ -66,7 +66,7 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
                     characters: [{
                         characterId: 'A.png', characterName: '角色 A', eventId: 'event-apology', appraisal: {},
                         padDelta: { P: 0.2, A: -0.1, D: 0.1 }, stressDelta: -10, fatigueDelta: 0,
-                        emotionUpdates: [{ emotionId: 'trust', S: 50, R: 0, cause: '对方道歉', rootId: 'apology', importantUnresolved: false }],
+                        emotionUpdates: [{ emotionId: 'security', S: 50, R: 0, cause: '对方道歉', rootId: 'apology', evidenceId: 'apology', importantUnresolved: false }],
                         releaseUpdates: [],
                     }],
                 }) } }],
@@ -80,6 +80,6 @@ test('独立 API 不调用 generateRaw，也能完成正文结算和保存', asy
 
     assert.equal(apiCalls, 1);
     assert.equal(saves, 1);
-    assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.trust.value, 30);
+    assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.security.value, 30);
     assert.equal(context.chatMetadata[STORAGE_KEY].characters['A.png'].stress, 0);
 });

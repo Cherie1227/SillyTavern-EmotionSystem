@@ -30,14 +30,14 @@ test('不同起因分开衰减与缓解，未知起因不会扣除已有贡献',
     assert.equal(second.characters.actor.emotions.anxiety.value, 30);
 });
 
-test('释放必须匹配已到临界的起因，不能把别的待释放起因一并清零', () => {
+test('已解决的起因单独归零，缺少根 ID 时不能误消除另一个起因', () => {
     let state = createChatState();
     for (const [id, strength] of [['1', 100], ['2', 75]]) {
         state = settle(state, id, [event(id, { emotionUpdates: [persistent('A', strength), persistent('B', strength)] })]).state;
     }
     const resolve = (id) => ({ emotionId: 'anxiety', rootId: id, Q: 100, importantUnresolved: false, note: '危机解除' });
     state = settle(state, '3', [event('3', { releaseUpdates: [resolve('')] })]).state;
-    assert.equal(state.characters.actor.emotions.anxiety.roots.filter((root) => root.pendingRelease).length, 2);
+    assert.deepEqual(state.characters.actor.emotions.anxiety.roots.map((root) => root.value), [100, 100]);
     state = settle(state, '4', [event('4', { releaseUpdates: [resolve('A'), resolve('')] })]).state;
     assert.equal(state.characters.actor.emotions.anxiety.value, 100);
     assert.deepEqual(state.characters.actor.emotions.anxiety.roots.map((root) => root.rootId), ['B']);

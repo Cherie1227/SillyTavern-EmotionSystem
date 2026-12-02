@@ -8,7 +8,7 @@ function chatState(name, value) {
             'A.png': {
                 characterId: 'A.png', characterName: name, characterKind: 'card',
                 pad: { P: 0, A: 0, D: 0 }, stress: 0, fatigue: 0,
-                emotions: { sadness: { id: 'sadness', label: '悲伤', value } },
+                emotions: { sadness: { id: 'sadness', label: '悲伤', value, cause: '旧事件' } },
                 desires: {}, processedEvents: [],
             },
         },

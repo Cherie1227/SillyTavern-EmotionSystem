@@ -177,7 +177,7 @@ test('多角色欲望隔离，快照撤销与 Swipe 分支恢复一致', () => {
     assert.equal(firstDesire(restoreLatestSnapshot(branch.state).state).strength, 75);
 });
 
-test('欲望可独立触发注入，最多两条且只含状态权衡提示', () => {
+test('欲望可独立触发注入，按当下迫切提示应对并给角色保留具体选择', () => {
     const state = settle(createChatState(), 't1', [update('A', 'e1', [
         desire({ label: '目标一', delta: { strength: 75, urgency: 70, frustration: 55 } }),
         desire({ label: '目标二', rootId: '占有／排他', polarity: 'destructive', delta: { strength: 60, urgency: 80, frustration: 65 } }),
@@ -186,9 +186,9 @@ test('欲望可独立触发注入，最多两条且只含状态权衡提示', ()
     const plan = buildInjectionPlan(state, { maxDesires: 2 });
     assert.match(plan.text, /目标一/);
     assert.match(plan.text, /目标二/);
-    assert.doesNotMatch(plan.text, /目标三（/);
-    assert.match(plan.text, /建设性·趋近/);
-    assert.match(plan.text, /破坏性·趋近/);
+    assert.doesNotMatch(plan.text, /目标三/);
+    assert.match(plan.text, /在当前相关场景至少推进一步/);
+    assert.doesNotMatch(plan.text, /建设性·趋近|破坏性·趋近/);
     assert.match(plan.text, /预期代价、风险与主观成功可能/);
     assert.match(plan.text, /角色性格、价值观、关系与当前认知/);
     assert.doesNotMatch(plan.text, /应该报复|应该挽留|必须冷战/);

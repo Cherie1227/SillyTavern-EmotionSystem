@@ -7,8 +7,8 @@ function fixture() {
     const state = createChatState();
     for (const [id, name, value] of [['A', '甲', 70], ['B', '乙', 60], ['C', '丙', 50], ['D', '丁', 40]]) {
         const character = createCharacterState(id, name);
-        character.emotions.anger = { id: 'anger', label: '愤怒', value, pendingRelease: false, aftershock: false };
-        character.emotions.joy = { id: 'joy', label: '喜悦', value: value - 10, pendingRelease: false, aftershock: false };
+        character.emotions.anger = { id: 'anger', label: '愤怒', value, cause: '旧事件', pendingRelease: false, aftershock: false };
+        character.emotions.joy = { id: 'joy', label: '愉悦', value: value - 10, cause: '旧事件', pendingRelease: false, aftershock: false };
         state.characters[id] = character;
     }
     return state;
@@ -29,12 +29,14 @@ test('默认构建文本保持原接口，手动模式不受自动角色上限�
 });
 
 test('预览列出情绪上限排除与最终字符截断', () => {
-    const plan = buildInjectionPlan(fixture(), { maxCharacters: 4, maxEmotions: 1, maxChars: 160 });
+    const plan = buildInjectionPlan(fixture(), { maxCharacters: 4, maxEmotions: 1, maxChars: 66 });
     assert.equal(plan.includedCharacters[0].includedEmotions.length, 1);
-    assert.equal(plan.includedCharacters[0].excludedEmotions[0].label, '喜悦');
+    assert.equal(plan.includedCharacters[0].excludedEmotions[0].label, '愉悦');
     assert.ok(plan.includedCharacters[0].excludedEmotions[0].reason.includes('上限'));
     assert.equal(plan.truncated, true);
-    assert.equal(plan.text.length, 160);
+    assert.ok(plan.text.length > 0 && plan.text.length <= 66);
+    assert.match(plan.text, /甲｜持续情绪：愤怒 70/);
+    assert.ok(plan.excludedCharacters.some((item) => item.reason.includes('字符上限')));
     assert.ok(plan.fullLength > plan.text.length);
 });
 
@@ -72,11 +74,11 @@ test('即时感受与持续情绪共用条数预算，吸引按方向和当前�
     const away = buildInjectionPlan(state, options);
     assert.match(away.text, /即时感受.*恐惧 65/);
     assert.match(away.text, /当下性欲 12/);
-    assert.doesNotMatch(away.text, /持续性吸引|持续情绪：喜悦/);
+    assert.doesNotMatch(away.text, /持续性吸引|持续情绪：愉悦/);
     const together = buildInjectionPlan(state, { ...options, currentSpeakerNames: ['甲', '乙'] });
     assert.match(together.text, /持续性吸引.*乙.*80/);
     assert.doesNotMatch(together.text, /当下性欲 12/);
     assert.equal(together.includedCharacters[0].includedDrives.length, 1);
     assert.equal(together.includedCharacters[0].includedImmediateEmotions.length, 1);
-    assert.equal(together.includedCharacters[0].excludedEmotions[0].label, '喜悦');
+    assert.equal(together.includedCharacters[0].excludedEmotions[0].label, '愉悦');
 });

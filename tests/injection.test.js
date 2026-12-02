@@ -19,7 +19,7 @@ function stateWithEmotions() {
             fatigueDelta: 65,
             emotionUpdates: [
                 { emotionId: 'jealousy', S: 100, R: 0, cause: '测试', rootId: 'r1', importantUnresolved: true },
-                { emotionId: 'attachment', S: 100, R: 0, cause: '测试', rootId: 'r2', importantUnresolved: false },
+                { emotionId: 'security', S: 100, R: 0, cause: '测试', rootId: 'r2', importantUnresolved: false },
             ],
             releaseUpdates: [],
         }],
@@ -32,7 +32,7 @@ test('注入包含状态语义，不包含具体行为命令', () => {
     assert.match(prompt, /压力 70/);
     assert.match(prompt, /疲惫 65/);
     assert.match(prompt, /嫉妒 60/);
-    assert.match(prompt, /眷恋 60/);
+    assert.match(prompt, /安心 60/);
     assert.match(prompt, /可共存/);
     assert.doesNotMatch(prompt, /摔门|冷战|哭泣|停下休息/);
 });
