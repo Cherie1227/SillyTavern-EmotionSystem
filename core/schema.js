@@ -1,5 +1,6 @@
 import { APPRAISAL_FIELDS, EMOTION_BY_ID, EMOTION_IDS } from './constants.js';
 import { clamp } from './state.js';
+import { DESIRE_DIRECTIONS, DESIRE_EVENT_TYPES, DESIRE_POLARITIES, DESIRE_ROOT_CATEGORIES, DESIRE_STATUSES } from './desire.js';
 
 const padSchema = {
     type: 'object',
@@ -45,13 +46,50 @@ const releaseUpdateSchema = {
     required: ['emotionId', 'Q', 'importantUnresolved', 'note'],
 };
 
+const desireUpdateSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        operation: { type: 'string', enum: ['create', 'update'] },
+        desireId: { type: 'string' },
+        eventTypes: {
+            type: 'array',
+            items: { type: 'string', enum: DESIRE_EVENT_TYPES },
+            minItems: 1,
+            uniqueItems: true,
+        },
+        label: { type: 'string' },
+        target: { type: 'string' },
+        rootId: { type: 'string', enum: DESIRE_ROOT_CATEGORIES },
+        successCriteria: { type: 'string' },
+        cause: { type: 'string' },
+        polarity: { type: 'string', enum: DESIRE_POLARITIES },
+        direction: { type: 'string', enum: DESIRE_DIRECTIONS },
+        status: { type: 'string', enum: DESIRE_STATUSES },
+        delta: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+                strength: { type: 'number', minimum: -100, maximum: 100 },
+                urgency: { type: 'number', minimum: -100, maximum: 100 },
+                frustration: { type: 'number', minimum: -100, maximum: 100 },
+            },
+            required: ['strength', 'urgency', 'frustration'],
+        },
+    },
+    required: [
+        'operation', 'desireId', 'eventTypes', 'label', 'target', 'rootId',
+        'successCriteria', 'cause', 'polarity', 'direction', 'status', 'delta',
+    ],
+};
+
 const characterUpdateSchema = {
     type: 'object',
     additionalProperties: false,
     properties: {
         characterId: { type: 'string' },
         characterName: { type: 'string' },
-        characterKind: { type: 'string', enum: ['card', 'npc'] },
+        characterKind: { type: 'string', enum: ['card', 'npc', 'user'] },
         eventId: { type: 'string' },
         appraisal: appraisalSchema,
         padDelta: padSchema,
@@ -59,6 +97,7 @@ const characterUpdateSchema = {
         fatigueDelta: { type: 'number', minimum: -100, maximum: 100 },
         emotionUpdates: { type: 'array', items: emotionUpdateSchema },
         releaseUpdates: { type: 'array', items: releaseUpdateSchema },
+        desireUpdates: { type: 'array', items: desireUpdateSchema },
     },
     required: [
         'characterId',
@@ -71,6 +110,7 @@ const characterUpdateSchema = {
         'fatigueDelta',
         'emotionUpdates',
         'releaseUpdates',
+        'desireUpdates',
     ],
 };
 
@@ -143,6 +183,33 @@ function normalizeReleaseUpdate(update) {
     };
 }
 
+function normalizeDesireUpdate(update) {
+    if (!update || typeof update !== 'object') return null;
+    const operation = update.operation === 'create' ? 'create' : 'update';
+    const eventTypes = [...new Set((Array.isArray(update.eventTypes) ? update.eventTypes : [])
+        .filter((type) => DESIRE_EVENT_TYPES.includes(type)))];
+    if (!eventTypes.length) return null;
+    const rootId = DESIRE_ROOT_CATEGORIES.includes(update.rootId) ? update.rootId : '';
+    const polarity = DESIRE_POLARITIES.includes(update.polarity) ? update.polarity : '';
+    const direction = DESIRE_DIRECTIONS.includes(update.direction) ? update.direction : '';
+    const status = DESIRE_STATUSES.includes(update.status) ? update.status : '';
+    return {
+        operation,
+        desireId: text(update.desireId, '', 200),
+        eventTypes,
+        label: text(update.label, '', 200).trim(),
+        target: text(update.target, '', 160).trim(),
+        rootId,
+        successCriteria: text(update.successCriteria, '', 500).trim(),
+        cause: text(update.cause, '', 500).trim(),
+        polarity,
+        direction,
+        status,
+        delta: Object.fromEntries(['strength', 'urgency', 'frustration']
+            .map((field) => [field, clamp(update.delta?.[field] ?? 0, -100, 100)])),
+    };
+}
+
 export function normalizeCharacterName(value) {
     return text(value, '', 80).normalize('NFKC').trim().replace(/\s+/gu, ' ');
 }
@@ -155,26 +222,28 @@ function knownCharacterMaps(options, allowed) {
     const fallback = [...(allowed || [])].map((characterId) => ({
         characterId,
         characterName: characterId,
-        characterKind: characterId.startsWith('npc:') ? 'npc' : 'card',
+        characterKind: characterId.startsWith('npc:') ? 'npc' : characterId.startsWith('user:') ? 'user' : 'card',
     }));
     const known = options.knownCharacters || fallback;
     const byId = new Map();
-    const cardsByName = new Map();
+    const knownByName = new Map();
     for (const character of known) {
         if (!character?.characterId) continue;
         const entry = {
             characterId: String(character.characterId),
             characterName: String(character.characterName || character.characterId),
-            characterKind: character.characterKind === 'npc' || String(character.characterId).startsWith('npc:') ? 'npc' : 'card',
+            characterKind: ['npc', 'user'].includes(character.characterKind) ? character.characterKind
+                : String(character.characterId).startsWith('npc:') ? 'npc'
+                    : String(character.characterId).startsWith('user:') ? 'user' : 'card',
         };
         byId.set(entry.characterId, entry);
-        if (entry.characterKind !== 'card') continue;
+        if (entry.characterKind === 'npc') continue;
         const key = normalizeCharacterName(entry.characterName).toLocaleLowerCase('en-US');
-        const matches = cardsByName.get(key) || [];
+        const matches = knownByName.get(key) || [];
         matches.push(entry);
-        cardsByName.set(key, matches);
+        knownByName.set(key, matches);
     }
-    return { byId, cardsByName };
+    return { byId, knownByName };
 }
 
 export function normalizeAppraisal(input, options = {}) {
@@ -185,7 +254,7 @@ export function normalizeAppraisal(input, options = {}) {
     if (!turnId) throw new Error('判定结果缺少 turnId。');
     if (!Array.isArray(input.characters)) throw new Error('判定结果缺少 characters 数组。');
     const allowed = options.allowedCharacterIds ? new Set(options.allowedCharacterIds) : null;
-    const { byId, cardsByName } = knownCharacterMaps(options, allowed);
+    const { byId, knownByName } = knownCharacterMaps(options, allowed);
     const excludedNames = new Set((options.excludedCharacterNames || [])
         .map((name) => normalizeCharacterName(name).toLocaleLowerCase('en-US'))
         .filter(Boolean));
@@ -195,7 +264,8 @@ export function normalizeAppraisal(input, options = {}) {
     const characters = input.characters.map((character) => {
         let characterId = text(character?.characterId, '', 200);
         let characterName = normalizeCharacterName(character?.characterName) || characterId;
-        let characterKind = character?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
+        let characterKind = character?.characterKind === 'user' || characterId.startsWith('user:') ? 'user'
+            : character?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
         let isNewNpc = false;
         const eventId = text(character?.eventId, '', 200);
         if (!characterId || !eventId) throw new Error('角色更新缺少 characterId 或 eventId。');
@@ -211,14 +281,14 @@ export function normalizeAppraisal(input, options = {}) {
                 throw new Error(`NPC ID 与规范名称不一致：${characterId}`);
             }
             const nameKey = normalizedName.toLocaleLowerCase('en-US');
-            if (excludedNames.has(nameKey)) throw new Error(`不能为玩家或排除姓名建立 NPC：${normalizedName}`);
-            const matchingCards = cardsByName.get(nameKey) || [];
-            if (matchingCards.length === 1) {
-                characterId = matchingCards[0].characterId;
-                characterName = matchingCards[0].characterName;
-                characterKind = 'card';
-            } else if (matchingCards.length > 1) {
-                throw new Error(`存在多个同名角色卡，无法安全归并 NPC：${normalizedName}`);
+            const matchingKnown = knownByName.get(nameKey) || [];
+            if (excludedNames.has(nameKey) && !matchingKnown.length) throw new Error(`不能为玩家或排除姓名建立 NPC：${normalizedName}`);
+            if (matchingKnown.length === 1) {
+                characterId = matchingKnown[0].characterId;
+                characterName = matchingKnown[0].characterName;
+                characterKind = matchingKnown[0].characterKind;
+            } else if (matchingKnown.length > 1) {
+                throw new Error(`存在多个同名角色卡或用户角色，无法安全归并 NPC：${normalizedName}`);
             } else {
                 newNpcCount += 1;
                 if (newNpcCount > maxNewNpcs) throw new Error(`本轮新 NPC 超过 ${maxNewNpcs} 名上限。`);
@@ -249,12 +319,15 @@ export function normalizeAppraisal(input, options = {}) {
             releaseUpdates: (Array.isArray(character.releaseUpdates) ? character.releaseUpdates : [])
                 .map(normalizeReleaseUpdate)
                 .filter(Boolean),
+            desireUpdates: (Array.isArray(character.desireUpdates) ? character.desireUpdates : [])
+                .map(normalizeDesireUpdate)
+                .filter(Boolean),
         };
     });
     return {
         turnId,
         storyTimeAdvanceMinutes: clamp(input.storyTimeAdvanceMinutes ?? 0, 0, 5256000),
         sceneTransition: bool(input.sceneTransition),
-        characters,
+        characters: characters.slice(0, Math.max(1, Math.min(20, Math.floor(Number(options.maxUpdatedCharacters ?? 20) || 20)))),
     };
 }

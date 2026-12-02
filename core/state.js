@@ -30,17 +30,39 @@ export function createEmotionState(definition) {
     };
 }
 
+export function createDesireState(desireId, label = '') {
+    return {
+        id: desireId,
+        label,
+        target: '',
+        rootId: '',
+        polarity: 'constructive',
+        direction: 'approach',
+        strength: 0,
+        urgency: 0,
+        frustration: 0,
+        status: 'active',
+        successCriteria: '',
+        cause: '',
+        createdTurn: null,
+        lastChangedTurn: null,
+    };
+}
+
 export function createCharacterState(characterId, characterName = characterId, characterKind = 'card') {
     return {
         characterId,
         characterName,
-        characterKind: characterKind === 'npc' ? 'npc' : 'card',
+        characterKind: ['npc', 'user'].includes(characterKind) ? characterKind : 'card',
         profile: '',
         profileSource: '',
+        sourceEntryId: '',
+        trackingEnabled: characterKind !== 'user',
         pad: { P: 0, A: 0, D: 0 },
         stress: 0,
         fatigue: 0,
         emotions: {},
+        desires: {},
         processedEvents: [],
         lastChangedTurn: null,
     };
@@ -55,6 +77,8 @@ export function createChatState() {
         snapshots: [],
         eventLog: [],
         injectionLog: [],
+        generationInjectionLog: [],
+        judgeInputLog: [],
         injection: { mode: 'auto', characterIds: [] },
     };
 }
@@ -66,10 +90,13 @@ function stringArray(value, limit) {
 
 export function ensureCharacterState(raw, fallbackId = '') {
     const characterId = String(raw?.characterId || fallbackId || 'unknown');
-    const characterKind = raw?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
+    const characterKind = raw?.characterKind === 'user' || characterId.startsWith('user:') ? 'user'
+        : raw?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
     const base = createCharacterState(characterId, String(raw?.characterName || characterId), characterKind);
     base.profile = String(raw?.profile || '').slice(0, 14000);
-    base.profileSource = ['manual', 'narrative'].includes(raw?.profileSource) ? raw.profileSource : '';
+    base.profileSource = ['manual', 'narrative', 'world', 'user', 'card'].includes(raw?.profileSource) ? raw.profileSource : '';
+    base.sourceEntryId = String(raw?.sourceEntryId || '').slice(0, 100);
+    base.trackingEnabled = typeof raw?.trackingEnabled === 'boolean' ? raw.trackingEnabled : characterKind !== 'user';
     base.pad = {
         P: clamp(raw?.pad?.P ?? 0, -1, 1),
         A: clamp(raw?.pad?.A ?? 0, -1, 1),
@@ -96,6 +123,32 @@ export function ensureCharacterState(raw, fallbackId = '') {
             base.emotions[id] = emotion;
         }
     }
+    if (raw?.desires && typeof raw.desires === 'object') {
+        for (const [id, stored] of Object.entries(raw.desires).slice(0, 100)) {
+            const label = String(stored?.label || '').trim().slice(0, 200);
+            if (!label || !stored || typeof stored !== 'object') continue;
+            if (!['constructive', 'destructive'].includes(stored.polarity)) continue;
+            if (!['approach', 'avoidance'].includes(stored.direction)) continue;
+            const desire = createDesireState(String(stored.id || id).slice(0, 200), label);
+            desire.target = String(stored.target || '').trim().slice(0, 160);
+            desire.rootId = String(stored.rootId || '').trim().slice(0, 160);
+            desire.polarity = stored.polarity;
+            desire.direction = stored.direction;
+            desire.strength = clamp(stored.strength ?? 0, 0, 100);
+            desire.urgency = clamp(stored.urgency ?? 0, 0, 100);
+            desire.frustration = clamp(stored.frustration ?? 0, 0, 100);
+            desire.status = ['active', 'dormant', 'satisfied', 'abandoned'].includes(stored.status) ? stored.status : 'active';
+            desire.successCriteria = String(stored.successCriteria || '').trim().slice(0, 500);
+            desire.cause = String(stored.cause || '').trim().slice(0, 500);
+            desire.createdTurn = typeof stored.createdTurn === 'string' ? stored.createdTurn.slice(0, 200) : null;
+            desire.lastChangedTurn = typeof stored.lastChangedTurn === 'string' ? stored.lastChangedTurn.slice(0, 200) : null;
+            if (desire.status === 'satisfied' || desire.status === 'abandoned') {
+                desire.urgency = 0;
+                desire.frustration = 0;
+            }
+            base.desires[desire.id] = desire;
+        }
+    }
     return base;
 }
 
@@ -107,6 +160,8 @@ export function ensureChatState(raw) {
     base.snapshots = Array.isArray(raw.snapshots) ? clone(raw.snapshots).slice(-10) : [];
     base.eventLog = Array.isArray(raw.eventLog) ? clone(raw.eventLog).slice(-100) : [];
     base.injectionLog = Array.isArray(raw.injectionLog) ? clone(raw.injectionLog).slice(-100) : [];
+    base.generationInjectionLog = Array.isArray(raw.generationInjectionLog) ? clone(raw.generationInjectionLog).slice(-100) : [];
+    base.judgeInputLog = Array.isArray(raw.judgeInputLog) ? clone(raw.judgeInputLog).slice(-20) : [];
     base.injection = {
         mode: raw.injection?.mode === 'custom' ? 'custom' : 'auto',
         characterIds: stringArray(raw.injection?.characterIds, 100).map((id) => id.slice(0, 200)),

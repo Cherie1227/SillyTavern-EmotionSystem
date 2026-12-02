@@ -1,14 +1,23 @@
 export const STORAGE_KEY = 'emotion_system_v1';
 export const SCHEMA_VERSION = 1;
+export const EXTENSION_VERSION = '0.2.0';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
     injectionEnabled: true,
     trackNarrativeNpcs: true,
     historyLength: 12,
+    maxUpdatedCharacters: 4,
+    judgePreprocessRules: [
+        { id: 'extract-content', mode: 'extract', format: 'tag', pattern: 'content', enabled: true },
+        { id: 'exclude-secrets', mode: 'exclude', format: 'tag', pattern: 'secrets', enabled: true },
+        { id: 'exclude-pocket-status', mode: 'exclude', format: 'tag', pattern: 'pocket_status', enabled: true },
+        { id: 'exclude-summary', mode: 'exclude', format: 'tag', pattern: '摘要', enabled: true },
+    ],
     injectionDepth: 2,
     maxInjectedCharacters: 3,
     maxInjectedEmotions: 4,
+    maxInjectedDesires: 2,
     maxInjectionChars: 3500,
     padHalfLifeMinutes: 180,
     aftershockMultiplier: 0.5,

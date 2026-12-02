@@ -1,12 +1,32 @@
-.emotion-system-settings {
-    --es-border: var(--SmartThemeBorderColor, rgb(255 255 255 / 12%));
-    --es-muted: var(--SmartThemeQuoteColor, rgb(255 255 255 / 62%));
-    --es-panel: var(--black30a, rgb(0 0 0 / 18%));
+/* Shared extension tokens and the small settings entry. */
+.emotion-system-settings,
+.emotion-system-floating {
+    --es-border: var(--SmartThemeBorderColor, rgb(255 255 255 / 14%));
+    --es-muted: var(--SmartThemeQuoteColor, rgb(235 235 245 / 68%));
+    --es-panel: var(--black30a, rgb(0 0 0 / 16%));
     --es-accent: var(--SmartThemeCheckboxColor, #9b8cff);
     --es-positive: #68b99a;
     --es-relation: #d5aa68;
     --es-negative: #d87e8f;
+    --es-danger: var(--crimson, #d87e8f);
     color: var(--SmartThemeBodyColor, inherit);
+}
+
+.emotion-system-settings *,
+.emotion-system-floating *,
+.emotion-system-floating *::before,
+.emotion-system-floating *::after {
+    box-sizing: border-box;
+}
+
+.emotion-system-settings button,
+.emotion-system-settings input,
+.emotion-system-settings select,
+.emotion-system-floating button,
+.emotion-system-floating input,
+.emotion-system-floating select,
+.emotion-system-floating textarea {
+    font: inherit;
 }
 
 .emotion-system-settings .inline-drawer-content {
@@ -15,25 +35,18 @@
     gap: 10px;
 }
 
-.emotion-system-settings * {
-    box-sizing: border-box;
-}
-
-.emotion-system-settings button,
-.emotion-system-settings input,
-.emotion-system-settings select {
-    font: inherit;
-}
-
 .emotion-system-version,
 .emotion-system-eyebrow,
-.emotion-system-card-heading > span,
-.emotion-system-card-heading > div > span,
-.emotion-system-panel-heading p,
+.emotion-system-section-index,
 .emotion-system-card-note,
 .emotion-system-scale,
 .emotion-system-emotion-cause,
-.emotion-system-event-meta {
+.emotion-system-event-meta,
+.emotion-system-page-heading p,
+.emotion-system-panel-heading p,
+.emotion-system-card-heading > span,
+.emotion-system-card-heading > div > span,
+.emotion-system-section-heading p {
     color: var(--es-muted);
 }
 
@@ -42,138 +55,477 @@
     font-weight: normal;
 }
 
-.emotion-system-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-    padding: 4px;
-    border: 1px solid var(--es-border);
-    border-radius: 8px;
-    background: var(--es-panel);
-}
-
-.emotion-system-tab {
-    padding: 8px 12px;
-    border: 0;
-    border-radius: 6px;
-    color: inherit;
-    background: transparent;
-    cursor: pointer;
-}
-
-.emotion-system-tab.is-active {
-    background: var(--es-accent);
-    color: var(--SmartThemeWhiteColor, #fff);
-}
-
-.emotion-system-page {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.emotion-system-page[hidden],
-.emotion-system-settings [hidden] {
-    display: none !important;
+.emotion-system-card-note,
+.emotion-system-warning {
+    margin: 0;
+    color: var(--es-muted);
+    font-size: 0.8em;
+    line-height: 1.6;
 }
 
 .emotion-system-status,
 .emotion-system-api-status {
     min-height: 1.5em;
-    font-size: 0.88em;
-    line-height: 1.45;
-    color: var(--es-muted);
+    font-size: 0.86em;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
 }
 
 .emotion-system-status {
-    padding: 7px 10px;
+    padding: 8px 11px;
+    border: 1px solid var(--es-border);
     border-left: 3px solid var(--es-accent);
+    border-radius: 7px;
     background: var(--es-panel);
+    color: var(--es-muted);
+}
+
+.emotion-system-api-status {
+    color: var(--es-muted);
+}
+
+.emotion-system-api-status:empty {
+    min-height: 0;
 }
 
 .emotion-system-api-status.is-error {
-    color: var(--crimson, #d87e8f);
+    color: var(--es-danger);
 }
 
 .emotion-system-api-status.is-success {
     color: var(--es-positive);
 }
 
-.emotion-system-panel-heading,
-.emotion-system-character-heading,
-.emotion-system-card-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.emotion-system-panel-heading h3,
-.emotion-system-character-heading h3,
-.emotion-system-card h4 {
-    margin: 0;
-}
-
-.emotion-system-panel-heading p {
-    margin: 4px 0 0;
-    font-size: 0.88em;
-}
-
-.emotion-system-eyebrow {
-    display: block;
-    margin-bottom: 2px;
-    font-size: 0.75em;
-    letter-spacing: 0.08em;
-}
-
+.emotion-system-buttons,
 .emotion-system-inline-buttons {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
 }
 
-.emotion-system-inline-buttons .menu_button {
+.emotion-system-buttons .menu_button {
+    flex: 1 1 42%;
+}
+
+.emotion-system-settings .emotion-system-buttons .menu_button {
+    width: 100%;
+    flex-basis: 100%;
+}
+
+/* Floating shell: navigation stays visible while the active page scrolls. */
+.emotion-system-floating {
+    position: fixed;
+    z-index: 20000;
+    top: 64px;
+    right: 24px;
+    display: flex;
+    flex-direction: column;
+    width: min(880px, calc(100vw - 32px));
+    min-width: min(320px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
+    height: min(82vh, 900px);
+    height: min(82dvh, 900px);
+    min-height: 320px;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: hidden;
+    resize: both;
+    border: 1px solid var(--es-border);
+    border-radius: 14px;
+    background: var(--SmartThemeBlurTintColor, var(--SmartThemeBodyColor, #202027));
+    box-shadow: 0 20px 70px rgb(0 0 0 / 45%);
+    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
+    font-family: var(--mainFontFamily, "Noto Sans SC"), "Microsoft YaHei", system-ui, sans-serif;
+    isolation: isolate;
+}
+
+.emotion-system-floating[hidden],
+.emotion-system-floating [hidden],
+.emotion-system-page[hidden],
+.emotion-system-settings [hidden] {
+    display: none !important;
+}
+
+.emotion-system-floating-header {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 64px;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--es-border);
+    background: rgb(0 0 0 / 20%);
+    cursor: move;
+    touch-action: none;
+    user-select: none;
+}
+
+.emotion-system-title-group {
+    min-width: 0;
+}
+
+.emotion-system-floating-header h2 {
     margin: 0;
+    font-size: 1.08em;
+    line-height: 1.3;
+}
+
+.emotion-system-eyebrow {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 0.72em;
+    line-height: 1.35;
+    letter-spacing: 0.07em;
+}
+
+.emotion-system-icon-button {
+    display: grid;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 1.35em;
+    line-height: 1;
+}
+
+.emotion-system-icon-button:hover {
+    border-color: var(--es-negative);
+    color: var(--es-negative);
+}
+
+.emotion-system-floating-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 11px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 13px;
+}
+
+.emotion-system-tabs {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    padding: 4px;
+    border: 1px solid var(--es-border);
+    border-radius: 10px;
+    background: var(--es-panel);
+}
+
+.emotion-system-tab {
+    display: flex;
+    min-width: 0;
+    min-height: 46px;
+    padding: 6px 8px;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 1px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    line-height: 1.3;
+}
+
+.emotion-system-tab > span {
+    font-weight: 650;
+}
+
+.emotion-system-tab > small {
+    color: var(--es-muted);
+    font-size: 0.7em;
     white-space: nowrap;
 }
 
-.emotion-system-character-tabs {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    padding-bottom: 3px;
+.emotion-system-tab:hover {
+    border-color: var(--es-border);
+    background: rgb(127 127 127 / 8%);
 }
 
-.emotion-system-character-tab {
+.emotion-system-tab.is-active {
+    border-color: transparent;
+    background: var(--es-accent);
+    color: var(--SmartThemeWhiteColor, #fff);
+}
+
+.emotion-system-tab.is-active > small {
+    color: inherit;
+    opacity: 0.82;
+}
+
+.emotion-system-floating-body > .emotion-system-status {
+    flex: 0 0 auto;
+}
+
+.emotion-system-page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 1px 4px 12px 1px;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.emotion-system-page-heading,
+.emotion-system-panel-heading,
+.emotion-system-card-heading,
+.emotion-system-character-heading,
+.emotion-system-character-hero,
+.emotion-system-section-label {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-width: max-content;
-    padding: 7px 10px;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.emotion-system-page-heading {
+    align-items: flex-start;
+    padding: 3px 2px 0;
+}
+
+.emotion-system-page-heading > div,
+.emotion-system-card-heading > div,
+.emotion-system-section-heading {
+    min-width: 0;
+}
+
+.emotion-system-page-heading h3,
+.emotion-system-panel-heading h3,
+.emotion-system-character-hero h3,
+.emotion-system-section-heading h4,
+.emotion-system-section-label h4,
+.emotion-system-card h4 {
+    margin: 0;
+    line-height: 1.35;
+}
+
+.emotion-system-page-heading h3 {
+    margin-top: 2px;
+    font-size: 1.12em;
+}
+
+.emotion-system-page-heading p,
+.emotion-system-panel-heading p,
+.emotion-system-section-heading p {
+    margin: 4px 0 0;
+    font-size: 0.82em;
+    line-height: 1.55;
+}
+
+.emotion-system-section-index {
+    display: block;
+    font-size: 0.68em;
+    font-weight: 650;
+    line-height: 1.4;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.emotion-system-inline-buttons .menu_button,
+.emotion-system-buttons .menu_button,
+.emotion-system-page-heading > .menu_button {
+    margin: 0;
+}
+
+.emotion-system-floating .menu_button,
+.emotion-system-settings .menu_button {
+    min-height: 34px;
+    padding: 6px 11px;
     border: 1px solid var(--es-border);
-    border-radius: 999px;
+    border-radius: 7px;
+    background: rgb(127 127 127 / 7%);
     color: inherit;
-    background: var(--es-panel);
     cursor: pointer;
+    line-height: 1.35;
+    text-align: center;
 }
 
-.emotion-system-character-tab.is-active {
+.emotion-system-floating .menu_button:hover:not(:disabled),
+.emotion-system-settings .menu_button:hover:not(:disabled) {
     border-color: var(--es-accent);
-    box-shadow: inset 0 0 0 1px var(--es-accent);
+    background: rgb(127 127 127 / 13%);
 }
 
-.emotion-system-character-tab small {
+.emotion-system-floating .menu_button.is-primary,
+.emotion-system-settings .menu_button.is-primary {
+    border-color: var(--es-accent);
+    background: var(--es-accent);
+    color: var(--SmartThemeWhiteColor, #fff);
+}
+
+.emotion-system-floating button:disabled,
+.emotion-system-floating input:disabled,
+.emotion-system-floating select:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+.emotion-system-floating .danger_button,
+.emotion-system-settings .danger_button {
+    border-color: color-mix(in srgb, var(--es-danger) 50%, transparent);
+    color: var(--es-danger);
+}
+
+.emotion-system-danger-zone {
+    border-color: color-mix(in srgb, var(--es-danger) 32%, var(--es-border));
+}
+
+.emotion-system-floating :is(button, input, select, textarea, summary, a):focus-visible,
+.emotion-system-settings :is(button, input, select, textarea, summary, a):focus-visible {
+    outline: 2px solid var(--es-accent);
+    outline-offset: 2px;
+}
+
+/* Shared cards and form sections. */
+.emotion-system-card {
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--es-border);
+    border-radius: 10px;
+    background: var(--es-panel);
+}
+
+.emotion-system-floating .emotion-system-card {
+    background: rgb(0 0 0 / 13%);
+}
+
+.emotion-system-card-heading {
+    align-items: flex-start;
+    margin-bottom: 12px;
+}
+
+.emotion-system-card-heading h4 {
+    margin-top: 1px;
+}
+
+.emotion-system-card-heading > span,
+.emotion-system-card-heading > div > span {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.77em;
+    line-height: 1.45;
+}
+
+.emotion-system-config-section {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+
+.emotion-system-config-section > .emotion-system-card-heading {
+    margin-bottom: 0;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--es-border);
+}
+
+.emotion-system-section-heading {
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--es-border);
+}
+
+.emotion-system-section-label {
+    margin: 1px 2px -3px;
+}
+
+.emotion-system-section-label > span {
     color: var(--es-muted);
+    font-size: 0.75em;
+    text-align: right;
+}
+
+.emotion-system-character-content {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.emotion-system-character-hero {
+    padding: 3px 2px 0;
+}
+
+.emotion-system-character-hero h3 {
+    font-size: 1.18em;
 }
 
 .emotion-system-empty {
+    grid-column: 1 / -1;
     padding: 22px 14px;
     border: 1px dashed var(--es-border);
     border-radius: 8px;
     color: var(--es-muted);
     line-height: 1.6;
     text-align: center;
+    overflow-wrap: anywhere;
+}
+
+/* Character selection and saved state. */
+.emotion-system-character-tabs {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 7px;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 2px 2px 5px;
+    scrollbar-width: thin;
+}
+
+.emotion-system-character-tab {
+    display: flex;
+    flex: 0 0 auto;
+    min-width: 142px;
+    max-width: 240px;
+    padding: 8px 10px;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+    border: 1px solid var(--es-border);
+    border-radius: 9px;
+    color: inherit;
+    background: var(--es-panel);
+    cursor: pointer;
+    text-align: left;
+}
+
+.emotion-system-character-tab > span:first-child {
+    max-width: 100%;
+    overflow: hidden;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.emotion-system-character-tab small {
+    color: var(--es-muted);
+    font-size: 0.72em;
+}
+
+.emotion-system-character-tab .emotion-system-badge {
+    align-self: flex-start;
+}
+
+.emotion-system-character-tab.is-active {
+    border-color: var(--es-accent);
+    box-shadow: inset 0 0 0 1px var(--es-accent);
+    background: color-mix(in srgb, var(--es-accent) 10%, transparent);
 }
 
 .emotion-system-badges {
@@ -186,11 +538,15 @@
 .emotion-system-badge {
     display: inline-flex;
     align-items: center;
+    min-height: 21px;
     padding: 2px 7px;
     border: 1px solid var(--es-border);
     border-radius: 999px;
     color: var(--es-muted);
-    font-size: 0.75em;
+    font-size: 0.71em;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
 }
 
 .emotion-system-badge.is-critical {
@@ -205,34 +561,12 @@
 
 .emotion-system-instant-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-}
-
-.emotion-system-card {
-    padding: 12px;
-    border: 1px solid var(--es-border);
-    border-radius: 8px;
-    background: var(--es-panel);
-}
-
-.emotion-system-card-heading {
-    margin-bottom: 10px;
-}
-
-.emotion-system-card-heading > span,
-.emotion-system-card-heading > div > span {
-    font-size: 0.8em;
-}
-
-.emotion-system-card-note {
-    margin: 10px 0 0;
-    font-size: 0.78em;
-    line-height: 1.5;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
 }
 
 .emotion-system-meter + .emotion-system-meter {
-    margin-top: 10px;
+    margin-top: 11px;
 }
 
 .emotion-system-meter-heading {
@@ -240,13 +574,13 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 4px;
-    font-size: 0.86em;
+    margin-bottom: 5px;
+    font-size: 0.84em;
 }
 
 .emotion-system-meter-value {
-    font-variant-numeric: tabular-nums;
     color: var(--es-muted);
+    font-variant-numeric: tabular-nums;
 }
 
 .emotion-system-meter-track {
@@ -254,7 +588,7 @@
     height: 6px;
     overflow: hidden;
     border-radius: 999px;
-    background: rgb(127 127 127 / 18%);
+    background: rgb(127 127 127 / 20%);
 }
 
 .emotion-system-meter-track.is-pad {
@@ -292,24 +626,35 @@
     background: var(--es-relation);
 }
 
-.emotion-system-emotion-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-height: 520px;
-    overflow-y: auto;
-    padding-right: 3px;
+.emotion-system-scale {
+    margin: -4px 0 10px;
+    font-size: 0.75em;
+    line-height: 1.55;
 }
 
-.emotion-system-scale {
-    margin: -3px 0 10px;
-    font-size: 0.75em;
-    line-height: 1.5;
+.emotion-system-filter,
+.emotion-system-card-heading select {
+    flex: 0 0 auto;
+    width: auto !important;
+    max-width: 150px;
+}
+
+.emotion-system-emotion-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 8px;
+    max-height: 540px;
+    overflow-y: auto;
+    padding-right: 3px;
+    scrollbar-width: thin;
 }
 
 .emotion-system-emotion-item {
-    padding: 9px 10px;
-    border-radius: 6px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid transparent;
+    border-radius: 7px;
     background: rgb(127 127 127 / 7%);
 }
 
@@ -318,6 +663,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 5px;
+    margin-bottom: 8px;
 }
 
 .emotion-system-emotion-title strong {
@@ -330,22 +676,74 @@
 
 .emotion-system-emotion-weight {
     color: var(--es-muted);
-    font-size: 0.8em;
+    font-size: 0.78em;
 }
 
 .emotion-system-emotion-cause {
-    margin: 6px 0 0;
-    font-size: 0.78em;
-    line-height: 1.5;
+    margin: 7px 0 0;
+    font-size: 0.77em;
+    line-height: 1.55;
     overflow-wrap: anywhere;
 }
 
-.emotion-system-filter,
-.emotion-system-card select {
-    max-width: 130px;
+/* Desires: three independent values and lifecycle, never a behavior command. */
+.emotion-system-desire-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+    align-items: start;
+    gap: 9px;
 }
 
-.emotion-system-events-card summary {
+.emotion-system-desire-item {
+    min-width: 0;
+    padding: 11px;
+    border: 1px solid var(--es-border);
+    border-left: 3px solid var(--es-relation);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 6%);
+}
+
+.emotion-system-desire-item.is-destructive {
+    border-left-color: var(--es-negative);
+}
+
+.emotion-system-desire-title {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.emotion-system-desire-title > strong {
+    min-width: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-desire-target {
+    margin: 7px 0 0;
+    color: var(--es-muted);
+    font-size: 0.79em;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-desire-meters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.emotion-system-desire-meters .emotion-system-meter + .emotion-system-meter {
+    margin-top: 0;
+}
+
+.emotion-system-events-card > summary,
+.emotion-system-profile-section > summary,
+.emotion-system-npc-create > summary,
+.emotion-system-prompt-card details > summary,
+.emotion-system-world-copy summary {
     cursor: pointer;
     font-weight: 600;
 }
@@ -358,20 +756,27 @@
 }
 
 .emotion-system-event {
-    padding-top: 8px;
-    border-top: 1px solid var(--es-border);
+    padding: 9px 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 7px;
+    background: rgb(127 127 127 / 5%);
 }
 
 .emotion-system-event-meta {
-    margin-bottom: 5px;
-    font-size: 0.75em;
+    margin-bottom: 6px;
+    font-size: 0.74em;
 }
 
 .emotion-system-event-change {
     margin: 3px 0;
-    font-size: 0.82em;
-    line-height: 1.5;
+    font-size: 0.81em;
+    line-height: 1.55;
     overflow-wrap: anywhere;
+}
+
+.emotion-system-event-change.is-desire {
+    padding-left: 8px;
+    border-left: 2px solid var(--es-relation);
 }
 
 .emotion-system-event-change small {
@@ -379,202 +784,160 @@
     color: var(--es-muted);
 }
 
-.emotion-system-config-section {
-    display: flex;
-    flex-direction: column;
+/* Unified character roster. */
+.emotion-system-roster-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(170px, 0.45fr);
     gap: 9px;
 }
 
-.emotion-system-form-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-}
-
-.emotion-system-config-section label:not(.checkbox_label),
-.emotion-system-api-fields label:not(.checkbox_label) {
+.emotion-system-roster-list,
+.emotion-system-world-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    color: var(--es-muted);
-    font-size: 0.84em;
+    gap: 7px;
 }
 
-.emotion-system-settings input[type='number'],
-.emotion-system-settings input[type='text'],
-.emotion-system-settings input[type='url'],
-.emotion-system-settings input[type='password'] {
-    width: 100%;
+.emotion-system-roster-row {
+    display: grid;
+    grid-template-columns: minmax(145px, 1.2fr) minmax(145px, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 5%);
+}
+
+.emotion-system-roster-identity {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.emotion-system-roster-identity strong,
+.emotion-system-roster-identity small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.emotion-system-roster-identity strong {
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-roster-identity small,
+.emotion-system-roster-values {
+    color: var(--es-muted);
+    font-size: 0.75em;
+    line-height: 1.5;
+}
+
+.emotion-system-roster-values {
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-tracking-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.emotion-system-tracking-toggle input {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+.emotion-system-world-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 5%);
+}
+
+.emotion-system-world-copy {
     min-width: 0;
 }
 
-.emotion-system-api-fields {
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-    padding-top: 4px;
+.emotion-system-world-copy > strong,
+.emotion-system-world-copy > small {
+    display: block;
+    overflow-wrap: anywhere;
 }
 
-.emotion-system-warning {
+.emotion-system-world-copy > small {
+    margin-top: 3px;
     color: var(--es-muted);
+    font-size: 0.74em;
+}
+
+.emotion-system-world-copy details {
+    margin-top: 7px;
     font-size: 0.8em;
-    line-height: 1.55;
 }
 
-.emotion-system-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.emotion-system-buttons .menu_button {
-    flex: 1 1 42%;
-    margin: 0;
-}
-
-.emotion-system-buttons .danger_button {
-    color: var(--crimson, #c85a5a);
-}
-
-.emotion-system-state {
-    max-height: 420px;
-    overflow: auto;
-    margin: 4px 0 0;
-    padding: 10px;
-    border-radius: 6px;
-    background: rgb(0 0 0 / 20%);
-    font-size: 0.78em;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-@media (max-width: 700px) {
-    .emotion-system-instant-grid,
-    .emotion-system-form-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .emotion-system-panel-heading {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    .emotion-system-inline-buttons {
-        width: 100%;
-    }
-
-    .emotion-system-inline-buttons .menu_button {
-        flex: 1;
-    }
-}
-
-/* Independent draggable panel */
-.emotion-system-floating {
-    --es-border: var(--SmartThemeBorderColor, rgb(255 255 255 / 12%));
-    --es-muted: var(--SmartThemeQuoteColor, rgb(255 255 255 / 62%));
-    --es-panel: var(--black30a, rgb(0 0 0 / 18%));
-    --es-accent: var(--SmartThemeCheckboxColor, #9b8cff);
-    --es-positive: #68b99a;
-    --es-relation: #d5aa68;
-    --es-negative: #d87e8f;
-    position: fixed;
-    z-index: 20000;
-    top: 72px;
-    right: 24px;
-    display: flex;
-    flex-direction: column;
-    width: min(780px, calc(100vw - 32px));
-    min-width: min(320px, calc(100vw - 16px));
-    max-width: calc(100vw - 16px);
-    height: min(82vh, 880px);
-    min-height: 320px;
-    max-height: calc(100vh - 16px);
-    overflow: hidden;
-    resize: both;
-    border: 1px solid var(--es-border);
-    border-radius: 12px;
-    background: var(--SmartThemeBlurTintColor, var(--SmartThemeBodyColor, #202027));
-    box-shadow: 0 18px 60px rgb(0 0 0 / 45%);
-    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
-    font-family: var(--mainFontFamily, sans-serif);
-    isolation: isolate;
-}
-
-.emotion-system-floating[hidden],
-.emotion-system-floating [hidden] {
-    display: none !important;
-}
-
-.emotion-system-floating *,
-.emotion-system-floating *::before,
-.emotion-system-floating *::after {
-    box-sizing: border-box;
-}
-
-.emotion-system-floating button,
-.emotion-system-floating input,
-.emotion-system-floating select,
-.emotion-system-floating textarea {
-    font: inherit;
-}
-
-.emotion-system-floating-header {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--es-border);
-    background: rgb(0 0 0 / 22%);
-    cursor: move;
-    touch-action: none;
-    user-select: none;
-}
-
-.emotion-system-floating-header h2 {
-    margin: 0;
-    font-size: 1.05em;
-}
-
-.emotion-system-floating-header .emotion-system-eyebrow {
-    margin-bottom: 3px;
-}
-
-.emotion-system-icon-button {
-    display: grid;
-    flex: 0 0 32px;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    place-items: center;
-    border: 1px solid var(--es-border);
-    border-radius: 7px;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    font-size: 1.4em;
-    line-height: 1;
-}
-
-.emotion-system-icon-button:hover {
-    border-color: var(--es-negative);
-    color: var(--es-negative);
-}
-
-.emotion-system-floating-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 10px;
-    min-height: 0;
+.emotion-system-world-copy details p {
+    max-height: 180px;
     overflow-y: auto;
-    padding: 12px;
-    overscroll-behavior: contain;
+    margin: 7px 0 0;
+    color: var(--es-muted);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
-.emotion-system-floating .emotion-system-card {
-    background: rgb(0 0 0 / 14%);
+.emotion-system-npc-create > label {
+    display: flex;
+    margin-top: 11px;
+    flex-direction: column;
+    gap: 5px;
+    color: var(--es-muted);
+    font-size: 0.83em;
+}
+
+.emotion-system-npc-create .emotion-system-inline-buttons,
+.emotion-system-npc-create .emotion-system-api-status {
+    margin-top: 10px;
+}
+
+/* Form controls and API profiles. */
+.emotion-system-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.emotion-system-config-section > label:not(.checkbox_label):not(.emotion-system-tracking-toggle),
+.emotion-system-form-grid > label,
+.emotion-system-api-fields > label:not(.checkbox_label),
+.emotion-system-roster-tools > label,
+.emotion-system-model-tools > label,
+.emotion-system-profile-toolbar > label {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 5px;
+    color: var(--es-muted);
+    font-size: 0.82em;
+    line-height: 1.45;
+}
+
+.emotion-system-form-grid label > small,
+.emotion-system-config-section label > small {
+    color: var(--es-muted);
+    font-size: 0.88em;
+    line-height: 1.45;
 }
 
 .emotion-system-floating textarea,
@@ -583,56 +946,108 @@
 .emotion-system-floating input[type='url'],
 .emotion-system-floating input[type='password'],
 .emotion-system-floating input[type='search'],
-.emotion-system-floating select {
+.emotion-system-floating select,
+.emotion-system-settings input[type='text'],
+.emotion-system-settings input[type='number'],
+.emotion-system-settings select {
     width: 100%;
     min-width: 0;
-    margin-top: 5px;
-    padding: 8px;
+    min-height: 36px;
+    margin: 0;
+    padding: 7px 9px;
     border: 1px solid var(--es-border);
-    border-radius: 6px;
+    border-radius: 7px;
     background: rgb(0 0 0 / 16%);
-    color: inherit;
+    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
+    line-height: 1.4;
 }
 
 .emotion-system-floating textarea {
+    min-height: 88px;
     resize: vertical;
 }
 
-.emotion-system-config-section select {
-    max-width: none;
+.emotion-system-floating input::placeholder,
+.emotion-system-floating textarea::placeholder {
+    color: var(--es-muted);
+    opacity: 0.72;
+}
+
+.emotion-system-floating :is(input[type='checkbox'], input[type='radio']) {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--es-accent);
+}
+
+.emotion-system-floating .checkbox_label {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 4%);
+    cursor: pointer;
+}
+
+.emotion-system-floating .checkbox_label > input {
+    margin-top: 2px;
+}
+
+.emotion-system-floating .checkbox_label > span {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.emotion-system-floating .checkbox_label strong {
+    font-size: 0.86em;
+    font-weight: 600;
+}
+
+.emotion-system-floating .checkbox_label small {
+    color: var(--es-muted);
+    font-size: 0.76em;
+    line-height: 1.45;
+}
+
+.emotion-system-api-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    padding-top: 2px;
 }
 
 .emotion-system-profile-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
-    gap: 8px;
+    gap: 9px;
 }
 
 .emotion-system-profile-toolbar .emotion-system-inline-buttons {
     justify-content: flex-end;
-    padding-bottom: 1px;
 }
 
 .emotion-system-model-tools {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: end;
-    gap: 8px;
-}
-
-.emotion-system-model-tools > label {
-    flex: 1 1 auto;
+    gap: 9px;
 }
 
 .emotion-system-model-tools > .menu_button {
-    flex: 0 0 auto;
-    margin: 0 0 1px;
+    margin: 0;
 }
 
 .emotion-system-model-results {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
     max-height: 220px;
     overflow-y: auto;
 }
@@ -642,9 +1057,10 @@
 }
 
 .emotion-system-model-option {
+    min-height: 34px;
     padding: 7px 9px;
     border: 1px solid var(--es-border);
-    border-radius: 5px;
+    border-radius: 6px;
     background: rgb(0 0 0 / 12%);
     color: inherit;
     cursor: pointer;
@@ -652,144 +1068,543 @@
     text-align: left;
 }
 
-.emotion-system-model-option:hover,
-.emotion-system-model-option:focus-visible {
+.emotion-system-model-option:hover {
     border-color: var(--es-accent);
 }
 
-.emotion-system-floating .danger_button {
-    color: var(--crimson, #c85a5a);
+.emotion-system-warning {
+    padding: 9px 10px;
+    border-left: 2px solid var(--es-relation);
+    background: rgb(127 127 127 / 5%);
 }
 
-.emotion-system-npc-create > label {
-    display: block;
-    margin-top: 10px;
-    color: var(--es-muted);
-    font-size: 0.85em;
+/* Ordered extraction and exclusion rules. */
+.emotion-system-preprocess-rules {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
 }
 
-.emotion-system-npc-create .emotion-system-inline-buttons {
-    margin-top: 10px;
+.emotion-system-preprocess-rule {
+    display: grid;
+    grid-template-columns: auto 76px 86px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 9px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 5%);
 }
 
-.emotion-system-profile,
-.emotion-system-injection-text {
-    overflow: auto;
-    margin: 10px 0 0;
-    padding: 10px;
+.emotion-system-preprocess-rule.is-disabled {
+    opacity: 0.65;
+}
+
+.emotion-system-preprocess-enabled {
+    justify-self: center;
+}
+
+.emotion-system-preprocess-pattern {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace !important;
+    font-size: 0.79em !important;
+}
+
+.emotion-system-preprocess-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.emotion-system-preprocess-actions button {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    place-items: center;
+    border: 1px solid var(--es-border);
     border-radius: 6px;
-    background: rgb(0 0 0 / 18%);
+    background: transparent;
     color: inherit;
-    font: 0.83em/1.55 var(--mainFontFamily, sans-serif);
+    cursor: pointer;
+}
+
+.emotion-system-preprocess-actions button:hover:not(:disabled) {
+    border-color: var(--es-accent);
+}
+
+.emotion-system-preprocess-preview {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--es-border);
+}
+
+.emotion-system-preprocess-preview > label {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.emotion-system-preprocess-preview textarea {
+    width: 100%;
+    margin-top: 0;
+}
+
+.emotion-system-preprocess-output {
+    min-height: 88px;
+    max-height: 280px;
+    max-width: 100%;
+    overflow: auto;
+    margin: 0;
+    padding: 11px;
+    border: 1px solid var(--es-border);
+    border-radius: 7px;
+    background: rgb(0 0 0 / 20%);
+    color: inherit;
+    font: 0.81em/1.6 var(--mainFontFamily, "Noto Sans SC"), "Microsoft YaHei", system-ui, sans-serif;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
 }
 
-.emotion-system-injection-text {
-    min-height: 150px;
-    max-height: 360px;
-    margin-top: 0;
-}
-
+/* Injection scope and the exact registered prompt. */
 .emotion-system-mode-picker {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
 }
 
-.emotion-system-mode-picker label,
-.emotion-system-injection-character {
+.emotion-system-mode-picker > label {
     display: flex;
-    align-items: center;
-    gap: 7px;
+    align-items: flex-start;
+    gap: 9px;
+    min-width: 0;
+    padding: 11px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 5%);
+    color: inherit;
     cursor: pointer;
+}
+
+.emotion-system-mode-picker > label:has(input:checked) {
+    border-color: var(--es-accent);
+    background: color-mix(in srgb, var(--es-accent) 9%, transparent);
+}
+
+.emotion-system-mode-picker > label > input {
+    margin-top: 2px;
+}
+
+.emotion-system-mode-picker > label > span {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.emotion-system-mode-picker strong {
+    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor, #eee));
+    font-size: 0.9em;
+}
+
+.emotion-system-mode-picker small {
+    color: var(--es-muted);
+    font-size: 0.77em;
+    line-height: 1.5;
 }
 
 .emotion-system-injection-characters {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 6px;
-    max-height: 220px;
+    grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+    gap: 7px;
+    max-height: 230px;
     overflow-y: auto;
+    padding: 1px;
 }
 
 .emotion-system-injection-character {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     min-width: 0;
-    padding: 7px 8px;
+    min-height: 40px;
+    padding: 7px 9px;
     border: 1px solid var(--es-border);
-    border-radius: 6px;
+    border-radius: 7px;
+    color: inherit;
+    cursor: pointer;
 }
 
-.emotion-system-injection-character span {
+.emotion-system-injection-character > span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .emotion-system-injection-character small {
+    flex: 0 0 auto;
     margin-left: auto;
     color: var(--es-muted);
-    font-size: 0.72em;
+    font-size: 0.7em;
     white-space: nowrap;
 }
 
 .emotion-system-injection-character:has(input:disabled) {
     cursor: default;
-    opacity: 0.78;
+    opacity: 0.75;
+}
+
+.emotion-system-profile,
+.emotion-system-injection-text,
+.emotion-system-state {
+    max-width: 100%;
+    overflow: auto;
+    margin: 10px 0 0;
+    padding: 11px;
+    border: 1px solid var(--es-border);
+    border-radius: 7px;
+    background: rgb(0 0 0 / 20%);
+    color: inherit;
+    font: 0.81em/1.6 var(--mainFontFamily, "Noto Sans SC"), "Microsoft YaHei", system-ui, sans-serif;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.emotion-system-profile {
+    max-height: 280px;
+}
+
+.emotion-system-injection-text {
+    min-height: 160px;
+    max-height: 380px;
+    margin-top: 0;
+}
+
+.emotion-system-prompt-card > details {
+    font-size: 0.85em;
 }
 
 .emotion-system-injection-details {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
     margin-top: 10px;
 }
 
 .emotion-system-injection-detail {
-    padding: 7px 0;
-    border-top: 1px solid var(--es-border);
+    padding: 9px 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 7px;
+    background: rgb(127 127 127 / 5%);
 }
 
 .emotion-system-injection-detail strong,
 .emotion-system-injection-detail small {
     display: block;
     margin: 2px 0;
+    overflow-wrap: anywhere;
 }
 
 .emotion-system-injection-detail small {
     color: var(--es-muted);
-    line-height: 1.45;
+    line-height: 1.5;
+}
+
+.emotion-system-state {
+    max-height: 420px;
+    margin-top: 0;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 0.76em;
+    word-break: break-word;
+}
+
+.emotion-system-backup-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.emotion-system-backup-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: rgb(127 127 127 / 5%);
+}
+
+.emotion-system-backup-copy {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.emotion-system-backup-copy strong,
+.emotion-system-backup-copy small {
+    overflow-wrap: anywhere;
+}
+
+.emotion-system-backup-copy small {
+    color: var(--es-muted);
+    font-size: 0.75em;
+    line-height: 1.5;
 }
 
 #emotion-system-wand-button {
     cursor: pointer;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 760px) {
     .emotion-system-floating {
-        top: 8px;
-        right: 8px;
-        width: calc(100vw - 16px);
-        height: calc(100vh - 16px);
+        top: 8px !important;
+        right: 8px !important;
+        bottom: 8px !important;
+        left: 8px !important;
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        height: auto;
+        min-height: 0;
+        max-height: none;
         resize: none;
+        border-radius: 11px;
+    }
+
+    .emotion-system-floating-header {
+        min-height: 58px;
+        padding: 9px 11px;
     }
 
     .emotion-system-floating-body {
+        gap: 9px;
         padding: 9px;
     }
 
-    .emotion-system-injection-characters,
+    .emotion-system-page {
+        gap: 10px;
+        padding-right: 2px;
+        scrollbar-gutter: auto;
+    }
+
+    .emotion-system-page-heading,
+    .emotion-system-character-hero {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 9px;
+    }
+
+    .emotion-system-page-heading > .emotion-system-inline-buttons,
+    .emotion-system-page-heading > .menu_button {
+        width: 100%;
+    }
+
+    .emotion-system-page-heading > .emotion-system-inline-buttons .menu_button {
+        flex: 1 1 0;
+    }
+
+    .emotion-system-instant-grid,
+    .emotion-system-form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .emotion-system-emotion-list {
+        grid-template-columns: 1fr;
+        max-height: none;
+        overflow: visible;
+        padding-right: 0;
+    }
+
+    .emotion-system-card {
+        padding: 12px;
+    }
+
+    .emotion-system-roster-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .emotion-system-roster-identity,
+    .emotion-system-roster-values {
+        min-width: 0;
+    }
+
+    .emotion-system-tracking-toggle {
+        min-height: 40px;
+    }
+
+    .emotion-system-roster-row > .menu_button {
+        width: 100%;
+        min-height: 40px;
+    }
+
     .emotion-system-profile-toolbar {
         grid-template-columns: 1fr;
     }
 
+    .emotion-system-profile-toolbar .emotion-system-inline-buttons {
+        justify-content: flex-start;
+    }
+
+    .emotion-system-profile-toolbar .emotion-system-inline-buttons .menu_button {
+        flex: 1 1 auto;
+        min-height: 40px;
+    }
+
     .emotion-system-model-tools {
-        align-items: stretch;
+        grid-template-columns: 1fr;
+    }
+
+    .emotion-system-model-tools > .menu_button {
+        width: 100%;
+        min-height: 40px;
+    }
+
+    .emotion-system-preprocess-rule {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+
+    .emotion-system-preprocess-enabled {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .emotion-system-preprocess-mode {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .emotion-system-preprocess-format {
+        grid-column: 2;
+        grid-row: 2;
+    }
+
+    .emotion-system-preprocess-pattern {
+        grid-column: 1 / -1;
+        grid-row: 3;
+    }
+
+    .emotion-system-preprocess-actions {
+        grid-column: 3;
+        grid-row: 1 / span 2;
+        align-self: center;
+    }
+
+    .emotion-system-preprocess-actions button {
+        width: 34px;
+        height: 36px;
+    }
+
+    .emotion-system-floating .menu_button,
+    .emotion-system-floating select,
+    .emotion-system-floating input[type='text'],
+    .emotion-system-floating input[type='number'],
+    .emotion-system-floating input[type='url'],
+    .emotion-system-floating input[type='password'],
+    .emotion-system-floating input[type='search'] {
+        min-height: 40px;
+    }
+}
+
+@media (max-width: 480px) {
+    .emotion-system-tab {
+        min-height: 43px;
+        padding: 5px 3px;
+    }
+
+    .emotion-system-tab > small {
+        font-size: 0.64em;
+    }
+
+    .emotion-system-floating-body > .emotion-system-status {
+        padding: 7px 9px;
+        font-size: 0.79em;
+    }
+
+    .emotion-system-character-tab {
+        min-width: 132px;
+    }
+
+    .emotion-system-card-heading {
+        gap: 8px;
+    }
+
+    .emotion-system-card-heading select {
+        max-width: 132px;
+    }
+
+    .emotion-system-section-label {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    .emotion-system-section-label > span {
+        text-align: left;
+    }
+
+    .emotion-system-desire-title {
         flex-direction: column;
     }
 
-    .emotion-system-profile-toolbar .emotion-system-inline-buttons {
+    .emotion-system-desire-title .emotion-system-badges {
         justify-content: flex-start;
+    }
+
+    .emotion-system-desire-meters {
+        gap: 7px;
+    }
+
+    .emotion-system-desire-meters .emotion-system-meter-heading {
+        font-size: 0.77em;
+    }
+
+    .emotion-system-roster-tools,
+    .emotion-system-mode-picker {
+        grid-template-columns: 1fr;
+    }
+
+    .emotion-system-roster-identity strong {
+        font-size: 0.91em;
+    }
+
+    .emotion-system-roster-identity small,
+    .emotion-system-roster-values {
+        font-size: 0.69em;
+    }
+
+    .emotion-system-roster-row {
+        padding: 9px;
+    }
+
+    .emotion-system-world-entry {
+        grid-template-columns: 1fr;
+    }
+
+    .emotion-system-world-entry > .menu_button {
+        width: 100%;
+    }
+
+    .emotion-system-injection-character small {
+        font-size: 0.65em;
+    }
+
+    .emotion-system-buttons .menu_button {
+        flex-basis: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .emotion-system-floating *,
+    .emotion-system-settings * {
+        scroll-behavior: auto !important;
+        transition: none !important;
     }
 }

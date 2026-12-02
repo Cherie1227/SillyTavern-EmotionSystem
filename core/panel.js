@@ -1,6 +1,7 @@
 import { EMOTION_DEFINITIONS } from './constants.js';
 import { emotionWeight } from './injection.js';
 import { ensureChatState, round } from './state.js';
+import { DESIRE_LABELS } from './desire.js';
 
 const PAD_LABELS = Object.freeze({ P: '愉悦度', A: '唤醒度', D: '掌控感' });
 
@@ -9,12 +10,17 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
     const characters = Object.values(state.characters)
         .map((character) => {
             const storedEmotions = Object.values(character.emotions);
+            const activeDesires = Object.values(character.desires).filter((desire) => desire.status === 'active');
             return {
                 characterId: character.characterId,
                 characterName: character.characterName,
                 characterKind: character.characterKind,
+                profileSource: character.profileSource,
+                trackingEnabled: character.trackingEnabled,
                 activeCount: storedEmotions.filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length,
-                peak: Math.max(0, ...storedEmotions.map((emotion) => emotion.value)),
+                desireCount: activeDesires.length,
+                peak: Math.max(0, ...storedEmotions.map((emotion) => emotion.value),
+                    ...activeDesires.flatMap((desire) => [desire.urgency, desire.frustration])),
                 pendingRelease: storedEmotions.some((emotion) => emotion.pendingRelease),
             };
         })
@@ -43,6 +49,27 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
         };
     }).filter((emotion) => showAll || emotion.value > 0 || emotion.pendingRelease)
         .sort((a, b) => Number(b.pendingRelease) - Number(a.pendingRelease) || b.value - a.value || a.catalogIndex - b.catalogIndex);
+    const desires = Object.values(character.desires).map((desire) => ({
+        id: desire.id,
+        label: desire.label,
+        target: desire.target,
+        rootId: desire.rootId,
+        polarity: desire.polarity,
+        polarityLabel: DESIRE_LABELS.polarity[desire.polarity],
+        direction: desire.direction,
+        directionLabel: DESIRE_LABELS.direction[desire.direction],
+        strength: round(desire.strength),
+        urgency: round(desire.urgency),
+        frustration: round(desire.frustration),
+        status: desire.status,
+        statusLabel: DESIRE_LABELS.status[desire.status],
+        successCriteria: desire.successCriteria,
+        cause: desire.cause,
+        lastChangedTurn: desire.lastChangedTurn,
+    })).sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active')
+        || Number(b.lastChangedTurn === character.lastChangedTurn) - Number(a.lastChangedTurn === character.lastChangedTurn)
+        || Math.max(b.urgency, b.frustration) - Math.max(a.urgency, a.frustration)
+        || b.strength - a.strength);
     const recentEvents = state.eventLog
         .filter((event) => event.characterId === selectedId)
         .slice(-8)
@@ -61,8 +88,20 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
                 cause: change.cause || '',
                 type: change.type || 'emotion',
             })) : [],
+            desireChanges: Array.isArray(event.desireChanges) ? event.desireChanges.map((change) => ({
+                desireId: change.desireId,
+                label: change.label || character.desires[change.desireId]?.label || change.desireId,
+                field: change.field,
+                fieldLabel: DESIRE_LABELS.field[change.field] || change.field,
+                before: change.field === 'status' ? DESIRE_LABELS.status[change.before] || '新建' : round(change.before || 0),
+                after: change.field === 'status' ? DESIRE_LABELS.status[change.after] || change.after : round(change.after || 0),
+                delta: change.field === 'status' ? null : round(change.delta || 0),
+                cause: change.cause || '',
+                eventTypes: Array.isArray(change.eventTypes) ? [...change.eventTypes] : [],
+            })) : [],
             emotionIds: Array.isArray(event.emotionIds) ? [...event.emotionIds] : [],
             releaseIds: Array.isArray(event.releaseIds) ? [...event.releaseIds] : [],
+            desireIds: Array.isArray(event.desireIds) ? [...event.desireIds] : [],
             stressDelta: event.stressDelta || 0,
             fatigueDelta: event.fatigueDelta || 0,
         }));
@@ -76,6 +115,7 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
             characterKind: character.characterKind,
             profile: character.profile,
             profileSource: character.profileSource,
+            trackingEnabled: character.trackingEnabled,
             lastChangedTurn: character.lastChangedTurn,
             pad: ['P', 'A', 'D'].map((axis) => ({
                 axis,
@@ -87,6 +127,8 @@ export function buildPanelModel(rawState, selectedCharacterId = '', options = {}
             energy: round(100 - character.fatigue),
             emotions,
             activeEmotionCount: emotions.filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length,
+            desires,
+            activeDesireCount: desires.filter((desire) => desire.status === 'active').length,
             recentEvents,
         },
     };

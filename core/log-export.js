@@ -24,9 +24,18 @@ function compactSettings(settings, activeProfile) {
         injectionEnabled: settings.injectionEnabled === true,
         trackNarrativeNpcs: settings.trackNarrativeNpcs === true,
         historyLength: settings.historyLength,
+        maxUpdatedCharacters: settings.maxUpdatedCharacters,
+        judgePreprocessRules: (Array.isArray(settings.judgePreprocessRules) ? settings.judgePreprocessRules : []).map((rule) => ({
+            id: String(rule?.id || ''),
+            mode: rule?.mode === 'extract' ? 'extract' : 'exclude',
+            format: rule?.format === 'tag' ? 'tag' : 'regex',
+            pattern: String(rule?.pattern || ''),
+            enabled: rule?.enabled !== false,
+        })),
         injectionDepth: settings.injectionDepth,
         maxInjectedCharacters: settings.maxInjectedCharacters,
         maxInjectedEmotions: settings.maxInjectedEmotions,
+        maxInjectedDesires: settings.maxInjectedDesires,
         maxInjectionChars: settings.maxInjectionChars,
         padHalfLifeMinutes: settings.padHalfLifeMinutes,
         aftershockMultiplier: settings.aftershockMultiplier,
@@ -41,9 +50,20 @@ function compactSettings(settings, activeProfile) {
     };
 }
 
+function appendInjection(lines, label, injection, missing) {
+    if (!injection) {
+        lines.push(`${label}：${missing}`);
+        return;
+    }
+    const text = String(injection.text || '');
+    lines.push(`${label}：${injection.enabled ? '已启用' : '已禁用（未发送，仅保存预览）'}｜${text.length} 字符`);
+    lines.push(text || '[空]');
+    if (injection.truncated) lines.push(`截断：完整 ${injection.fullLength} 字符`);
+}
+
 function textReport(data) {
     const lines = [
-        `长线情绪系统测试日志｜扩展 ${data.extensionVersion}`,
+        `长线情绪系统测试日志｜扩展 ${data.extensionVersion}｜日志格式 ${data.logFormatVersion}`,
         `导出时间：${data.exportedAt}`,
         `楼层数：${data.floors.length}`,
         `设置：${JSON.stringify(data.settings)}`,
@@ -54,18 +74,44 @@ function textReport(data) {
         lines.push(floor.message.text);
         if (!floor.settlements.length) lines.push('结算：本楼没有已保存的情绪事件。');
         for (const event of floor.settlements) {
-            lines.push(`结算：${event.characterName}｜现实结算 ${event.appliedAt}｜剧情推进 ${event.storyTimeAdvanceMinutes} 分钟`);
+            lines.push(`结算：${event.characterName}｜eventId ${event.eventId || '[旧记录未保存]'}｜现实结算 ${event.appliedAt}｜剧情推进 ${event.storyTimeAdvanceMinutes} 分钟`);
             for (const change of event.changes || []) {
-                lines.push(`  ${change.label} ${change.before} → ${change.after}（${change.delta > 0 ? '+' : ''}${change.delta}）｜${change.type}｜${change.cause || ''}`);
+                const appraisal = change.type === 'emotion' ? `｜S ${change.S ?? 0}／R ${change.R ?? 0}` : '';
+                lines.push(`  ${change.label} ${change.before} → ${change.after}（${change.delta > 0 ? '+' : ''}${change.delta}）｜${change.type}${appraisal}｜${change.cause || ''}`);
             }
-            if (!(event.changes || []).length) lines.push(`  压力 ${event.stressDelta || 0}｜疲劳 ${event.fatigueDelta || 0}｜无数值变化记录`);
+            for (const change of event.desireChanges || []) {
+                const delta = change.field === 'status' ? '' : `（${change.delta > 0 ? '+' : ''}${change.delta}）`;
+                lines.push(`  欲望｜${change.label}｜${change.field} ${change.before || '新建'} → ${change.after}${delta}｜${(change.eventTypes || []).join('／')}｜${change.cause || ''}`);
+            }
+            if (!(event.changes || []).length && !(event.desireChanges || []).length) {
+                const note = event.stressDelta || event.fatigueDelta ? '' : '｜无数值变化记录';
+                lines.push(`  压力 ${event.stressDelta || 0}｜疲劳 ${event.fatigueDelta || 0}${note}`);
+            }
         }
-        if (floor.injection) {
-            lines.push(`注入：${floor.injection.enabled ? '已启用' : '已禁用（仅预览）'}｜${floor.injection.text.length} 字符`);
-            lines.push(floor.injection.text || '[空]');
-            if (floor.injection.truncated) lines.push(`截断：完整 ${floor.injection.fullLength} 字符`);
+        appendInjection(
+            lines,
+            '生成前实际注入（本次生成命令阶段注册）',
+            floor.inputInjection,
+            '未捕获，或旧版本未保存；无法回溯。',
+        );
+        appendInjection(
+            lines,
+            '结算后下一楼预览（不是本楼生成前输入）',
+            floor.nextInjection,
+            '旧版本未保存；无法回溯。',
+        );
+        if (floor.judgeInput) {
+            const report = floor.judgeInput.filterReport || {};
+            const target = floor.judgeInput.targetMessage || {};
+            const targetText = String(target.text || '');
+            const contextCount = report.contextCount ?? floor.judgeInput.contextMessages?.length ?? 0;
+            lines.push(`判定读取（过滤后的最新目标正文）：原始 ${report.originalLength ?? '?'} → 过滤后 ${report.filteredLength ?? targetText.length} 字符｜上下文 ${contextCount} 条｜提取回退 ${report.fallback ? '是' : '否'}`);
+            for (const [index, rule] of (report.rules || []).entries()) {
+                lines.push(`  规则 ${index + 1}｜${rule.mode === 'extract' ? '提取' : '排除'}｜${rule.format === 'tag' ? '标签名' : '正则'}｜${rule.enabled ? '启用' : '停用'}｜命中 ${rule.matchCount || 0} 次｜${rule.pattern}`);
+            }
+            lines.push(targetText || '[空]');
         } else {
-            lines.push('注入：旧记录未保存本楼注入，无法回溯。');
+            lines.push('判定读取：旧版本未保存过滤后的目标正文；无法回溯。');
         }
         lines.push('');
     }
@@ -100,10 +146,12 @@ export function buildTestLog({
             text: String(message.mes),
         },
         settlements: cleanState.eventLog.filter((event) => turnMatches(event.turnId, index)),
-        injection: cleanState.injectionLog.find((entry) => turnMatches(entry.turnId, index)) || null,
+        inputInjection: cleanState.generationInjectionLog.find((entry) => turnMatches(entry.turnId, index)) || null,
+        nextInjection: cleanState.injectionLog.find((entry) => turnMatches(entry.turnId, index)) || null,
+        judgeInput: cleanState.judgeInputLog.find((entry) => turnMatches(entry.turnId, index)) || null,
     }));
     const data = {
-        logFormatVersion: 1,
+        logFormatVersion: 2,
         extensionVersion: String(extensionVersion || 'unknown'),
         exportedAt,
         settings: compactSettings(settings, activeApiProfile),

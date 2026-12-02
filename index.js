@@ -1,4 +1,5 @@
-import { DEFAULT_SETTINGS, STORAGE_KEY } from './core/constants.js';
+import { DEFAULT_SETTINGS, EXTENSION_VERSION, STORAGE_KEY } from './core/constants.js';
+import { addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
 import { clone, createCharacterState, createChatState, ensureChatState } from './core/state.js';
 import { applyAppraisal, restoreLatestSnapshot } from './core/update.js';
 import { EMOTION_APPRAISAL_SCHEMA, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
@@ -10,6 +11,8 @@ import { discoverCandidates } from './core/candidates.js';
 import { normalizeWorldInfoEntries, readUserPersona } from './core/profiles.js';
 import { ensureApiProfiles, getActiveApiProfile } from './core/api-profiles.js';
 import { buildTestLog } from './core/log-export.js';
+import { buildJudgeInput } from './core/judge-input.js';
+import { buildCharacterRoster, createWorldCharacter, synchronizeCharacterRoster } from './core/roster.js';
 
 const EXTENSION_FOLDER = 'SillyTavern-EmotionSystem';
 const PROMPT_ID = STORAGE_KEY;
@@ -19,6 +22,7 @@ let uiInitialized = false;
 let processing = false;
 let panelController;
 let activatedWorldInfoEntries = [];
+let pendingGenerationInjection = null;
 
 function notify(message, type = 'info') {
     globalThis.toastr?.[type]?.(message, '长线情绪系统');
@@ -43,16 +47,20 @@ function getSettings() {
 
 function getChatState() {
     if (!context.chatMetadata) return createChatState();
-    const current = context.chatMetadata[STORAGE_KEY];
-    const state = ensureChatState(current);
-    context.chatMetadata[STORAGE_KEY] = state;
-    return state;
+    // Reading or previewing must not replace the stored object. Keeping it detached
+    // also lets saveChatState capture the actual pre-write state as a backup.
+    return ensureChatState(context.chatMetadata[STORAGE_KEY]);
 }
 
-async function saveChatState(state) {
+async function saveChatState(state, { backupReason = 'before-save' } = {}) {
     if (!context.chatMetadata) throw new Error('当前没有可保存状态的聊天。');
-    context.chatMetadata[STORAGE_KEY] = state;
+    addRollingStateBackup(context.chatMetadata, context.chatMetadata[STORAGE_KEY], {
+        extensionVersion: EXTENSION_VERSION,
+        reason: backupReason,
+    });
+    context.chatMetadata[STORAGE_KEY] = ensureChatState(state);
     await context.saveMetadata();
+    panelController?.renderBackups?.();
 }
 
 function latestCharacterMessageIndex() {
@@ -65,7 +73,7 @@ function latestCharacterMessageIndex() {
 }
 
 function getCandidates() {
-    return discoverCandidates({
+    const cards = discoverCandidates({
         characters: context.characters,
         characterId: context.characterId,
         groups: context.groups,
@@ -73,17 +81,64 @@ function getCandidates() {
         chat: context.chat,
         historyLength: getSettings().historyLength,
     });
+    return buildCharacterRoster({
+        state: getChatState(),
+        candidates: cards,
+        userPersona: getUserPersona(),
+        worldInfoEntries: activatedWorldInfoEntries,
+    }).characters;
 }
 
-function recentMessages(limit) {
-    return (context.chat || [])
-        .filter((message) => String(message?.mes || '').trim() && !message?.is_system)
-        .slice(-limit)
-        .map((message) => ({
-            name: String(message.name || (message.is_user ? '用户' : '角色')),
-            isUser: Boolean(message.is_user),
-            text: String(message.mes),
-        }));
+function getRoster(state = getChatState()) {
+    return buildCharacterRoster({
+        state,
+        candidates: getCandidates(),
+        userPersona: getUserPersona(),
+        worldInfoEntries: activatedWorldInfoEntries,
+    });
+}
+
+async function syncCharacterRoster() {
+    const result = synchronizeCharacterRoster(getChatState(), {
+        candidates: getCandidates(),
+        userPersona: getUserPersona(),
+        worldInfoEntries: activatedWorldInfoEntries,
+    });
+    if (result.addedCharacterIds.length) await saveChatState(result.state);
+    panelController?.render();
+    return result.roster;
+}
+
+async function setCharacterTracking(characterId, enabled) {
+    const state = getChatState();
+    const character = state.characters[characterId];
+    if (!character) throw new Error('当前聊天还没有这名角色的状态，请先刷新角色来源。');
+    character.trackingEnabled = enabled === true;
+    state.revision += 1;
+    await saveChatState(state);
+    refreshInjection();
+}
+
+async function importWorldCharacter(entryId) {
+    const state = getChatState();
+    const character = createWorldCharacter(state, entryId, activatedWorldInfoEntries);
+    state.characters[character.characterId] = character;
+    state.revision += 1;
+    await saveChatState(state);
+    refreshInjection();
+    return character;
+}
+
+function injectionSnapshot(preview) {
+    return {
+        enabled: preview.enabled,
+        text: preview.text,
+        truncated: preview.truncated,
+        fullLength: preview.fullLength,
+        maxChars: preview.maxChars,
+        includedCharacters: clone(preview.includedCharacters || []),
+        excludedCharacters: clone(preview.excludedCharacters || []),
+    };
 }
 
 function getUserPersona() {
@@ -103,10 +158,13 @@ function excludedCharacterNames() {
 }
 
 function knownCharacters(state, candidates) {
-    return [
-        ...candidates.map((candidate) => ({ ...candidate, characterKind: 'card' })),
-        ...Object.values(state.characters).filter((character) => character.characterKind === 'npc'),
-    ];
+    const known = new Map();
+    for (const character of Object.values(state.characters)) known.set(character.characterId, character);
+    for (const candidate of candidates) {
+        const stored = state.characters[candidate.characterId];
+        known.set(candidate.characterId, { ...stored, ...candidate });
+    }
+    return [...known.values()].filter((character) => character.trackingEnabled !== false);
 }
 
 function promptStates(state, candidates) {
@@ -122,6 +180,7 @@ function promptStates(state, candidates) {
             stress: character.stress,
             fatigue: character.fatigue,
             emotions: character.emotions,
+            desires: character.desires,
             processedEvents: character.processedEvents.slice(-60),
         } : null];
     }));
@@ -141,6 +200,7 @@ function getInjectionPreview(rawState = getChatState()) {
     const plan = buildInjectionPlan(rawState, {
         maxCharacters: settings.maxInjectedCharacters,
         maxEmotions: settings.maxInjectedEmotions,
+        maxDesires: settings.maxInjectedDesires,
         maxChars: settings.maxInjectionChars,
         relevantCharacterIds: relevantCharacterIds(rawState, candidates),
         availableCharacters: candidates,
@@ -149,13 +209,14 @@ function getInjectionPreview(rawState = getChatState()) {
 }
 
 function refreshInjection() {
-    if (!context?.setExtensionPrompt) return;
+    if (!context?.setExtensionPrompt) return null;
     const settings = getSettings();
     const preview = getInjectionPreview();
     const position = context.extension_prompt_types?.IN_CHAT ?? 1;
     const role = context.extension_prompt_roles?.SYSTEM ?? 0;
     context.setExtensionPrompt(PROMPT_ID, preview.enabled ? preview.text : '', position, settings.injectionDepth, false, role);
     panelController?.renderInjectionPreview(preview);
+    return preview;
 }
 
 async function updateInjectionPreferences(preferences) {
@@ -239,10 +300,42 @@ function exportTestLog(recentCount, format) {
         settings,
         activeApiProfile: currentApiProfile(settings),
         injectionPreview: getInjectionPreview(),
-        extensionVersion: '0.1.3',
+        extensionVersion: EXTENSION_VERSION,
         recentCount,
         format,
     });
+}
+
+function exportStateBackup() {
+    return createBackupDownload(getChatState(), { extensionVersion: EXTENSION_VERSION });
+}
+
+function getStateBackups() {
+    return listStateBackups(context.chatMetadata).map(({ state, ...metadata }) => metadata);
+}
+
+async function importStateBackup(text) {
+    const imported = parseStateBackup(text);
+    const current = getChatState();
+    if ((Object.keys(current.characters).length || current.processedTurns.length)
+        && !globalThis.confirm('导入会替换当前聊天的情绪系统状态，但会先自动备份当前状态。确定继续吗？')) return { cancelled: true };
+    await saveChatState(imported, { backupReason: 'before-import' });
+    refreshInjection();
+    setStatus(`已导入 ${Object.keys(imported.characters).length} 名角色的状态；导入前状态已保留在自动备份中。`);
+    notify('聊天状态备份导入完成。', 'success');
+    return { characterCount: Object.keys(imported.characters).length };
+}
+
+async function restoreStateBackup(backupId) {
+    const backup = listStateBackups(context.chatMetadata).find((item) => item.id === backupId);
+    if (!backup) throw new Error('这份自动备份已不存在，请刷新备份列表。');
+    if (!globalThis.confirm(`恢复 ${backup.createdAt || '这份'} 的备份吗？当前状态会先另存为自动备份。`)) return { cancelled: true };
+    const restored = parseStateBackup(JSON.stringify({ format: 'sillytavern-emotion-system-state', formatVersion: 1, state: backup.state }));
+    await saveChatState(restored, { backupReason: 'before-restore' });
+    refreshInjection();
+    setStatus(`已恢复 ${Object.keys(restored.characters).length} 名角色的状态；恢复前状态仍可找回。`);
+    notify('已恢复所选聊天状态备份。', 'success');
+    return { characterCount: Object.keys(restored.characters).length };
 }
 
 async function analyzeLatestMessage(manual = false) {
@@ -274,16 +367,26 @@ async function analyzeLatestMessage(manual = false) {
     processing = true;
     setStatus(`正在判定 ${message.name || '角色'} 的最新正文……`);
     try {
-        const userPersona = getUserPersona();
+        const judgeInput = buildJudgeInput({
+            chat: context.chat,
+            targetMessageIndex: messageIndex,
+            historyLength: settings.historyLength,
+            preprocessRules: settings.judgePreprocessRules,
+        });
+        if (!judgeInput.targetMessage.text) {
+            throw new Error('最新正文经过预处理后为空，已取消判定。请检查提取／排除规则。');
+        }
         const prompt = buildJudgeMessages({
             turnId,
-            recentMessages: recentMessages(settings.historyLength),
+            targetMessage: judgeInput.targetMessage,
+            contextMessages: judgeInput.contextMessages,
             candidates,
             currentStates: promptStates(state, candidates),
             trackNarrativeNpcs: settings.trackNarrativeNpcs,
             excludedCharacterNames: excludedCharacterNames(),
-            maxNewNpcs: 4,
-            userPersona,
+            maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
+            maxUpdatedCharacters: settings.maxUpdatedCharacters,
+            userPersona: getUserPersona(),
             activatedWorldInfoEntries,
         });
         const raw = await requestAppraisal(prompt, settings);
@@ -292,26 +395,38 @@ async function analyzeLatestMessage(manual = false) {
             knownCharacters: known,
             allowNarrativeNpcs: settings.trackNarrativeNpcs,
             excludedCharacterNames: excludedCharacterNames(),
-            maxNewNpcs: 4,
+            maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
+            maxUpdatedCharacters: settings.maxUpdatedCharacters,
         });
         if (appraisal.turnId !== turnId) throw new Error('判定结果 turnId 不一致，已放弃本次结算。');
         const result = applyAppraisal(state, appraisal, {
             padHalfLifeMinutes: settings.padHalfLifeMinutes,
             aftershockMultiplier: settings.aftershockMultiplier,
         });
+        const createdAt = new Date().toISOString();
+        result.state.judgeInputLog = [
+            ...(result.state.judgeInputLog || []).filter((entry) => entry.turnId !== turnId),
+            {
+                turnId,
+                createdAt,
+                targetMessage: clone(judgeInput.targetMessage),
+                filterReport: clone(judgeInput.filterReport),
+                contextMessages: judgeInput.contextMessages.map((entry) => ({
+                    messageIndex: entry.messageIndex,
+                    name: entry.name,
+                    isUser: entry.isUser,
+                    filteredLength: entry.text.length,
+                })),
+            },
+        ].slice(-20);
         const injection = getInjectionPreview(result.state);
         result.state.injectionLog = [
             ...(result.state.injectionLog || []).filter((entry) => entry.turnId !== turnId),
             {
+                kind: 'next-injection',
                 turnId,
-                createdAt: new Date().toISOString(),
-                enabled: injection.enabled,
-                text: injection.text,
-                truncated: injection.truncated,
-                fullLength: injection.fullLength,
-                maxChars: injection.maxChars,
-                includedCharacters: injection.includedCharacters,
-                excludedCharacters: injection.excludedCharacters,
+                createdAt,
+                ...injectionSnapshot(injection),
             },
         ].slice(-100);
         await saveChatState(result.state);
@@ -341,11 +456,11 @@ async function restoreSnapshot() {
 }
 
 async function resetChat() {
-    if (!globalThis.confirm('确定清空当前聊天所有角色的情绪、压力和疲劳状态吗？此操作不会影响正文。')) return;
-    await saveChatState(createChatState());
+    if (!globalThis.confirm('确定清空当前聊天所有角色的情绪、欲望、压力、疲劳和名单吗？清空前会自动备份，正文和其他聊天不受影响。')) return;
+    await saveChatState(createChatState(), { backupReason: 'before-reset' });
     refreshInjection();
-    setStatus('当前聊天的情绪状态已重置。');
-    notify('当前聊天状态已重置。', 'success');
+    setStatus('当前聊天的情绪状态已重置，清空前状态已保留在自动备份中。');
+    notify('当前聊天状态已重置，可从备份恢复。', 'success');
 }
 
 function installWandEntry() {
@@ -403,6 +518,14 @@ async function initializeUi() {
             onExportLog: exportTestLog,
             onInjectionPreferencesChange: updateInjectionPreferences,
             onCreateNpc: createManualNpc,
+            getRoster,
+            onSyncRoster: syncCharacterRoster,
+            onCharacterTrackingChange: setCharacterTracking,
+            onImportWorldCharacter: importWorldCharacter,
+            getBackups: getStateBackups,
+            onExportBackup: exportStateBackup,
+            onImportBackup: importStateBackup,
+            onRestoreBackup: restoreStateBackup,
         });
         panelController.bind();
         installWandEntry();
@@ -420,11 +543,63 @@ function onMessageSwiped() {
 
 function onGenerationAfterCommands() {
     activatedWorldInfoEntries = [];
-    refreshInjection();
+    const preview = refreshInjection();
+    if (!preview) {
+        pendingGenerationInjection = null;
+        return;
+    }
+    const previousCharacterMessageIndex = latestCharacterMessageIndex();
+    let lastVisibleIndex = -1;
+    for (let index = (context.chat || []).length - 1; index >= 0; index -= 1) {
+        if (!context.chat[index]?.is_system) {
+            lastVisibleIndex = index;
+            break;
+        }
+    }
+    const replacesExistingMessage = lastVisibleIndex >= 0 && !context.chat[lastVisibleIndex]?.is_user;
+    pendingGenerationInjection = {
+        kind: 'generation-input',
+        capturedAt: new Date().toISOString(),
+        expectedMessageIndex: replacesExistingMessage ? lastVisibleIndex : (context.chat || []).length,
+        previousCharacterMessageIndex,
+        generationKind: replacesExistingMessage ? 'existing-message' : 'new-message',
+        ...injectionSnapshot(preview),
+    };
+}
+
+async function onMessageReceived() {
+    const capture = pendingGenerationInjection;
+    pendingGenerationInjection = null;
+    const messageIndex = latestCharacterMessageIndex();
+    if (capture && messageIndex >= 0) {
+        if (capture.expectedMessageIndex !== messageIndex) {
+            console.warn('[EmotionSystem] Generation injection capture did not match the received message index.', {
+                expectedMessageIndex: capture.expectedMessageIndex,
+                messageIndex,
+            });
+        } else {
+            const message = context.chat[messageIndex];
+            const turnId = createTurnId(messageIndex, message);
+            const state = getChatState();
+            state.generationInjectionLog = [
+                ...(state.generationInjectionLog || []).filter((entry) => entry.turnId !== turnId),
+                { ...capture, turnId, messageIndex },
+            ].slice(-100);
+            state.revision += 1;
+            try {
+                await saveChatState(state);
+            } catch (error) {
+                console.error('[EmotionSystem] Failed to save generation injection:', error);
+                notify(`生成前注入日志保存失败：${error.message}`, 'warning');
+            }
+        }
+    }
+    await analyzeLatestMessage(false);
 }
 
 function onChatChanged() {
     activatedWorldInfoEntries = [];
+    pendingGenerationInjection = null;
     panelController?.resetSelection();
     refreshInjection();
     panelController?.render();
@@ -437,7 +612,7 @@ export function onActivate() {
     getSettings();
     const { eventSource, event_types } = context;
     eventSource.on(event_types.APP_READY, initializeUi);
-    eventSource.on(event_types.MESSAGE_RECEIVED, () => void analyzeLatestMessage(false));
+    eventSource.on(event_types.MESSAGE_RECEIVED, () => void onMessageReceived());
     eventSource.on(event_types.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
     eventSource.on(event_types.WORLD_INFO_ACTIVATED, (entries) => {
         activatedWorldInfoEntries = normalizeWorldInfoEntries(entries);

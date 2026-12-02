@@ -29,7 +29,12 @@ export function emotionWeight(value) {
 function characterPriority(character, relevantIds) {
     const pending = Object.values(character.emotions).some((emotion) => emotion.pendingRelease) ? 1 : 0;
     const relevant = relevantIds.includes(character.characterId) ? 1 : 0;
-    const peak = Math.max(0, ...Object.values(character.emotions).map((emotion) => emotion.value));
+    const peak = Math.max(
+        0,
+        ...Object.values(character.emotions).map((emotion) => emotion.value),
+        ...Object.values(character.desires).filter((desire) => desire.status === 'active')
+            .flatMap((desire) => [desire.urgency, desire.frustration]),
+    );
     return [pending, relevant, peak];
 }
 
@@ -40,13 +45,18 @@ function comparePriority(a, b) {
     return 0;
 }
 
+function hasActiveDesire(character) {
+    return Object.values(character.desires).some((desire) => desire.status === 'active'
+        && (desire.strength > 0 || desire.urgency > 0 || desire.frustration > 0));
+}
+
 function hasActiveContent(character) {
     const hasEmotion = Object.values(character.emotions).some((emotion) => emotion.value > 0 || emotion.pendingRelease);
     const hasPad = Object.values(character.pad).some((value) => Math.abs(value) >= 0.2);
-    return hasEmotion || hasPad || character.stress > 0 || character.fatigue > 0;
+    return hasEmotion || hasPad || hasActiveDesire(character) || character.stress > 0 || character.fatigue > 0;
 }
 
-function characterBlock(character, maxEmotions) {
+function characterBlock(character, maxEmotions, maxDesires) {
     const lines = [];
     const pad = describePad(character.pad);
     const psychology = [pad, character.stress > 0 ? `压力 ${round(character.stress, 0)}（当前心理负荷）` : '']
@@ -73,13 +83,36 @@ function characterBlock(character, maxEmotions) {
         });
         lines.push(`${character.characterName}｜持续情绪：${emotions.join('、')}。`);
     }
-    return { text: lines.join('\n'), includedEmotions, excludedEmotions };
+
+    const allDesires = Object.values(character.desires);
+    const activeDesires = allDesires
+        .filter((desire) => desire.status === 'active'
+            && (desire.strength > 0 || desire.urgency > 0 || desire.frustration > 0))
+        .sort((a, b) => Number(b.lastChangedTurn === character.lastChangedTurn) - Number(a.lastChangedTurn === character.lastChangedTurn)
+            || Math.max(b.urgency, b.frustration) - Math.max(a.urgency, a.frustration)
+            || b.strength - a.strength);
+    const includedDesires = activeDesires.slice(0, maxDesires);
+    const excludedDesires = allDesires.filter((desire) => !includedDesires.includes(desire)).map((desire) => ({
+        desireId: desire.id,
+        label: desire.label,
+        reason: desire.status !== 'active'
+            ? `生命周期为 ${desire.status}，默认不注入`
+            : `超出每名角色 ${maxDesires} 条欲望上限或当前无激活重量`,
+    }));
+    if (includedDesires.length) {
+        const polarity = { constructive: '建设性', destructive: '破坏性' };
+        const direction = { approach: '趋近', avoidance: '回避' };
+        const desires = includedDesires.map((desire) => `${desire.label}（对象：${desire.target}；${polarity[desire.polarity]}·${direction[desire.direction]}）：执着 ${round(desire.strength, 0)}，迫切 ${round(desire.urgency, 0)}，受挫 ${round(desire.frustration, 0)}`);
+        lines.push(`${character.characterName}｜持续欲望：${desires.join('；')}。`);
+    }
+    return { text: lines.join('\n'), includedEmotions, excludedEmotions, includedDesires, excludedDesires };
 }
 
 export function buildInjectionPlan(rawState, options = {}) {
     const state = ensureChatState(rawState);
     const maxCharacters = Math.max(0, Number(options.maxCharacters ?? 3));
     const maxEmotions = Math.max(0, Number(options.maxEmotions ?? 4));
+    const maxDesires = Math.min(3, Math.max(0, Number(options.maxDesires ?? 2)));
     const maxChars = Math.max(0, Number(options.maxChars ?? 3500));
     const relevantIds = Array.isArray(options.relevantCharacterIds) ? options.relevantCharacterIds : [];
     const preferences = options.injection || state.injection;
@@ -92,7 +125,7 @@ export function buildInjectionPlan(rawState, options = {}) {
         if (candidate?.characterId) availableMap.set(String(candidate.characterId), {
             characterId: String(candidate.characterId),
             characterName: String(candidate.characterName || candidate.characterId),
-            characterKind: candidate.characterKind === 'npc' ? 'npc' : 'card',
+            characterKind: ['npc', 'user'].includes(candidate.characterKind) ? candidate.characterKind : 'card',
         });
     }
     for (const character of Object.values(state.characters)) {
@@ -129,22 +162,33 @@ export function buildInjectionPlan(rawState, options = {}) {
         }
     }
 
-    const header = '[角色当前状态｜仅供理解，不是行动或台词指令]\n数值重量：1–10 微弱；11–30 背景；31–60 明确；61–80 强烈；81–99 接近临界；100 按对应临界类型处理。';
-    const footer = '这些状态可共存；结合人物设定、已知事实和当前情境理解其重量。';
+    const includeDesireGuide = selectedCharacters.some(hasActiveDesire);
+    const header = '[角色当前状态｜仅供理解，不是行动或台词指令]\n情绪数值重量：1–10 微弱；11–30 背景；31–60 明确；61–80 强烈；81–99 接近临界；100 按对应临界类型处理。'
+        + (includeDesireGuide ? '\n欲望指南：执着=长期重要性；迫切=当前激活；受挫=实际受阻压力。1–30 弱／背景；31–60 明确；61–80 强烈；81–99 极重；100 为该维度上限。建设性／破坏性描述目标；趋近／回避与之独立。' : '');
+    const footer = '这些状态与目标可共存、彼此冲突而不抵消；结合人物设定、性格、价值观、已知事实和当前情境理解其重量。'
+        + (includeDesireGuide ? '高分不决定外在行为，也不代表必然成功；应结合角色性格、价值观、关系与当前认知，权衡具体手段的预期代价、风险与主观成功可能。' : '');
     const includedCharacters = [];
     const blocks = [];
     for (const character of selectedCharacters) {
         if (!hasActiveContent(character)) continue;
-        const block = characterBlock(character, maxEmotions);
+        const block = characterBlock(character, maxEmotions, maxDesires);
         if (!block.text) continue;
         blocks.push(block.text);
         includedCharacters.push({
             characterId: character.characterId,
             characterName: character.characterName,
             characterKind: character.characterKind,
-            reason: mode === 'custom' ? '手动勾选' : relevantIds.includes(character.characterId) ? '最近发言角色优先' : '按待释放与情绪强度自动筛选',
+            reason: mode === 'custom' ? '手动勾选' : relevantIds.includes(character.characterId) ? '最近发言角色优先' : '按待释放与状态强度自动筛选',
             includedEmotions: block.includedEmotions.map((emotion) => ({ emotionId: emotion.id, label: emotion.label, value: emotion.value })),
             excludedEmotions: block.excludedEmotions,
+            includedDesires: block.includedDesires.map((desire) => ({
+                desireId: desire.id,
+                label: desire.label,
+                strength: desire.strength,
+                urgency: desire.urgency,
+                frustration: desire.frustration,
+            })),
+            excludedDesires: block.excludedDesires,
         });
     }
     const fullText = blocks.length ? `${header}\n${blocks.join('\n')}\n${footer}` : '';
@@ -155,6 +199,7 @@ export function buildInjectionPlan(rawState, options = {}) {
         fullLength: fullText.length,
         maxChars,
         maxEmotions,
+        maxDesires,
         mode,
         requestedCharacterIds,
         availableCharacters,

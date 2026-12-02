@@ -1,5 +1,6 @@
 import { DEFAULT_SETTINGS, EMOTION_BANDS, EMOTION_BY_ID } from './constants.js';
 import { clamp, clone, createCharacterState, createEmotionState, ensureChatState, round } from './state.js';
+import { applyDesireUpdates } from './desire.js';
 
 export function getEmotionBand(value) {
     const normalized = clamp(value, 0, 100);
@@ -87,7 +88,7 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             ? ensureChatState({ characters: { [update.characterId]: previous } }).characters[update.characterId]
             : createCharacterState(update.characterId, update.characterName, update.characterKind);
         character.characterName = update.characterName || character.characterName;
-        character.characterKind = update.characterKind === 'npc' ? 'npc' : 'card';
+        character.characterKind = ['npc', 'user'].includes(update.characterKind) ? update.characterKind : 'card';
         if (!previous && character.characterKind === 'npc') character.profileSource = 'narrative';
         const before = JSON.stringify(character);
         const changes = [];
@@ -190,6 +191,12 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             }
         }
 
+        const desireResult = applyDesireUpdates(character, update.desireUpdates || [], {
+            turnId,
+            eventId: update.eventId,
+        });
+        const desireChanges = desireResult.changes;
+
         character.processedEvents.push(update.eventId);
         character.processedEvents = character.processedEvents.slice(-300);
         if (JSON.stringify(character) !== before) {
@@ -206,6 +213,8 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
             storyTimeAdvanceMinutes: minutes,
             emotionIds: (update.emotionUpdates || []).map((item) => item.emotionId),
             releaseIds: (update.releaseUpdates || []).map((item) => item.emotionId),
+            desireIds: desireResult.desireIds,
+            desireChanges,
             changes,
             padDelta: clone(update.padDelta),
             stressDelta: update.stressDelta,
@@ -231,6 +240,8 @@ export function restoreLatestSnapshot(currentState) {
     next.processedTurns = next.processedTurns.filter((id) => id !== snapshot.turnId);
     next.eventLog = next.eventLog.filter((entry) => entry.turnId !== snapshot.turnId);
     next.injectionLog = next.injectionLog.filter((entry) => entry.turnId !== snapshot.turnId);
+    next.generationInjectionLog = next.generationInjectionLog.filter((entry) => entry.turnId !== snapshot.turnId);
+    next.judgeInputLog = next.judgeInputLog.filter((entry) => entry.turnId !== snapshot.turnId);
     next.revision += 1;
     return { state: next, restored: true, restoredTurnId: snapshot.turnId };
 }

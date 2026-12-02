@@ -1,6 +1,8 @@
 import { buildPanelModel } from '../core/panel.js';
 import { filterModelIds } from '../core/api.js';
 import { ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
+import { DEFAULT_SETTINGS } from '../core/constants.js';
+import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } from '../core/input-filter.js';
 
 function byId(id) {
     return document.getElementById(id);
@@ -67,6 +69,14 @@ export function createEmotionPanelController({
     getInjectionPreview,
     onInjectionPreferencesChange,
     onCreateNpc,
+    getRoster,
+    onSyncRoster,
+    onCharacterTrackingChange,
+    onImportWorldCharacter,
+    getBackups,
+    onExportBackup,
+    onImportBackup,
+    onRestoreBackup,
 }) {
     let selectedCharacterId = '';
     let showAll = false;
@@ -83,21 +93,25 @@ export function createEmotionPanelController({
 
     function switchTab(name) {
         const panel = root();
-        if (!panel) return;
+        if (!panel || !panel.querySelector(`[data-emotion-page="${name}"]`)) return;
         if (bound && currentTab === 'settings' && name !== 'settings') saveCurrentApiForm();
         currentTab = name;
         panel.querySelectorAll('[data-emotion-tab]').forEach((button) => {
             const active = button.dataset.emotionTab === name;
             button.classList.toggle('is-active', active);
             button.setAttribute('aria-selected', String(active));
+            button.tabIndex = active ? 0 : -1;
         });
         panel.querySelectorAll('[data-emotion-page]').forEach((page) => {
             page.hidden = page.dataset.emotionPage !== name;
         });
         if (name === 'injection') renderInjectionPreview();
+        else if (name === 'characters') renderRoster();
         else if (name === 'settings') {
             updateApiVisibility();
             renderModelResults();
+            renderPreprocessRules();
+            renderBackups();
         } else render();
     }
 
@@ -122,16 +136,60 @@ export function createEmotionPanelController({
                 if (change.cause) line.append(make('small', '', change.cause));
                 card.append(line);
             }
+            for (const change of event.desireChanges) {
+                const line = make('div', 'emotion-system-event-change is-desire');
+                const delta = change.delta === null ? '' : `（${signed(change.delta)}）`;
+                line.append(document.createTextNode(`欲望｜${change.label} · ${change.fieldLabel} ${change.before} → ${change.after}${delta}`));
+                if (change.cause) line.append(make('small', '', change.cause));
+                card.append(line);
+            }
             if (!event.changes.length && (event.emotionIds.length || event.releaseIds.length)) {
-                card.append(make('div', 'emotion-system-event-change', `涉及：${[...event.emotionIds, ...event.releaseIds].join('、')}`));
+                card.append(make('div', 'emotion-system-event-change', `涉及情绪：${[...event.emotionIds, ...event.releaseIds].join('、')}`));
             }
             if (event.stressDelta || event.fatigueDelta) {
                 card.append(make('div', 'emotion-system-event-change', `压力 ${signed(event.stressDelta)} · 疲劳 ${signed(event.fatigueDelta)}`));
             }
-            if (!event.changes.length && !event.emotionIds.length && !event.releaseIds.length && !event.stressDelta && !event.fatigueDelta) {
+            if (!event.changes.length && !event.desireChanges.length && !event.emotionIds.length
+                && !event.releaseIds.length && !event.desireIds.length && !event.stressDelta && !event.fatigueDelta) {
                 card.append(make('div', 'emotion-system-event-change', '本轮只有即时状态变化或没有数值变化。'));
             }
             container.append(card);
+        }
+    }
+
+    function renderDesires(desires) {
+        const container = byId('emotion-system-desire-list');
+        if (!container) return;
+        const showAllDesires = byId('emotion-system-desire-filter')?.value === 'all';
+        const visible = desires.filter((desire) => showAllDesires || ['active', 'dormant'].includes(desire.status));
+        text('emotion-system-desire-count', `${desires.filter((desire) => desire.status === 'active').length} 条活跃 · ${desires.length} 条记录`);
+        container.replaceChildren();
+        if (!visible.length) {
+            container.append(make('div', 'emotion-system-empty', desires.length ? '当前只有已满足或已放弃的历史目标，可切换“包含历史记录”查看。' : '尚无持续欲望。只有明确目标证据才会创建，不会从负面情绪反推。'));
+            return;
+        }
+        for (const desire of visible) {
+            const item = make('article', `emotion-system-desire-item${desire.polarity === 'destructive' ? ' is-destructive' : ''}`);
+            const heading = make('div', 'emotion-system-desire-title');
+            heading.append(make('strong', '', desire.label));
+            const tags = make('div', 'emotion-system-badges');
+            tags.append(
+                make('span', `emotion-system-badge${desire.polarity === 'destructive' ? ' is-critical' : ''}`, desire.polarityLabel),
+                make('span', 'emotion-system-badge', desire.directionLabel),
+                make('span', 'emotion-system-badge', desire.statusLabel),
+            );
+            heading.append(tags);
+            item.append(heading, make('p', 'emotion-system-desire-target', `对象：${desire.target} · 根源：${desire.rootId}`));
+            const values = make('div', 'emotion-system-desire-meters');
+            values.append(
+                meter('执着', desire.strength),
+                meter('迫切', desire.urgency, { tone: 'is-relation' }),
+                meter('受挫', desire.frustration, { tone: 'is-negative' }),
+            );
+            item.append(values);
+            item.append(make('p', 'emotion-system-emotion-cause', `满足条件：${desire.successCriteria}`));
+            if (desire.cause) item.append(make('p', 'emotion-system-emotion-cause', `最近原因：${desire.cause}`));
+            container.append(item);
         }
     }
 
@@ -141,9 +199,10 @@ export function createEmotionPanelController({
         const model = buildPanelModel(getChatState(), selectedCharacterId, { showAll });
         selectedCharacterId = model.selectedCharacterId;
         const npcCount = model.characters.filter((character) => character.characterKind === 'npc').length;
+        const trackedCount = model.characters.filter((character) => character.trackingEnabled).length;
         text('emotion-system-panel-summary', model.characters.length
-            ? `${model.characters.length} 名角色有独立状态 · 含 ${npcCount} 名 NPC · 按最近强度排列`
-            : '还没有情绪记录。');
+            ? `${model.characters.length} 名角色已保存 · ${trackedCount} 名参与判定 · 含 ${npcCount} 名 NPC · 当前聊天独立存储`
+            : '还没有角色记录，请先在“角色”页同步来源。');
 
         const tabs = byId('emotion-system-character-tabs');
         tabs?.replaceChildren();
@@ -152,8 +211,9 @@ export function createEmotionPanelController({
             button.type = 'button';
             button.setAttribute('role', 'tab');
             button.setAttribute('aria-selected', String(character.characterId === selectedCharacterId));
-            button.append(make('span', '', character.characterName), make('small', '', `${character.characterKind === 'npc' ? 'NPC · ' : ''}${character.activeCount} 项`));
+            button.append(make('span', '', character.characterName), make('small', '', `${characterKindLabel(character.characterKind)} · ${character.activeCount} 情绪／${character.desireCount} 欲望`));
             if (character.pendingRelease) button.append(make('span', 'emotion-system-badge is-critical', '临界'));
+            if (!character.trackingEnabled) button.append(make('span', 'emotion-system-badge', '暂停判定'));
             button.addEventListener('click', () => {
                 selectedCharacterId = character.characterId;
                 render();
@@ -167,16 +227,15 @@ export function createEmotionPanelController({
         if (content) content.hidden = !model.selected;
         if (!model.selected) {
             renderEvents([]);
+            renderDesires([]);
             return;
         }
         const selected = model.selected;
         text('emotion-system-character-name', selected.characterName);
-        text('emotion-system-character-kind', selected.characterKind === 'npc'
-            ? `正文 NPC · ${selected.profileSource === 'manual' ? '手动档案' : '自动发现'}`
-            : '角色卡');
+        text('emotion-system-character-kind', `${characterSourceLabel(selected)} · ${characterKindLabel(selected.characterKind)}`);
         text('emotion-system-emotion-count', `${selected.activeEmotionCount} 项已激活`);
         const profileSection = byId('emotion-system-character-profile-section');
-        if (profileSection) profileSection.hidden = selected.characterKind !== 'npc';
+        if (profileSection) profileSection.hidden = false;
         text('emotion-system-character-profile', selected.profile || '尚未补充人物档案；判定时只使用正文与已激活世界书资料。');
 
         const badges = byId('emotion-system-character-badges');
@@ -220,7 +279,175 @@ export function createEmotionPanelController({
             if (emotion.unresolvedFloor > 0) item.append(make('p', 'emotion-system-emotion-cause', `未解决余留下限：${emotion.unresolvedFloor}`));
             emotions?.append(item);
         }
+        renderDesires(selected.desires);
         renderEvents(selected.recentEvents);
+    }
+
+    function characterKindLabel(kind) {
+        return kind === 'user' ? '用户角色' : kind === 'npc' ? 'NPC' : '角色卡';
+    }
+
+    function characterSourceLabel(character) {
+        return character.sourceLabel || ({
+            manual: '手动建档', world: '世界书', narrative: '正文 NPC', user: '用户人设', card: '角色卡',
+        }[character.profileSource] || characterKindLabel(character.characterKind));
+    }
+
+    function setRosterStatus(message, isError = false) {
+        const status = byId('emotion-system-roster-status');
+        if (!status) return;
+        status.className = `emotion-system-api-status${isError ? ' is-error' : ' is-success'}`;
+        status.textContent = message;
+    }
+
+    function renderRoster() {
+        const container = byId('emotion-system-roster-list');
+        if (!container) return;
+        let roster;
+        try {
+            roster = getRoster?.() || { characters: Object.values(getChatState().characters), worldEntries: [] };
+        } catch (error) {
+            setRosterStatus(`读取角色来源失败：${error.message}`, true);
+            return;
+        }
+        const state = getChatState();
+        const query = String(byId('emotion-system-roster-search')?.value || '').trim().toLocaleLowerCase('zh-CN');
+        const source = byId('emotion-system-roster-source')?.value || 'all';
+        const filtered = roster.characters.filter((character) => (!query || character.characterName.toLocaleLowerCase('zh-CN').includes(query))
+            && (source === 'all' || character.characterKind === source));
+        text('emotion-system-roster-summary', `${roster.characters.length} 名角色 · ${roster.characters.filter((character) => character.trackingEnabled !== false).length} 名参与判定 · ${roster.worldEntries.length} 条已激活世界书`);
+        container.replaceChildren();
+        for (const character of filtered) {
+            const saved = state.characters[character.characterId];
+            const emotions = Object.values(saved?.emotions || {}).filter((emotion) => emotion.value > 0 || emotion.pendingRelease).length;
+            const desires = Object.values(saved?.desires || {}).filter((desire) => desire.status === 'active').length;
+            const row = make('article', 'emotion-system-roster-row');
+            const identity = make('div', 'emotion-system-roster-identity');
+            identity.append(make('strong', '', character.characterName));
+            identity.append(make('small', '', `${characterSourceLabel(character)} · ${characterKindLabel(character.characterKind)}${saved ? '' : ' · 待同步'}`));
+            const values = make('div', 'emotion-system-roster-values', `情绪 ${emotions} · 欲望 ${desires} · 压力 ${Math.round(saved?.stress || 0)} · 疲劳 ${Math.round(saved?.fatigue || 0)}`);
+            values.title = '这里显示已保存数值摘要；点击查看完整状态。';
+            const tracking = make('label', 'emotion-system-tracking-toggle');
+            const checkbox = make('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = character.trackingEnabled !== false;
+            checkbox.setAttribute('aria-label', `${character.characterName}参与后续判定`);
+            checkbox.addEventListener('change', async () => {
+                checkbox.disabled = true;
+                try {
+                    await onCharacterTrackingChange?.(character.characterId, checkbox.checked);
+                    setRosterStatus(`已${checkbox.checked ? '启用' : '停用'}“${character.characterName}”的后续判定；历史数值仍保留。`);
+                    renderRoster();
+                } catch (error) {
+                    checkbox.checked = !checkbox.checked;
+                    setRosterStatus(`保存失败：${error.message}`, true);
+                } finally {
+                    checkbox.disabled = false;
+                }
+            });
+            tracking.append(checkbox, make('span', '', '参与判定'));
+            const view = make('button', 'menu_button', '查看状态');
+            view.type = 'button';
+            view.addEventListener('click', async () => {
+                try {
+                    await onSyncRoster?.();
+                    selectedCharacterId = character.characterId;
+                    switchTab('panel');
+                } catch (error) {
+                    setRosterStatus(`同步失败：${error.message}`, true);
+                }
+            });
+            row.append(identity, values, tracking, view);
+            container.append(row);
+        }
+        if (!filtered.length) container.append(make('div', 'emotion-system-empty', roster.characters.length ? '没有符合当前搜索或来源条件的角色。' : '还没有角色。点击“同步角色来源”，或在下方收录世界书人物、手动建档。'));
+
+        const worldList = byId('emotion-system-world-list');
+        worldList?.replaceChildren();
+        for (const entry of roster.worldEntries) {
+            const item = make('article', 'emotion-system-world-entry');
+            const copy = make('div', 'emotion-system-world-copy');
+            copy.append(make('strong', '', entry.name || '未命名条目'), make('small', '', `条目 ID：${entry.entryId}`));
+            const preview = make('details');
+            preview.append(make('summary', '', '查看条目内容'), make('p', '', entry.content));
+            copy.append(preview);
+            const button = make('button', 'menu_button', entry.matchedCharacterId ? '已在名单' : '收录为角色');
+            button.type = 'button';
+            button.disabled = Boolean(entry.matchedCharacterId);
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try {
+                    const character = await onImportWorldCharacter?.(entry.entryId);
+                    await onSyncRoster?.();
+                    setRosterStatus(`已收录“${character?.characterName || entry.name}”，数值保存在当前聊天。`);
+                    renderRoster();
+                } catch (error) {
+                    setRosterStatus(`收录失败：${error.message}`, true);
+                    button.disabled = false;
+                }
+            });
+            item.append(copy, button);
+            worldList?.append(item);
+        }
+        if (!roster.worldEntries.length) worldList?.append(make('div', 'emotion-system-empty', '当前没有已激活的世界书条目。条目激活后，点击“同步角色来源”刷新这里。'));
+    }
+
+    async function synchronizeRosterFromUi() {
+        setRosterStatus('正在同步当前聊天的角色卡、用户人设与已激活世界书……');
+        try {
+            await onSyncRoster?.();
+            renderRoster();
+            render();
+            renderInjectionPreview();
+            setRosterStatus('角色来源已同步。所有角色使用当前聊天的独立状态；用户角色仍默认不参与判定。');
+        } catch (error) {
+            setRosterStatus(`同步失败：${error.message}`, true);
+        }
+    }
+
+    function setBackupStatus(message, isError = false) {
+        const status = byId('emotion-system-backup-status');
+        if (!status) return;
+        status.className = `emotion-system-api-status${isError ? ' is-error' : ' is-success'}`;
+        status.textContent = message;
+    }
+
+    function renderBackups() {
+        const container = byId('emotion-system-backup-list');
+        if (!container) return;
+        const backups = getBackups?.() || [];
+        container.replaceChildren();
+        const reasonLabels = {
+            'before-save': '保存前', 'before-reset': '重置前', 'before-import': '导入前', 'before-restore': '恢复前',
+        };
+        for (const backup of backups) {
+            const row = make('article', 'emotion-system-backup-row');
+            const copy = make('div', 'emotion-system-backup-copy');
+            const date = new Date(backup.createdAt);
+            const time = Number.isNaN(date.getTime()) ? backup.createdAt || '未知时间' : date.toLocaleString('zh-CN');
+            copy.append(make('strong', '', `${backup.characterCount} 名角色 · 修订 ${backup.revision}`));
+            copy.append(make('small', '', `${time} · ${reasonLabels[backup.reason] || backup.reason}${backup.extensionVersion ? ` · v${backup.extensionVersion}` : ''}`));
+            const restore = make('button', 'menu_button', '恢复此备份');
+            restore.type = 'button';
+            restore.addEventListener('click', async () => {
+                restore.disabled = true;
+                try {
+                    const result = await onRestoreBackup?.(backup.id);
+                    if (result?.cancelled) return;
+                    setBackupStatus(`已恢复所选备份，共 ${result?.characterCount ?? backup.characterCount} 名角色；恢复前状态已保留。`);
+                    renderBackups();
+                    render();
+                    renderInjectionPreview();
+                } catch (error) {
+                    setBackupStatus(`恢复失败：${error.message}`, true);
+                } finally {
+                    restore.disabled = false;
+                }
+            });
+            row.append(copy, restore);
+            container.append(row);
+        }
+        if (!backups.length) container.append(make('div', 'emotion-system-empty', '当前聊天还没有自动备份。已有内容的状态第一次被覆盖前，会在这里留下记录。'));
     }
 
     function currentInjectionSelection() {
@@ -263,7 +490,7 @@ export function createEmotionPanelController({
             checkbox.disabled = preview.mode !== 'custom';
             checkbox.addEventListener('change', () => void saveInjectionSelection());
             label.append(checkbox, make('span', '', character.characterName));
-            label.append(make('small', '', `${character.characterKind === 'npc' ? 'NPC' : '角色卡'}${character.hasState ? '' : ' · 尚无状态'}`));
+            label.append(make('small', '', `${characterKindLabel(character.characterKind)}${character.hasState ? '' : ' · 尚无状态'}`));
             list?.append(label);
         }
         if (!preview.availableCharacters.length) list?.append(make('div', 'emotion-system-empty', '尚未识别到角色卡或 NPC。'));
@@ -284,22 +511,207 @@ export function createEmotionPanelController({
         details?.replaceChildren();
         for (const character of preview.includedCharacters) {
             const item = make('div', 'emotion-system-injection-detail');
-            item.append(make('strong', '', `纳入：${character.characterName}${character.characterKind === 'npc' ? '（NPC）' : ''}`));
-            item.append(make('small', '', `${character.reason}；情绪：${character.includedEmotions.map((emotion) => `${emotion.label} ${emotion.value}`).join('、') || '仅即时状态'}`));
+            item.append(make('strong', '', `纳入：${character.characterName}（${characterKindLabel(character.characterKind)}）`));
+            item.append(make('small', '', character.reason));
+            item.append(make('small', '', `情绪：${character.includedEmotions.map((emotion) => `${emotion.label} ${emotion.value}`).join('、') || '无'}`));
+            item.append(make('small', '', `欲望：${character.includedDesires.map((desire) => `${desire.label}（执着 ${desire.strength}／迫切 ${desire.urgency}／受挫 ${desire.frustration}）`).join('、') || '无'}`));
             for (const emotion of character.excludedEmotions) {
                 item.append(make('small', '', `排除情绪：${emotion.label} ${emotion.value}——${emotion.reason}`));
+            }
+            for (const desire of character.excludedDesires) {
+                item.append(make('small', '', `排除欲望：${desire.label}——${desire.reason}`));
             }
             details?.append(item);
         }
         for (const character of preview.excludedCharacters) {
             const item = make('div', 'emotion-system-injection-detail');
-            item.append(make('strong', '', `排除：${character.characterName}${character.characterKind === 'npc' ? '（NPC）' : ''}`));
+            item.append(make('strong', '', `排除：${character.characterName}（${characterKindLabel(character.characterKind)}）`));
             item.append(make('small', '', character.reason));
             details?.append(item);
         }
         if (!preview.includedCharacters.length && !preview.excludedCharacters.length) {
             details?.append(make('div', 'emotion-system-empty', '暂无取舍记录。'));
         }
+    }
+
+    function setPreprocessStatus(message, isError = false) {
+        const status = byId('emotion-system-preprocess-status');
+        if (!status) return;
+        status.className = `emotion-system-api-status${isError ? ' is-error' : ' is-success'}`;
+        status.textContent = message;
+    }
+
+    function draftPreprocessRules() {
+        const saved = normalizePreprocessRules(getSettings().judgePreprocessRules);
+        const rows = [...(byId('emotion-system-preprocess-rules')?.querySelectorAll('.emotion-system-preprocess-rule') || [])];
+        return rows.map((row, index) => ({
+            id: saved[index]?.id || row.dataset.preprocessRule || `rule-${index + 1}`,
+            enabled: row.querySelector('.emotion-system-preprocess-enabled')?.checked === true,
+            mode: row.querySelector('.emotion-system-preprocess-mode')?.value === 'extract' ? 'extract' : 'exclude',
+            format: row.querySelector('.emotion-system-preprocess-format')?.value === 'tag' ? 'tag' : 'regex',
+            pattern: row.querySelector('.emotion-system-preprocess-pattern')?.value || '',
+        }));
+    }
+
+    function renderPreprocessPreview() {
+        const sample = byId('emotion-system-preprocess-sample')?.value || '';
+        const output = byId('emotion-system-preprocess-output');
+        const status = byId('emotion-system-preprocess-preview-status');
+        if (!output || !status) return;
+        status.className = 'emotion-system-api-status';
+        if (!sample.trim()) {
+            output.textContent = '粘贴正文后，这里会立即显示过滤结果。';
+            status.textContent = '仅在本地预览，不调用模型、不保存试过滤正文，也不修改聊天原文。';
+            return;
+        }
+        try {
+            const result = filterJudgeText(sample, { preprocessRules: draftPreprocessRules() });
+            output.textContent = result.text || '[过滤后为空]';
+            const enabled = result.report.rules.filter((rule) => rule.enabled);
+            const matches = enabled.reduce((sum, rule) => sum + rule.matchCount, 0);
+            const notes = [`本地结果：${result.report.originalLength} → ${result.report.filteredLength} 字符；启用 ${enabled.length} 条规则，命中 ${matches} 次。`];
+            if (result.report.fallback) notes.push('提取未命中，本次回退到排除后的当前文本。');
+            if (!result.text) notes.push('正式判定遇到空正文会取消，请调整规则。');
+            status.classList.toggle('is-success', Boolean(result.text));
+            status.classList.toggle('is-error', !result.text);
+            status.textContent = notes.join(' ');
+        } catch (error) {
+            output.textContent = '[规则无效，尚未生成预览]';
+            status.className = 'emotion-system-api-status is-error';
+            status.textContent = `预览错误：${error.message}`;
+        }
+    }
+
+    function savePreprocessRules(rules, successMessage = '预处理规则已保存，将在下一次判定时生效。') {
+        try {
+            const normalized = validatePreprocessRules(rules);
+            getSettings().judgePreprocessRules = normalized;
+            saveSettings();
+            renderPreprocessRules();
+            setPreprocessStatus(successMessage);
+            return true;
+        } catch (error) {
+            // Keep the invalid draft visible so the user can correct it instead of losing input.
+            renderPreprocessPreview();
+            setPreprocessStatus(`保存失败：${error.message}`, true);
+            return false;
+        }
+    }
+
+    function renderPreprocessRules() {
+        const container = byId('emotion-system-preprocess-rules');
+        if (!container) return;
+        const rules = normalizePreprocessRules(getSettings().judgePreprocessRules);
+        container.replaceChildren();
+        rules.forEach((rule, index) => {
+            const row = make('div', `emotion-system-preprocess-rule${rule.enabled ? '' : ' is-disabled'}`);
+            row.dataset.preprocessRule = rule.id;
+
+            const enabled = make('input', 'emotion-system-preprocess-enabled');
+            enabled.type = 'checkbox';
+            enabled.checked = rule.enabled;
+            enabled.title = '启用或停用此规则';
+            enabled.setAttribute('aria-label', `启用第 ${index + 1} 条规则`);
+            enabled.addEventListener('change', () => {
+                const next = draftPreprocessRules();
+                next[index].enabled = enabled.checked;
+                savePreprocessRules(next);
+            });
+
+            const mode = make('select', 'emotion-system-preprocess-mode');
+            mode.setAttribute('aria-label', `第 ${index + 1} 条规则类型`);
+            for (const [value, label] of [['extract', '提取'], ['exclude', '排除']]) {
+                const option = make('option', '', label);
+                option.value = value;
+                option.selected = rule.mode === value;
+                mode.append(option);
+            }
+            mode.addEventListener('change', () => {
+                const next = draftPreprocessRules();
+                next[index].mode = mode.value;
+                savePreprocessRules(next);
+            });
+
+            const format = make('select', 'emotion-system-preprocess-format');
+            format.setAttribute('aria-label', `第 ${index + 1} 条规则输入方式`);
+            for (const [value, label] of [['tag', '标签名'], ['regex', '正则']]) {
+                const option = make('option', '', label);
+                option.value = value;
+                option.selected = rule.format === value;
+                format.append(option);
+            }
+            format.addEventListener('change', () => {
+                const next = draftPreprocessRules();
+                next[index].format = format.value;
+                savePreprocessRules(next, '输入方式已保存，请检查规则内容和下方试过滤结果。');
+            });
+
+            const pattern = make('input', 'emotion-system-preprocess-pattern');
+            pattern.type = 'text';
+            pattern.value = rule.pattern;
+            pattern.placeholder = rule.format === 'tag' ? 'content，可逗号分隔多个标签' : '/<content>(.*?)<\\/content>/gs';
+            pattern.spellcheck = false;
+            pattern.setAttribute('aria-label', `第 ${index + 1} 条规则${rule.format === 'tag' ? '标签名' : '正则'}`);
+            pattern.addEventListener('input', renderPreprocessPreview);
+            pattern.addEventListener('change', () => {
+                const next = draftPreprocessRules();
+                next[index].pattern = pattern.value;
+                savePreprocessRules(next);
+            });
+
+            const actions = make('div', 'emotion-system-preprocess-actions');
+            const move = (direction) => {
+                const next = draftPreprocessRules();
+                const target = index + direction;
+                if (target < 0 || target >= next.length) return;
+                [next[index], next[target]] = [next[target], next[index]];
+                savePreprocessRules(next, '规则顺序已保存；判定会按新顺序执行。');
+            };
+            const up = make('button', '', '↑');
+            up.type = 'button';
+            up.title = '上移规则';
+            up.disabled = index === 0;
+            up.addEventListener('click', () => move(-1));
+            const down = make('button', '', '↓');
+            down.type = 'button';
+            down.title = '下移规则';
+            down.disabled = index === rules.length - 1;
+            down.addEventListener('click', () => move(1));
+            const remove = make('button', '', '×');
+            remove.type = 'button';
+            remove.title = '删除规则';
+            remove.setAttribute('aria-label', `删除第 ${index + 1} 条规则`);
+            remove.addEventListener('click', () => {
+                if (!globalThis.confirm(`确定删除第 ${index + 1} 条预处理规则吗？`)) return;
+                const next = draftPreprocessRules();
+                next.splice(index, 1);
+                savePreprocessRules(next, '规则已删除并保存。');
+            });
+            actions.append(up, down, remove);
+            row.append(enabled, mode, format, pattern, actions);
+            container.append(row);
+        });
+        if (!rules.length) container.append(make('div', 'emotion-system-empty', '当前没有预处理规则；仅移除 HTML 注释、脚本、样式和标签。'));
+        renderPreprocessPreview();
+    }
+
+    function addPreprocessRule() {
+        const rules = draftPreprocessRules();
+        rules.push({
+            id: `rule-${Date.now().toString(36)}`,
+            mode: 'exclude',
+            format: 'tag',
+            pattern: '',
+            enabled: false,
+        });
+        if (!savePreprocessRules(rules, '已添加停用的标签名规则；例如 secrets，填写后再启用。')) return;
+        const rows = byId('emotion-system-preprocess-rules')?.querySelectorAll('.emotion-system-preprocess-pattern');
+        rows?.item(rows.length - 1)?.focus();
+    }
+
+    function resetPreprocessRules() {
+        if (!globalThis.confirm('确定恢复默认的提取正文、排除秘密／状态栏／摘要规则吗？自定义规则会被替换。')) return;
+        savePreprocessRules(structuredClone(DEFAULT_SETTINGS.judgePreprocessRules), '已恢复默认标签名规则。');
     }
 
     function prepareApiProfiles() {
@@ -511,8 +923,12 @@ export function createEmotionPanelController({
         if (!panel) return;
         panel.hidden = false;
         render();
+        renderRoster();
         renderInjectionPreview();
         renderModelResults();
+        renderPreprocessRules();
+        renderBackups();
+        void synchronizeRosterFromUi();
     }
 
     function close() {
@@ -524,9 +940,24 @@ export function createEmotionPanelController({
     function bind() {
         if (bound) return;
         bound = true;
-        root()?.querySelectorAll('[data-emotion-tab]').forEach((button) => {
+        const tabButtons = [...(root()?.querySelectorAll('[data-emotion-tab]') || [])];
+        tabButtons.forEach((button, index) => {
             button.addEventListener('click', () => switchTab(button.dataset.emotionTab));
+            button.addEventListener('keydown', (event) => {
+                let next = -1;
+                if (event.key === 'ArrowRight') next = (index + 1) % tabButtons.length;
+                if (event.key === 'ArrowLeft') next = (index - 1 + tabButtons.length) % tabButtons.length;
+                if (event.key === 'Home') next = 0;
+                if (event.key === 'End') next = tabButtons.length - 1;
+                if (next < 0) return;
+                event.preventDefault();
+                switchTab(tabButtons[next].dataset.emotionTab);
+                tabButtons[next].focus();
+            });
         });
+        byId('emotion-system-roster-refresh')?.addEventListener('click', () => void synchronizeRosterFromUi());
+        byId('emotion-system-roster-search')?.addEventListener('input', renderRoster);
+        byId('emotion-system-roster-source')?.addEventListener('change', renderRoster);
         root()?.querySelectorAll('[data-setting]').forEach((element) => {
             const key = element.dataset.setting;
             const settings = getSettings();
@@ -541,6 +972,10 @@ export function createEmotionPanelController({
             });
         });
 
+        byId('emotion-system-preprocess-add')?.addEventListener('click', addPreprocessRule);
+        byId('emotion-system-preprocess-reset')?.addEventListener('click', resetPreprocessRules);
+        byId('emotion-system-preprocess-sample')?.addEventListener('input', renderPreprocessPreview);
+        renderPreprocessRules();
         loadActiveApiForm({ resetModels: true });
         byId('emotion-system-api-profile')?.addEventListener('change', (event) => selectApiProfile(event.target.value));
         byId('emotion-system-api-profile-new')?.addEventListener('click', createApiProfile);
@@ -568,6 +1003,7 @@ export function createEmotionPanelController({
             showAll = event.target.value === 'all';
             render();
         });
+        byId('emotion-system-desire-filter')?.addEventListener('change', () => render());
         document.querySelectorAll('[data-injection-mode]').forEach((radio) => {
             radio.addEventListener('change', () => void saveInjectionSelection());
         });
@@ -602,6 +1038,8 @@ export function createEmotionPanelController({
                     status.textContent = 'NPC 档案已保存，可参与持续结算与手动注入。';
                 }
                 render();
+                renderRoster();
+                renderInjectionPreview();
             } catch (error) {
                 if (status) {
                     status.className = 'emotion-system-api-status is-error';
@@ -668,6 +1106,58 @@ export function createEmotionPanelController({
                 button.disabled = false;
             }
         });
+        byId('emotion-system-backup-export')?.addEventListener('click', async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            setBackupStatus('正在生成当前聊天的完整状态备份……');
+            let downloadUrl = '';
+            try {
+                const result = await onExportBackup?.();
+                if (!result) throw new Error('备份功能尚未连接。');
+                const blob = new Blob([result.content], { type: result.mimeType });
+                downloadUrl = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = downloadUrl;
+                link.download = result.filename;
+                link.hidden = true;
+                document.body.append(link);
+                link.click();
+                link.remove();
+                setBackupStatus(`已导出 ${result.characterCount} 名角色的状态。文件不包含 API Key，请妥善保存。`);
+            } catch (error) {
+                setBackupStatus(`导出失败：${error.message}`, true);
+            } finally {
+                if (downloadUrl) setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+                button.disabled = false;
+            }
+        });
+        const backupFile = byId('emotion-system-backup-file');
+        byId('emotion-system-backup-import')?.addEventListener('click', () => backupFile?.click());
+        backupFile?.addEventListener('change', async () => {
+            const file = backupFile.files?.[0];
+            if (!file) return;
+            const button = byId('emotion-system-backup-import');
+            if (button) button.disabled = true;
+            setBackupStatus(`正在校验并导入“${file.name}”……`);
+            try {
+                if (file.size > 25 * 1024 * 1024) throw new Error('备份文件超过 25 MB。');
+                const result = await onImportBackup?.(await file.text(), file.name);
+                if (result?.cancelled) {
+                    setBackupStatus('已取消导入，当前状态未修改。');
+                    return;
+                }
+                setBackupStatus(`导入完成，共 ${result?.characterCount ?? 0} 名角色；导入前状态已保留。`);
+                renderBackups();
+                renderRoster();
+                render();
+                renderInjectionPreview();
+            } catch (error) {
+                setBackupStatus(`导入失败：${error.message} 请核对当前状态与自动备份后重试。`, true);
+            } finally {
+                backupFile.value = '';
+                if (button) button.disabled = false;
+            }
+        });
         byId('emotion-system-export-log')?.addEventListener('click', async (event) => {
             saveCurrentApiForm();
             const button = event.currentTarget;
@@ -718,6 +1208,7 @@ export function createEmotionPanelController({
         close,
         render,
         renderInjectionPreview,
+        renderBackups,
         switchTab,
         getActiveApiProfile: () => {
             const settings = prepareApiProfiles();

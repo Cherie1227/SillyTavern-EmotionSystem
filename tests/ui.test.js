@@ -13,7 +13,8 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 test('全部功能迁入悬浮面板，外部设置页只保留打开入口', () => {
     for (const id of [
         'emotion-system-floating-panel', 'emotion-system-panel-page', 'emotion-system-injection-page',
-        'emotion-system-settings-page', 'emotion-system-character-tabs', 'emotion-system-pad-list',
+        'emotion-system-settings-page', 'emotion-system-characters-page', 'emotion-system-character-tabs', 'emotion-system-pad-list',
+        'emotion-system-desire-list', 'emotion-system-roster-list', 'emotion-system-world-list', 'emotion-system-roster-refresh',
         'emotion-system-load-list', 'emotion-system-emotion-list', 'emotion-system-event-list',
         'emotion-system-injection-text', 'emotion-system-injection-details', 'emotion-system-npc-name',
         'emotion-system-npc-profile', 'emotion-system-enabled', 'emotion-system-analyze',
@@ -31,7 +32,7 @@ test('悬浮面板和设置模板没有重复 ID，普通设置字段都有默�
     assert.equal(new Set(ids).size, ids.length);
     const fields = [...panel.matchAll(/data-setting="([^"]+)"/g)].map((match) => match[1]);
     for (const field of fields) assert.ok(Object.hasOwn(DEFAULT_SETTINGS, field), `未注册设置：${field}`);
-    for (const field of ['enabled', 'injectionEnabled', 'trackNarrativeNpcs', 'maxInjectedCharacters', 'maxInjectedEmotions']) {
+    for (const field of ['enabled', 'injectionEnabled', 'trackNarrativeNpcs', 'maxUpdatedCharacters', 'maxInjectedCharacters', 'maxInjectedEmotions', 'maxInjectedDesires']) {
         assert.ok(fields.includes(field), `缺少设置字段：${field}`);
     }
     assert.match(renderer, /root\(\)\?\.querySelectorAll\('\[data-setting\]'\)/);
@@ -76,11 +77,39 @@ test('面板支持打开关闭、拖动和明确时间标签', () => {
     assert.match(renderer, /预览，不会发送给主模型/);
 });
 
+test('标签名快捷规则和本地试过滤已接入面板', () => {
+    for (const id of [
+        'emotion-system-preprocess-rules', 'emotion-system-preprocess-sample',
+        'emotion-system-preprocess-output', 'emotion-system-preprocess-preview-status',
+    ]) assert.match(panel, new RegExp(`id="${id}"`));
+    assert.match(renderer, /filterJudgeText/);
+    assert.match(renderer, /function renderPreprocessPreview\(\)/);
+    assert.match(renderer, /emotion-system-preprocess-format/);
+    assert.match(renderer, /addEventListener\('input', renderPreprocessPreview\)/);
+    assert.ok(DEFAULT_SETTINGS.judgePreprocessRules.every((rule) => rule.format === 'tag'));
+    assert.deepEqual(DEFAULT_SETTINGS.judgePreprocessRules.map((rule) => rule.pattern), ['content', 'secrets', 'pocket_status', '摘要']);
+});
+
+test('更新保护提供滚动备份、文件导入导出和安全恢复入口', () => {
+    for (const id of [
+        'emotion-system-backup-export', 'emotion-system-backup-import', 'emotion-system-backup-file',
+        'emotion-system-backup-status', 'emotion-system-backup-list',
+    ]) assert.match(panel, new RegExp(`id="${id}"`));
+    assert.match(panel, /最近 3 份/);
+    assert.match(entry, /addRollingStateBackup/);
+    assert.match(entry, /return ensureChatState\(context\.chatMetadata\[STORAGE_KEY\]\)/);
+    assert.match(entry, /backupReason: 'before-import'/);
+    assert.match(entry, /backupReason: 'before-restore'/);
+    assert.match(renderer, /function renderBackups\(\)/);
+    assert.match(renderer, /onImportBackup/);
+    assert.match(renderer, /onRestoreBackup/);
+});
+
 test('发布版本一致且保留在线更新声明', () => {
-    assert.equal(manifest.version, '0.1.3');
-    assert.equal(pkg.version, '0.1.3');
-    assert.match(panel, /v0\.1\.3/);
-    assert.match(settings, /v0\.1\.3/);
+    assert.equal(manifest.version, '0.2.0');
+    assert.equal(pkg.version, '0.2.0');
+    assert.match(panel, /v0\.2\.0/);
+    assert.match(settings, /v0\.2\.0/);
     assert.equal(manifest.auto_update, true);
     assert.equal(manifest.homePage, 'https://github.com/Cherie1227/SillyTavern-EmotionSystem');
 });
