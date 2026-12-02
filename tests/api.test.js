@@ -54,7 +54,7 @@ test('连接测试使用最小请求且不发送空密钥', async () => {
         },
     });
     assert.deepEqual(result, { model: 'judge-v2', content: 'OK' });
-    assert.equal(captured.body.max_tokens, 8);
+    assert.equal(Object.hasOwn(captured.body, 'max_tokens'), false);
     assert.equal(captured.body.temperature, 0);
     assert.equal(captured.options.headers.Authorization, undefined);
 });

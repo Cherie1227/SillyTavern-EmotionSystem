@@ -18,7 +18,7 @@ export function userRosterEntry(persona) {
         characterId: `user:${hashString(identity)}`,
         characterName,
         characterKind: 'user',
-        profile: String(persona?.description || '').slice(0, 14000),
+        profile: String(persona?.description || ''),
         profileSource: 'user',
         trackingEnabled: false,
         sourceLabel: '用户人设',
@@ -42,7 +42,7 @@ export function buildCharacterRoster({ state, candidates = [], userPersona = nul
         characters.set(entry.characterId, {
             ...previous,
             ...entry,
-            profile: entry.profile || previous?.profile || '',
+            profile: entry.profileFields ? entry.profile : entry.profile || previous?.profile || '',
             profileSource: entry.profileSource || previous?.profileSource || '',
             trackingEnabled: typeof previous?.trackingEnabled === 'boolean'
                 ? previous.trackingEnabled
@@ -91,7 +91,7 @@ export function synchronizeCharacterRoster(rawState, options = {}) {
             addedCharacterIds.push(entry.characterId);
         }
         character.characterName = entry.characterName;
-        if (entry.profile && !['manual', 'world', 'narrative'].includes(character.profileSource)) {
+        if ((entry.profileFields || entry.profile) && !['manual', 'world', 'narrative'].includes(character.profileSource)) {
             character.profile = entry.profile;
             character.profileSource = entry.profileSource || entry.characterKind;
         }
@@ -112,7 +112,7 @@ export function createWorldCharacter(state, entryId, worldInfoEntries = []) {
     if (matches.length) throw new Error(`名单中已有同名角色“${characterName}”，无需重复收录。`);
     const characterId = npcCharacterId(characterName);
     const character = createCharacterState(characterId, characterName, 'npc');
-    character.profile = String(entry.content || '').slice(0, 14000);
+    character.profile = String(entry.content || '');
     character.profileSource = 'world';
     character.sourceEntryId = String(entry.entryId).slice(0, 100);
     character.trackingEnabled = true;

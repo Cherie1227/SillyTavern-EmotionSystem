@@ -49,7 +49,10 @@ export function buildJudgeMessages({
         turnId,
         emotionCatalog: EMOTION_DEFINITIONS.map(({ id, label, group, appraisal }) => ({ id, label, group, appraisal })),
         desireRootCategories: DESIRE_ROOT_CATEGORIES,
-        candidates,
+        // Only identity and source material belong here. The roster also holds
+        // derived personality observations for the standalone personality page.
+        candidates: (candidates || []).map(({ characterId, characterName, characterKind, profile, profileSource }) =>
+            ({ characterId, characterName, characterKind, profile, profileSource })),
         currentStates,
         targetMessage,
         contextMessages,

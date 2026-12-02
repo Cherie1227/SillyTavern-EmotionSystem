@@ -21,6 +21,29 @@ export function normalizeChatCompletionsUrl(value) {
     return url.toString();
 }
 
+export function apiCredentialRedactor({ apiKey, endpoint } = {}) {
+    const secrets = new Set([String(apiKey || '').trim()]);
+    if (endpoint) {
+        try {
+            const url = new URL(endpoint);
+            secrets.add(url.password);
+            if (url.password) secrets.add(decodeURIComponent(url.password));
+            for (const [name, value] of url.searchParams) {
+                if (/key|token|secret|password|signature|authorization/i.test(name)) {
+                    secrets.add(value);
+                    secrets.add(encodeURIComponent(value));
+                }
+            }
+        } catch { /* Invalid endpoints are reported by the request validator. */ }
+    }
+    secrets.delete('');
+    return (value) => {
+        let text = value;
+        for (const secret of secrets) text = text.split(secret).join('[密钥已隐藏]');
+        return text;
+    };
+}
+
 function responseText(payload, raw) {
     if (typeof payload?.error?.message === 'string') return payload.error.message;
     if (typeof payload?.message === 'string') return payload.message;
@@ -44,7 +67,7 @@ async function requestChat({
     jsonSchema,
     fetchImpl = globalThis.fetch,
     timeoutMs = 60000,
-    maxTokens = 4096,
+    capture,
     temperature = 0.2,
 }) {
     assertFetch(fetchImpl);
@@ -62,27 +85,31 @@ async function requestChat({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || 60000));
     try {
+        const body = { model: normalizedModel, messages: requestMessages, temperature };
+        capture?.input(body);
         const response = await fetchImpl(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify({
-                model: normalizedModel,
-                messages: requestMessages,
-                temperature,
-                max_tokens: maxTokens,
-            }),
+            body: JSON.stringify(body),
             signal: controller.signal,
         });
         const raw = await response.text();
+        capture?.output(raw);
         let payload = null;
         if (raw) {
             try { payload = JSON.parse(raw); } catch { /* Handled below. */ }
         }
-        if (!response.ok) throw new Error(`独立 API 请求失败（HTTP ${response.status}）：${responseText(payload, raw)}`);
+        if (!response.ok) {
+            throw new Error(`独立 API 请求失败（HTTP ${response.status}）：${responseText(payload, raw)}`);
+        }
         if (!payload || typeof payload !== 'object') throw new Error('独立 API 没有返回有效 JSON 响应。');
+        capture?.modelText(readChatContent(payload));
         return payload;
     } catch (error) {
         if (error?.name === 'AbortError') throw new Error('独立 API 请求超时，请检查地址、网络或模型服务。');
+        const message = String(error?.message || error);
+        const safe = apiCredentialRedactor({ apiKey, endpoint })(message);
+        if (safe !== message) throw new Error(safe);
         throw error;
     } finally {
         clearTimeout(timer);
@@ -104,7 +131,6 @@ export async function testIndependentConnection(options) {
         ...options,
         messages: [{ role: 'user', content: 'Reply with exactly OK.' }],
         jsonSchema: null,
-        maxTokens: 8,
         temperature: 0,
     });
     const content = readChatContent(payload).trim();
@@ -137,20 +163,25 @@ export function filterModelIds(models, query) {
     return sorted.filter((model) => model.toLocaleLowerCase().includes(keyword));
 }
 
-export async function fetchIndependentModels({ endpoint, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 60000 } = {}) {
+export async function fetchIndependentModels({ endpoint, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 60000, capture } = {}) {
     assertFetch(fetchImpl);
     const headers = { Accept: 'application/json' };
     if (String(apiKey || '').trim()) headers.Authorization = `Bearer ${String(apiKey).trim()}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || 60000));
     try {
-        const response = await fetchImpl(normalizeModelsUrl(endpoint), { method: 'GET', headers, signal: controller.signal });
+        const url = normalizeModelsUrl(endpoint);
+        capture?.input({ method: 'GET', path: new URL(url).pathname });
+        const response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
         const raw = await response.text();
+        capture?.output(raw);
         let payload = null;
         if (raw) {
             try { payload = JSON.parse(raw); } catch { /* Handled below. */ }
         }
-        if (!response.ok) throw new Error(`模型列表请求失败（HTTP ${response.status}）：${responseText(payload, raw)}`);
+        if (!response.ok) {
+            throw new Error(`模型列表请求失败（HTTP ${response.status}）：${responseText(payload, raw)}`);
+        }
         const source = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.models) ? payload.models : null;
         if (!source) throw new Error('模型列表响应中没有 data 或 models 数组。');
         const models = sortModelIds(source);
@@ -158,6 +189,9 @@ export async function fetchIndependentModels({ endpoint, apiKey, fetchImpl = glo
         return models;
     } catch (error) {
         if (error?.name === 'AbortError') throw new Error('模型列表请求超时，请检查地址、网络或服务。');
+        const message = String(error?.message || error);
+        const safe = apiCredentialRedactor({ apiKey, endpoint })(message);
+        if (safe !== message) throw new Error(safe);
         throw error;
     } finally {
         clearTimeout(timer);

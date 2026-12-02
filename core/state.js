@@ -1,3 +1,4 @@
+import { readPersonality } from './personality.js';
 import { EMOTION_BY_ID, SCHEMA_VERSION } from './constants.js';
 
 export function clamp(value, min, max) {
@@ -180,6 +181,7 @@ export function createChatState() {
         revision: 0,
         characters: {},
         processedTurns: [],
+        personalityTimeline: [],
         snapshots: [],
         eventLog: [],
         injectionLog: [],
@@ -199,7 +201,11 @@ export function ensureCharacterState(raw, fallbackId = '') {
     const characterKind = raw?.characterKind === 'user' || characterId.startsWith('user:') ? 'user'
         : raw?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
     const base = createCharacterState(characterId, String(raw?.characterName || characterId), characterKind);
-    base.profile = String(raw?.profile || '').slice(0, 14000);
+    base.profile = String(raw?.profile || '');
+    if (raw?.personality) base.personality = readPersonality(raw.personality);
+    if (Array.isArray(raw?.personalityProcessedTurns)) {
+        base.personalityProcessedTurns = raw.personalityProcessedTurns.filter((id) => typeof id === 'string');
+    }
     base.profileSource = ['manual', 'narrative', 'world', 'user', 'card'].includes(raw?.profileSource) ? raw.profileSource : '';
     base.sourceEntryId = String(raw?.sourceEntryId || '').slice(0, 100);
     base.trackingEnabled = typeof raw?.trackingEnabled === 'boolean' ? raw.trackingEnabled : characterKind !== 'user';
@@ -302,6 +308,13 @@ export function ensureChatState(raw) {
     if (!raw || typeof raw !== 'object') return base;
     base.revision = Math.max(0, Math.floor(clamp(raw.revision ?? 0, 0, Number.MAX_SAFE_INTEGER)));
     base.processedTurns = stringArray(raw.processedTurns, 100);
+    if (Array.isArray(raw.personalityTimeline)) {
+        base.personalityTimeline = raw.personalityTimeline.filter((row) => row && typeof row.turnId === 'string').map((row) => ({
+            turnId: row.turnId, playerKey: typeof row.playerKey === 'string' ? row.playerKey : '',
+            minutes: Number.isFinite(row.minutes) && row.minutes > 0 ? row.minutes : 0,
+            characterIds: Array.isArray(row.characterIds) ? row.characterIds.filter((id) => typeof id === 'string') : [],
+        }));
+    }
     base.snapshots = Array.isArray(raw.snapshots) ? clone(raw.snapshots).slice(-10) : [];
     base.eventLog = Array.isArray(raw.eventLog) ? clone(raw.eventLog).slice(-100) : [];
     base.injectionLog = Array.isArray(raw.injectionLog) ? clone(raw.injectionLog).slice(-100) : [];

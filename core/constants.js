@@ -1,6 +1,6 @@
 export const STORAGE_KEY = 'emotion_system_v1';
 export const SCHEMA_VERSION = 2;
-export const EXTENSION_VERSION = '0.4.1';
+export const EXTENSION_VERSION = '0.4.2';
 
 export const DEFAULT_SETTINGS = Object.freeze({
     enabled: false,
@@ -18,7 +18,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
     maxInjectedCharacters: 3,
     maxInjectedEmotions: 4,
     maxInjectedDesires: 2,
-    maxInjectionChars: 3500,
     padHalfLifeMinutes: 180,
     aftershockMultiplier: 0.5,
     independentApiEnabled: false,

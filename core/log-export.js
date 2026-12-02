@@ -36,7 +36,6 @@ function compactSettings(settings, activeProfile) {
         maxInjectedCharacters: settings.maxInjectedCharacters,
         maxInjectedEmotions: settings.maxInjectedEmotions,
         maxInjectedDesires: settings.maxInjectedDesires,
-        maxInjectionChars: settings.maxInjectionChars,
         padHalfLifeMinutes: settings.padHalfLifeMinutes,
         aftershockMultiplier: settings.aftershockMultiplier,
         independentApiEnabled: settings.independentApiEnabled === true,

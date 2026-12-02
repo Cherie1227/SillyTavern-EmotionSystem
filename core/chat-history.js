@@ -11,6 +11,47 @@ export function deletedRange(previous, current) {
     return { start, count };
 }
 
+// Remove evidence with a deleted source and preserve its offset *within* each
+// surviving floor when a preceding interval disappears from the story.
+function remapPersonalityHistory(state, turnId) {
+    const removedTimeAtTurn = new Map();
+    let deletedMinutes = 0;
+    state.personalityTimeline = (state.personalityTimeline || []).flatMap((entry) => {
+        const nextId = turnId(entry.turnId);
+        if (!nextId) {
+            deletedMinutes += entry.minutes;
+            return [];
+        }
+        removedTimeAtTurn.set(nextId, deletedMinutes);
+        return [{ ...entry, turnId: nextId }];
+    });
+
+    for (const characters of [state.characters, ...state.snapshots.map((snap) => snap?.characters)]) {
+        for (const character of Object.values(characters || {})) {
+            if (!character || typeof character !== 'object') continue;
+            if (Array.isArray(character.personalityProcessedTurns)) {
+                character.personalityProcessedTurns = character.personalityProcessedTurns.map(turnId)
+                    .filter(Boolean);
+            }
+            if (Array.isArray(character.personality?.observations)) {
+                character.personality.observations = character.personality.observations.flatMap((row) => {
+                    const nextId = row?.turnId && turnId(row.turnId);
+                    if (!nextId) return [];
+                    const shift = removedTimeAtTurn.get(nextId) || 0;
+                    const time = Number.isFinite(row.storyMinutes) ? Math.max(0, row.storyMinutes - shift) : null;
+                    const earliest = Number.isFinite(row.earliestMinute) ? Math.max(0, row.earliestMinute - shift) : time;
+                    return [{ ...row, turnId: nextId, storyMinutes: time, earliestMinute: earliest }];
+                });
+            }
+        }
+    }
+}
+
+export function prunePersonalityTurns(state, obsoleteIds) {
+    if (!obsoleteIds.size) return;
+    remapPersonalityHistory(state, (id) => obsoleteIds.has(id) ? null : id);
+}
+
 export function reindexChatHistory(state, start, count) {
     function messageIndex(index) {
         if (!Number.isInteger(index) || index < start) return index;
@@ -24,6 +65,11 @@ export function reindexChatHistory(state, start, count) {
         // Retain the event as history, outside all current message namespaces.
         return index < 0 ? `deleted-${state.revision}-${value}` : `m${index}${match[2]}`;
     }
+
+    remapPersonalityHistory(state, (value) => {
+        const id = turnId(value);
+        return id.startsWith('deleted-') ? null : id;
+    });
 
     function updateCharacters(characters) {
         for (const character of Object.values(characters || {})) {

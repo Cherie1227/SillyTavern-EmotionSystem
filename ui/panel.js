@@ -5,21 +5,9 @@ import { DEFAULT_SETTINGS, EMOTION_BY_ID } from '../core/constants.js';
 import { round } from '../core/state.js';
 import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } from '../core/input-filter.js';
 
-function byId(id) {
-    return document.getElementById(id);
-}
-
-function text(id, value) {
-    const element = byId(id);
-    if (element) element.textContent = String(value ?? '');
-}
-
-function make(tag, className = '', content = '') {
-    const element = document.createElement(tag);
-    if (className) element.className = className;
-    if (content !== '') element.textContent = String(content);
-    return element;
-}
+import { byId, make, text } from './elements.js';
+import { createPersonalityPage } from './personality.js';
+import { createIoPage } from './io.js';
 
 function signed(value) {
     const number = Number(value) || 0;
@@ -62,6 +50,9 @@ export function createEmotionPanelController({
     getSettings,
     saveSettings,
     onAnalyze,
+    onPersonalityAnalyze,
+    getIORecords,
+    getPersonalityPlayer,
     onUndo,
     onReset,
     onTestApi,
@@ -82,17 +73,48 @@ export function createEmotionPanelController({
     let selectedCharacterId = '';
     let showAll = false;
     let bound = false;
-    let currentTab = 'panel';
+    let currentTab = 'personality';
+    let ioSection = 'records';
     let activeProfileId = '';
     let availableModels = [];
     let modelsProfileId = '';
     const runtimeApiKeys = new Map();
+    const personality = createPersonalityPage({
+        getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze,
+        selectCharacter: (id) => { selectedCharacterId = id; },
+    });
+    const io = createIoPage(getIORecords);
+
+    function renderPersonality() {
+        if (currentTab === 'personality' && !root()?.hidden) personality.render(selectedCharacterId);
+    }
+
+    function renderIO() {
+        if (currentTab === 'injection' && ioSection === 'records' && !root()?.hidden) io.render();
+    }
 
     function root() {
         return byId('emotion-system-floating-panel');
     }
 
+    function showIoSection(section) {
+        ioSection = section;
+        const records = section === 'records';
+        byId('emotion-system-io-tab-records')?.setAttribute('aria-pressed', String(records));
+        byId('emotion-system-io-tab-injection')?.setAttribute('aria-pressed', String(!records));
+        const recordPage = byId('emotion-system-io-page');
+        const injectionPage = byId('emotion-system-injection-config');
+        if (recordPage) recordPage.hidden = !records;
+        if (injectionPage) injectionPage.hidden = records;
+        if (records) renderIO();
+        else renderInjectionPreview();
+    }
+
     function switchTab(name) {
+        if (name === 'io') {
+            ioSection = 'records';
+            name = 'injection';
+        }
         const panel = root();
         if (!panel || !panel.querySelector(`[data-emotion-page="${name}"]`)) return;
         if (bound && currentTab === 'settings' && name !== 'settings') saveCurrentApiForm();
@@ -106,7 +128,8 @@ export function createEmotionPanelController({
         panel.querySelectorAll('[data-emotion-page]').forEach((page) => {
             page.hidden = page.dataset.emotionPage !== name;
         });
-        if (name === 'injection') renderInjectionPreview();
+        if (name === 'personality') renderPersonality();
+        else if (name === 'injection') showIoSection(ioSection);
         else if (name === 'characters') renderRoster();
         else if (name === 'settings') {
             updateApiVisibility();
@@ -118,12 +141,10 @@ export function createEmotionPanelController({
 
     function renderEvents(events) {
         const container = byId('emotion-system-event-list');
-        if (!container) return;
+        const desires = byId('emotion-system-desire-event-list');
+        if (!container || !desires) return;
         container.replaceChildren();
-        if (!events.length) {
-            container.append(make('div', 'emotion-system-empty', '还没有可显示的结算记录。'));
-            return;
-        }
+        desires.replaceChildren();
         for (const event of events) {
             const card = make('article', 'emotion-system-event');
             const timeDetails = [eventTime(event.appliedAt)];
@@ -139,13 +160,19 @@ export function createEmotionPanelController({
                 if (change.rootId && !change.rootId.startsWith('legacy:')) line.append(make('small', '', `起因标识：${change.rootId}`));
                 card.append(line);
             }
+            const desireCard = make('article', 'emotion-system-event');
+            desireCard.append(make('div', 'emotion-system-event-meta', timeDetails.join(' · ')));
             for (const change of event.desireChanges) {
                 const line = make('div', 'emotion-system-event-change is-desire');
                 const delta = change.delta === null ? '' : `（${signed(change.delta)}）`;
                 line.append(document.createTextNode(`欲望｜${change.label} · ${change.fieldLabel} ${change.before} → ${change.after}${delta}`));
                 if (change.cause) line.append(make('small', '', change.cause));
-                card.append(line);
+                desireCard.append(line);
             }
+            if (!event.desireChanges.length && event.desireIds.length) {
+                desireCard.append(make('div', 'emotion-system-event-change', `涉及目标：${event.desireIds.join('、')}`));
+            }
+            if (desireCard.childElementCount > 1) desires.append(desireCard);
             if (!event.changes.length && (event.emotionIds.length || event.releaseIds.length)) {
                 card.append(make('div', 'emotion-system-event-change', `涉及情绪：${[...event.emotionIds, ...event.releaseIds].join('、')}`));
             }
@@ -156,7 +183,10 @@ export function createEmotionPanelController({
                 && !event.releaseIds.length && !event.desireIds.length && !event.stressDelta && !event.fatigueDelta) {
                 card.append(make('div', 'emotion-system-event-change', '本轮只有即时状态变化或没有数值变化。'));
             }
-            container.append(card);
+            if (card.childElementCount > 1) container.append(card);
+        }
+        for (const list of [container, desires]) {
+            if (!list.childElementCount) list.append(make('div', 'emotion-system-empty', '还没有可显示的结算记录。'));
         }
     }
 
@@ -266,6 +296,8 @@ export function createEmotionPanelController({
     }
 
     function render() {
+        renderPersonality();
+        renderIO();
         const summary = byId('emotion-system-panel-summary');
         if (!summary) return;
         const model = buildPanelModel(getChatState(), selectedCharacterId, { showAll });
@@ -274,7 +306,7 @@ export function createEmotionPanelController({
         const trackedCount = model.characters.filter((character) => character.trackingEnabled).length;
         text('emotion-system-panel-summary', model.characters.length
             ? `${model.characters.length} 名角色已保存 · ${trackedCount} 名参与判定 · 含 ${npcCount} 名 NPC · 当前聊天独立存储`
-            : '还没有角色记录，请先在“角色”页同步来源。');
+            : '还没有角色记录，请先在角色管理页同步来源。');
 
         const tabs = byId('emotion-system-character-tabs');
         tabs?.replaceChildren();
@@ -294,6 +326,20 @@ export function createEmotionPanelController({
             tabs?.append(button);
         }
 
+        const picker = byId('emotion-system-desire-character');
+        if (picker) {
+            picker.replaceChildren(...model.characters.map((character) => {
+                const option = make('option', '', character.characterName);
+                option.value = character.characterId;
+                return option;
+            }));
+            picker.value = selectedCharacterId;
+            picker.disabled = !model.selected;
+        }
+        const desireEmpty = byId('emotion-system-desire-empty');
+        if (desireEmpty) desireEmpty.hidden = Boolean(model.selected);
+        const desireContent = byId('emotion-system-desire-content');
+        if (desireContent) desireContent.hidden = !model.selected;
         const empty = byId('emotion-system-character-empty');
         const content = byId('emotion-system-character-content');
         if (empty) empty.hidden = Boolean(model.selected);
@@ -589,7 +635,8 @@ export function createEmotionPanelController({
         if (!preview.availableCharacters.length) list?.append(make('div', 'emotion-system-empty', '尚未识别到角色卡或 NPC。'));
 
         output.textContent = preview.text || '当前没有可注入的状态。';
-        text('emotion-system-injection-count', `${preview.text.length} / ${preview.maxChars} 字符 · ${preview.includedCharacters.length} 名角色`);
+        const length = Number.isFinite(preview.maxChars) ? `${preview.text.length} / ${preview.maxChars}` : preview.text.length;
+        text('emotion-system-injection-count', `${length} 字符 · ${preview.includedCharacters.length} 名角色`);
         const status = byId('emotion-system-injection-status');
         if (status) {
             const notes = [];
@@ -1041,6 +1088,15 @@ export function createEmotionPanelController({
     function bind() {
         if (bound) return;
         bound = true;
+        personality.bind();
+        io.bind();
+        byId('emotion-system-io-tab-records')?.addEventListener('click', () => showIoSection('records'));
+        byId('emotion-system-io-tab-injection')?.addEventListener('click', () => showIoSection('injection'));
+        byId('emotion-system-desire-character')?.addEventListener('change', (event) => {
+            selectedCharacterId = event.target.value;
+            render();
+        });
+        byId('emotion-system-desire-analyze')?.addEventListener('click', onAnalyze);
         const tabButtons = [...(root()?.querySelectorAll('[data-emotion-tab]') || [])];
         tabButtons.forEach((button, index) => {
             button.addEventListener('click', () => switchTab(button.dataset.emotionTab));
@@ -1308,6 +1364,8 @@ export function createEmotionPanelController({
         close,
         render,
         renderInjectionPreview,
+        renderPersonality,
+        renderIO,
         renderBackups,
         switchTab,
         getActiveApiProfile: () => {
@@ -1315,6 +1373,10 @@ export function createEmotionPanelController({
             const profile = selectedApiProfile(settings);
             return getActiveApiProfile(settings, runtimeApiKeys.get(profile.id));
         },
-        resetSelection: () => { selectedCharacterId = ''; },
+        resetSelection: () => {
+            selectedCharacterId = '';
+            personality.reset();
+            io.reset();
+        },
     };
 }

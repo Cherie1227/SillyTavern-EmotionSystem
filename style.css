@@ -215,7 +215,7 @@
 .emotion-system-tabs {
     display: grid;
     flex: 0 0 auto;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 5px;
     padding: 4px;
     border: 1px solid var(--es-border);
@@ -1635,5 +1635,342 @@
     .emotion-system-settings * {
         scroll-behavior: auto !important;
         transition: none !important;
+    }
+}
+
+/* The personality plot uses a common 0–100 scale; a broken line marks missing evidence. */
+#emotion-system-personality-body,
+#emotion-system-io-detail {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+
+#emotion-system-personality-page .emotion-system-page-heading {
+    align-items: center;
+}
+
+#emotion-system-personality-page .emotion-system-inline-buttons {
+    min-width: 0;
+}
+
+#emotion-system-personality-character {
+    max-width: min(100%, 16em);
+}
+
+#emotion-system-personality-status:empty,
+#emotion-system-io-copy-status:empty {
+    display: none;
+}
+
+.es-persona-chart,
+.es-persona-facets {
+    display: grid;
+    gap: 4px;
+    margin: 10px 0;
+}
+
+.es-persona-axis {
+    display: grid;
+    grid-template-columns: 9em minmax(36px, 1fr) 3.3em;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    min-height: 42px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.es-persona-axis:hover,
+.es-persona-axis[aria-pressed="true"] {
+    background: var(--es-panel);
+    border-color: var(--es-border);
+}
+
+.es-persona-axis[aria-pressed="true"] {
+    box-shadow: inset 3px 0 0 var(--es-accent);
+}
+
+.es-persona-axis-name,
+.es-persona-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.es-persona-axis-name b {
+    min-width: 1.3em;
+    color: var(--es-muted);
+    font: 600 .76em/1 ui-monospace, monospace;
+    text-align: center;
+}
+
+.es-persona-axis-name {
+    font-size: .9em;
+}
+
+.es-persona-legend {
+    font-size: .78em;
+    white-space: nowrap;
+}
+
+.es-persona-open-dot,
+.es-persona-solid-dot {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+
+.es-persona-open-dot {
+    border: 2px solid currentColor;
+    color: var(--es-muted);
+    background: transparent;
+}
+
+.es-persona-solid-dot {
+    width: 6px;
+    height: 6px;
+    background: var(--es-accent);
+}
+
+.es-persona-axis-track {
+    position: relative;
+    min-height: 20px;
+    background: repeating-linear-gradient(90deg, var(--es-border) 0 3px, transparent 3px 7px) center / 100% 1px no-repeat;
+}
+
+.es-persona-axis-track.has-value {
+    background: linear-gradient(var(--es-border), var(--es-border)) center / 100% 2px no-repeat;
+}
+
+.es-persona-axis-track i {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.es-persona-axis-score,
+.es-persona-facet-score {
+    color: var(--es-muted);
+    font-variant-numeric: tabular-nums;
+    font-size: .86em;
+    text-align: right;
+}
+
+.es-persona-facet {
+    padding: 0 8px;
+    border-top: 1px solid var(--es-border);
+}
+
+.es-persona-facet > summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 42px;
+    color: inherit;
+    cursor: pointer;
+}
+
+.es-persona-facet > summary::-webkit-details-marker {
+    display: none;
+}
+
+.es-persona-facet > summary::before {
+    content: '▸';
+    color: var(--es-muted);
+}
+
+.es-persona-facet[open] > summary::before {
+    content: '▾';
+}
+
+.es-persona-facet-score {
+    margin-left: auto;
+}
+
+.es-persona-facet > .emotion-system-card-note {
+    margin: 3px 0 12px;
+}
+
+.es-persona-evidence {
+    margin: 0 0 12px;
+}
+
+.es-persona-caption {
+    display: block;
+    font-size: .82em;
+    margin: 5px 0;
+}
+
+.es-persona-entry {
+    padding: 6px 0;
+    line-height: 1.6;
+    font-size: .85em;
+    overflow-wrap: anywhere;
+}
+
+.es-persona-entry p,
+.es-persona-entry blockquote {
+    margin: 4px 0;
+}
+
+.es-persona-entry-meta {
+    font-size: .92em;
+    color: var(--es-muted);
+}
+
+.es-persona-entry blockquote {
+    border-inline-start: 2px solid var(--es-border);
+    padding-inline-start: 10px;
+    white-space: pre-wrap;
+}
+
+.es-io-picker {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.es-io-picker select {
+    max-width: 100%;
+    min-width: 0;
+}
+
+.es-io-text {
+    max-height: 45vh;
+    overflow: auto;
+    margin: 8px 0 0;
+    padding: 12px;
+    background: var(--es-panel);
+    border: 1px solid var(--es-border);
+    border-radius: 7px;
+    color: inherit;
+    font: .82em/1.65 ui-monospace, "Cascadia Mono", monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+#emotion-system-io-raw-section {
+    margin-top: 12px;
+}
+
+#emotion-system-io-page summary,
+#emotion-system-personality-page summary {
+    cursor: pointer;
+}
+
+@media (max-width: 760px) {
+    #emotion-system-personality-page .emotion-system-page-heading {
+        align-items: stretch;
+    }
+    #emotion-system-personality-character {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+}
+
+@media (max-width: 480px) {
+    .emotion-system-tabs {
+        gap: 2px;
+        padding: 3px;
+    }
+    .emotion-system-tab > small {
+        font-size: .6em;
+    }
+    .es-persona-axis {
+        grid-template-columns: 7.4em minmax(28px, 1fr) 2.9em;
+        gap: 8px;
+        padding: 4px 7px;
+    }
+    .es-persona-axis-name {
+        gap: 4px;
+    }
+}
+
+.es-persona-lenses {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-self: start;
+    width: min(100%, 25em);
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--es-border);
+    border-radius: 8px;
+    background: var(--es-panel);
+}
+
+.es-persona-lenses > button {
+    min-height: 40px;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--es-muted);
+    cursor: pointer;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.es-persona-lenses > button[aria-pressed="true"] {
+    border-color: var(--es-accent);
+    background: color-mix(in srgb, var(--es-accent) 11%, transparent);
+    color: inherit;
+    font-weight: 650;
+}
+
+.es-io-subpage {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+}
+.emotion-system-tabs {
+    grid-template-columns: 0.7fr 0.7fr 0.7fr 1fr 1.5fr 1.9fr;
+}
+.emotion-system-tab > span {
+    overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+    .emotion-system-tabs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .emotion-system-tab {
+        min-height: 34px;
+        padding: 5px 2px;
+        font-size: .84em;
+    }
+}
+
+.es-tab-word {
+    white-space: nowrap;
+}
+.emotion-system-card-heading > .es-persona-legend,
+.es-persona-legend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.emotion-system-card-heading > .es-persona-legend {
+    gap: 8px;
+}
+@media (max-width: 760px) {
+    #emotion-system-personality-page .emotion-system-inline-buttons,
+    #emotion-system-desire-page .emotion-system-inline-buttons {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        width: 100%;
+    }
+    #emotion-system-personality-character,
+    #emotion-system-desire-character {
+        width: 100%;
+        max-width: none;
+        min-width: 0;
     }
 }
