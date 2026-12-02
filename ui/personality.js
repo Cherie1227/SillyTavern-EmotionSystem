@@ -1,4 +1,4 @@
-import { getPersonalityView } from '../core/personality.js';
+import { getHabitRecords, getPersonalityView } from '../core/personality.js';
 import { PERSONALITY_GROUPS } from '../core/personality-catalog.js';
 import { byId, make } from './elements.js';
 
@@ -8,7 +8,7 @@ const routeNames = { long_term: '长期经历', shock: '重大事件后续', pra
 const sourceNames = { personality: '性格设定', description: '角色描述', scenario: '场景设定', mes_example: '示例对白', profile: '人物档案', manual: '手动档案', world: '世界书' };
 const audiences = { shared: '通用', user: '对玩家', others: '对外', specific: '特定对象' };
 const tiers = { local: '局部', general: '一般', core: '核心' };
-const noteTypes = { principle: '人物原则', habit: '情境习惯', description: '性格描述' };
+const noteTypes = { principle: '人物原则', description: '性格描述' };
 const noteStatuses = { baseline: '初始设定', observation: '剧情观察', corroborated: '印证已有', established: '当前已确认' };
 const evidenceKinds = { start: '变化起点', observe: '当轮观察', repeat: '印证已有', contrast: '前后对照', feeling: '内在体验', confirmation: '后续检验' };
 
@@ -145,6 +145,69 @@ function noteDetails(note) {
     return article;
 }
 
+const habitStatuses = { established: '已确认', observed: '观察中', paused: '已暂停', retired: '已结束' };
+
+function habitDetails(habit, open) {
+    const item = make('details', 'es-persona-habit');
+    item.dataset.habitId = habit.id;
+    item.open = open.has(habit.id);
+    const title = make('summary');
+    title.append(make('strong', '', habit.meaning || habit.reactions?.join('、') || '习惯记录'),
+        make('small', '', habitStatuses[habit.status] || '历史记录'));
+    item.append(title);
+    const body = make('div', 'es-persona-habit-detail');
+    const add = (label, value) => { if (value) body.append(make('p', '', label + ' · ' + value)); };
+    add('范围', [...new Set([audiences[habit.audience], habit.target, habit.domain, habit.scopeKey,
+        { situation: '特定场景', relationship: '特定关系' }[habit.scope]].filter(Boolean))].join(' · '));
+    add('关系阶段', habit.stage);
+    add('生效条件', habit.condition);
+    if (habit.trigger !== habit.condition) add('触发', habit.trigger);
+    if (habit.reactions?.length && habit.meaning) add('表现', habit.reactions.join('、'));
+    add('例外', habit.exception);
+    const source = sourceNames[habit.source] || ({ story: '剧情正文', card: '角色卡' })[habit.source] || habit.source;
+    add('依据', [source, floorName(habit.turnId), habit.evidenceCount ? habit.evidenceCount + ' 条证据' : ''].filter(Boolean).join(' · '));
+    const proof = habit.habitQuote || habit.quote;
+    if (proof) body.append(make('blockquote', '', proof));
+    const last = habit.lastOpportunity;
+    if (last?.quote) {
+        add('最近适用记录', [floorName(last.turnId), last.status === 'matched' ? '符合触发条件' : '触发条件排除'].filter(Boolean).join(' · '));
+        if (last.quote !== proof) body.append(make('blockquote', '', last.quote));
+    }
+    item.append(body);
+    return item;
+}
+
+function renderHabits(personality, player, sameSelection) {
+    const list = el('habits-list');
+    if (!list) return;
+    const rows = getHabitRecords(personality, player?.key || '');
+    const open = new Set(sameSelection ? [...list.querySelectorAll('[data-habit-id][open]')].map(item => item.dataset.habitId) : []);
+    const showPast = sameSelection && list.querySelector('.es-persona-habit-history')?.open;
+    const personal = [], directed = [], history = [];
+    for (const row of rows) {
+        if (row.audience === 'user' && (!player?.key || (row.audienceKey && row.audienceKey !== player.key))) continue;
+        if (row.status !== 'established') history.push(row);
+        else if (row.audience === 'shared') personal.push(row);
+        else if (row.audience === 'user') directed.push(row);
+        else history.push(row);
+    }
+    const nodes = [];
+    for (const [title, group] of [['个人习惯', personal], [player?.name ? '对 ' + player.name + ' 的习惯' : '对当前玩家的习惯', directed]]) {
+        const section = make('section', 'es-persona-habit-group');
+        section.append(make('h5', '', title));
+        if (group.length) section.append(...group.map(row => habitDetails(row, open)));
+        else section.append(make('p', 'emotion-system-card-note', '暂无已确认的习惯。'));
+        nodes.push(section);
+    }
+    if (history.length) {
+        const box = make('details', 'es-persona-habit-history');
+        box.open = Boolean(showPast);
+        box.append(make('summary', '', '观察、历史与其他适用范围 · ' + history.length), ...history.map(row => habitDetails(row, open)));
+        nodes.push(box);
+    }
+    list.replaceChildren(...nodes);
+}
+
 function chartRow(domain, selected, choose, otherValue, otherLabel) {
     const row = make('button', 'es-persona-axis');
     row.type = 'button';
@@ -182,6 +245,7 @@ function chartRow(domain, selected, choose, otherValue, otherLabel) {
 
 export function createPersonalityPage({ getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze, selectCharacter }) {
     let selectedId = '';
+    let selectedPlayerKey = '';
     let domainId = '';
     let groupId = 'all';
     let lens = 'others';
@@ -231,6 +295,8 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         el('user').setAttribute('aria-pressed', String(lens === 'user'));
         el('others').setAttribute('aria-pressed', String(lens === 'others'));
         const model = saved?.personality;
+        renderHabits(model, player, sameCharacter && selectedPlayerKey === (player?.key || ''));
+        selectedPlayerKey = player?.key || '';
         const changedPlayer = Boolean(model && player?.key && model.playerKey !== player.key);
         const visibleModel = changedPlayer ? { ...model, playerKey: player.key } : model;
         const view = getPersonalityView(visibleModel, lens);
@@ -357,13 +423,14 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         generation++;
         lens = 'others';
         selectedId = '';
+        selectedPlayerKey = '';
         domainId = '';
         groupId = 'all';
         if (el('show-unknown')) el('show-unknown').checked = false;
         notices.clear();
         if (el('compare')) el('compare').checked = false;
         pending.clear();
-        for (const id of ['status', 'character', 'chart', 'facets', 'dark-list', 'notes-list', 'group', 'domain-title', 'caption']) {
+        for (const id of ['status', 'character', 'chart', 'facets', 'dark-list', 'notes-list', 'habits-list', 'group', 'domain-title', 'caption']) {
             el(id)?.replaceChildren();
         }
         if (el('body')) el('body').hidden = true;

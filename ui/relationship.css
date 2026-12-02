@@ -39,10 +39,12 @@
 .es-rel-value[data-sign="-1"] { color: var(--es-negative); }
 .es-rel-meter, .es-rel-caption { grid-column: 1 / -1; }
 .es-rel-meter { display: block; position: relative; height: .42rem; border-radius: .4rem; background: var(--es-border); }
-.es-rel-meter::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--SmartThemeBodyColor, #ddd); opacity: .85; }
+.es-rel-meter[data-scale="bipolar"]::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--SmartThemeBodyColor, #ddd); opacity: .85; }
 .es-rel-meter i { display: block; position: absolute; height: 100%; border-radius: inherit; }
 .es-rel-meter .is-positive { background: var(--es-positive); }
 .es-rel-meter .is-negative { background: var(--es-negative); }
+.es-rel-field[data-field="resentment"] .es-rel-value[data-sign="1"] { color: var(--es-negative); }
+.es-rel-meter .is-resentment { background: var(--es-negative); }
 .es-rel-field-detail, .es-rel-context-item, .es-rel-change { padding: .65rem .85rem; border-top: 1px solid var(--es-border); font-size: .9em; }
 .es-rel-field-detail { gap: .4rem; }
 .es-rel-change, .es-rel-context-item { display: grid; gap: .25rem; min-width: 0; }
