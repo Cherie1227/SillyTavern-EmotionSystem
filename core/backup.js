@@ -1,4 +1,5 @@
 import { clone, ensureChatState } from './state.js';
+import { packRelationshipState } from './relationship-storage.js';
 
 export const BACKUP_STORAGE_KEY = 'emotion_system_backups_v1';
 export const BACKUP_FORMAT = 'sillytavern-emotion-system-state';
@@ -20,14 +21,14 @@ function timestamp(options) {
 }
 
 function backupState(raw, includeWorldInfo) {
-    const state = isRecord(raw) ? clone(raw) : ensureChatState(raw);
+    const state = isRecord(raw) ? clone(packRelationshipState(raw)) : ensureChatState(raw);
     // Debug logs have a separate export. Keeping them out prevents rolling backups
     // from multiplying prompt and response payload storage inside every chat.
     // Rolling copies share a chat with the live source snapshots. Only explicit
     // exports carry these potentially long background excerpts to another file.
     if (!includeWorldInfo) state.worldInfoSnapshots = [];
     for (const field of DEBUG_LOG_FIELDS) state[field] = [];
-    return state;
+    return packRelationshipState(state);
 }
 
 function hasStateContent(raw) {
@@ -35,6 +36,7 @@ function hasStateContent(raw) {
     const state = ensureChatState(raw);
     return (isRecord(raw.characters) && Object.keys(raw.characters).length > 0)
         || state.processedTurns.length > 0 || state.eventLog.length > 0 || state.snapshots.length > 0
+        || state.relationshipPreferences.length > 0 || state.relationshipSourceSnapshots.length > 0
         || state.worldbookPreferences.mode === 'manual' || state.worldbookPreferences.books.length > 0
         || state.worldbookPreferences.pins.length > 0 || state.worldbookPreferences.animaHistory === 'ignore'
         || state.injection.mode === 'custom' || state.injection.characterIds.length > 0;
@@ -91,7 +93,7 @@ export function addRollingStateBackup(metadata, rawState, options = {}) {
 
 export function createBackupDownload(rawState, options = {}) {
     const backup = createStateBackup(rawState, { ...options, reason: 'manual-export' });
-    backup.state = ensureChatState(backup.state);
+    backup.state = packRelationshipState(ensureChatState(backup.state));
     const date = backup.createdAt.replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z').replace('T', '-');
     return {
         content: JSON.stringify(backup, null, 2),

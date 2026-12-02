@@ -1,4 +1,7 @@
 import { normalizeWorldbookPreferences } from './worldbooks.js';
+import { readRelationship } from './relationship.js';
+import { normalizeRelationshipSettings } from './relationship-sources.js';
+import { unpackRelationshipSnapshots } from './relationship-storage.js';
 import { readPersonality } from './personality.js';
 import { EMOTION_BY_ID, SCHEMA_VERSION } from './constants.js';
 
@@ -204,6 +207,9 @@ export function createChatState() {
         characters: {},
         processedTurns: [],
         personalityTimeline: [],
+        relationshipPreferences: [],
+        relationshipSourceSnapshots: [],
+        relationshipSeed: '',
         snapshots: [],
         eventLog: [],
         injectionLog: [],
@@ -226,6 +232,7 @@ export function ensureCharacterState(raw, fallbackId = '') {
         : raw?.characterKind === 'npc' || characterId.startsWith('npc:') ? 'npc' : 'card';
     const base = createCharacterState(characterId, String(raw?.characterName || characterId), characterKind);
     base.profile = String(raw?.profile || '');
+    if (raw?.relationship) base.relationship = readRelationship(raw.relationship);
     if (raw?.personality) base.personality = readPersonality(raw.personality);
     if (Array.isArray(raw?.personalityProcessedTurns)) {
         base.personalityProcessedTurns = raw.personalityProcessedTurns.filter((id) => typeof id === 'string');
@@ -336,10 +343,19 @@ export function ensureChatState(raw) {
     if (Array.isArray(raw.personalityTimeline)) {
         base.personalityTimeline = raw.personalityTimeline.filter((row) => row && typeof row.turnId === 'string').map((row) => ({
             turnId: row.turnId, playerKey: typeof row.playerKey === 'string' ? row.playerKey : '',
+            ...(Array.isArray(row.relationshipCharacterIds) ? { relationshipCharacterIds: row.relationshipCharacterIds.filter(id => typeof id === 'string') } : {}),
             minutes: Number.isFinite(row.minutes) && row.minutes > 0 ? row.minutes : 0,
             characterIds: Array.isArray(row.characterIds) ? row.characterIds.filter((id) => typeof id === 'string') : [],
         }));
     }
+    base.relationshipSeed = typeof raw.relationshipSeed === 'string' ? raw.relationshipSeed : '';
+    if (Array.isArray(raw.relationshipPreferences)) {
+        base.relationshipPreferences = raw.relationshipPreferences.filter(row => row && typeof row.characterId === 'string'
+            && typeof row.playerKey === 'string').map(({ characterId, playerKey, settings }) =>
+            ({ characterId, playerKey, settings: normalizeRelationshipSettings(settings) }));
+    }
+    base.relationshipSourceSnapshots = unpackRelationshipSnapshots(raw.relationshipSourceSnapshots).filter(row =>
+        row && typeof row.turnId === 'string' && typeof row.playerKey === 'string' && Array.isArray(row.pre) && Array.isArray(row.end));
     base.worldbookPreferences = normalizeWorldbookPreferences(raw.worldbookPreferences);
     base.worldInfoSnapshots = Array.isArray(raw.worldInfoSnapshots)
         ? clone(raw.worldInfoSnapshots.filter((row) => row && typeof row.turnId === 'string'
