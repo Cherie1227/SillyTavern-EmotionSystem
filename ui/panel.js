@@ -1,3 +1,4 @@
+import { createNotebookShell } from './notebook-shell.js';
 import { createManualAnalysis } from './manual-analysis.js';
 import { createTideBottle } from './tide-bottle.js';
 import { buildPanelModel } from '../core/panel.js';
@@ -55,6 +56,7 @@ function eventTime(value) {
 
 export function createEmotionPanelController({
     getChatState,
+    getHostContext = () => globalThis.SillyTavern?.getContext?.(),
     getSettings,
     saveSettings,
     onAnalyze, getManualAnalysisTarget, onReanalyze,
@@ -87,9 +89,15 @@ export function createEmotionPanelController({
     let relationshipPreview = null;
     const personaNames = createPersonaNames();
     const emotionPage = createEmotionPage();
-    const desirePage = createDesirePage();
+    const desirePage = createDesirePage({getFloorKey: () => {
+        const host = getHostContext();
+        const chat = host?.chat || [];
+        const last = chat[chat.length - 1];
+        return JSON.stringify([host?.chatId, host?.groupId, chat.length, last?.send_date, last?.swipe_id]);
+    }});
+    const notebook = createNotebookShell({navigate:switchTab});
     let bound = false;
-    let currentTab = 'personality';
+    let currentTab = 'home';
     const manual = createManualAnalysis({getManualAnalysisTarget, onReanalyze, onAnalyze});
     const bottle = createTideBottle(() => {
         const pickerId = {personality:'emotion-system-personality-character', relationship:'emotion-system-rel-character',
@@ -112,14 +120,14 @@ export function createEmotionPanelController({
     const runtimeApiKeys = new Map();
     const personality = createPersonalityPage({
         getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze,
-        selectCharacter: (id) => { if (id !== selectedCharacterId) bottle.close(false); selectedCharacterId = id; },
+        selectCharacter: selectNotebookCharacter,
     });
     const io = createIoPage(getIORecords,cancelIORequest);
     const relationship = createRelationshipPage({
         getChatState, getRoster, getPersonalityPlayer, onRelationshipAnalyze, getRelationshipSources,
         getRelationshipPrompts, onRelationshipSourcesChange,
         getPreview: () => relationshipPreview,
-        selectCharacter: (id) => { if (id !== selectedCharacterId) bottle.close(false); selectedCharacterId = id; },
+        selectCharacter: selectNotebookCharacter,
         openIo: (id) => {
             switchTab('io');
             io.openRelationship(id);
@@ -171,7 +179,7 @@ export function createEmotionPanelController({
         }
         const panel = root();
         if (!panel || !panel.querySelector(`[data-emotion-page="${name}"]`)) return;
-        if (name !== currentTab) { bottle.close(false); manual.close(false); }
+        if (name !== currentTab) { bottle.close(false); manual.close(false); desirePage.closeSecret?.(); }
         manual.refresh();
         if (currentTab === 'characters' && name !== currentTab) rosterNavigation++;
         if (bound && currentTab === 'settings' && name !== 'settings') saveCurrentApiForm();
@@ -185,6 +193,7 @@ export function createEmotionPanelController({
         panel.querySelectorAll('[data-emotion-page]').forEach((page) => {
             page.hidden = page.dataset.emotionPage !== name;
         });
+        notebook.showPage(panel, name);
         if (name === 'personality') renderPersonality();
         else if (name === 'relationship') renderRelationship();
         else if (name === 'injection') showIoSection(ioSection);
@@ -194,7 +203,27 @@ export function createEmotionPanelController({
             renderModelResults();
             renderPreprocessRules();
             renderBackups();
-        } else render();
+        } else { render(); return; }
+        renderNotebookCharacter();
+    }
+
+    function selectNotebookCharacter(id) {
+        if (id !== selectedCharacterId) bottle.close(false);
+        selectedCharacterId = id;
+        renderNotebookCharacter();
+    }
+
+    function renderNotebookCharacter(model, state = getChatState()) {
+        const host = getHostContext();
+        const selected = (model || buildPanelModel(state, selectedCharacterId, {showAll:true})).selected;
+        const picker = {personality: 'emotion-system-personality-character', relationship: 'emotion-system-rel-character'}[currentTab];
+        const choice = picker && byId(picker)?.selectedOptions?.[0];
+        const name = choice?.textContent || selected?.characterName || '';
+        notebook.identity(root(), choice ? {characterName:name,characterId:choice.value} : selected, host);
+        emotionPage.render(selected || null, {
+            state, chat:host?.chat || [], headerActorName:name,
+            playerName:getPersonalityPlayer?.()?.name || '', preprocessRules:getSettings()?.judgePreprocessRules || [],
+        });
     }
 
     function renderEvents(events) {
@@ -241,7 +270,8 @@ export function createEmotionPanelController({
         renderIO();
         const summary = byId('emotion-system-panel-summary');
         if (!summary) return;
-        const model = buildPanelModel(getChatState(), selectedCharacterId, { showAll: true });
+        const state = getChatState();
+        const model = buildPanelModel(state, selectedCharacterId, { showAll: true });
         if (currentTab !== 'relationship' || !selectedCharacterId) selectedCharacterId = model.selectedCharacterId;
         const emotionPicker = byId('emotion-system-character-tabs');
         if (emotionPicker) {
@@ -277,9 +307,9 @@ export function createEmotionPanelController({
         const content = byId('emotion-system-character-content');
         if (empty) empty.hidden = Boolean(model.selected);
         if (content) content.hidden = !model.selected;
+        renderNotebookCharacter(model, state);
         if (!model.selected) {
             renderEvents([]);
-            emotionPage.render(null);
             desirePage.render(null);
             return;
         }
@@ -305,7 +335,6 @@ export function createEmotionPanelController({
             meter('剩余精力', selected.energy, { tone: 'is-positive' }),
         );
 
-        emotionPage.render(selected);
         if (currentTab === 'desire') desirePage.render(selected);
         renderEvents(selected.recentEvents);
     }
@@ -1021,7 +1050,7 @@ export function createEmotionPanelController({
         const handle = byId('emotion-system-drag-handle');
         if (!panel || !handle) return;
         handle.addEventListener('pointerdown', (event) => {
-            if (event.button !== 0 || event.target.closest('button, input, select, textarea')) return;
+            if (event.button !== 0 || event.target.closest('button, input, select, textarea, details, summary')) return;
             const rect = panel.getBoundingClientRect();
             const offsetX = event.clientX - rect.left;
             const offsetY = event.clientY - rect.top;
@@ -1055,7 +1084,7 @@ export function createEmotionPanelController({
         const trigger = document.activeElement?.closest?.('#emotion-system-open-panel, #emotion-system-wand-button, #extensionsMenuButton');
         if (panel.hidden || trigger) returnFocus = trigger;
         panel.hidden = false;
-        panel.querySelector('[data-emotion-tab][aria-selected="true"]')?.focus({ preventScroll: true });
+        (panel.querySelector('[data-emotion-tab][aria-selected="true"]') || byId('es-notebook-home'))?.focus({ preventScroll: true });
         render();
         renderRoster();
         renderInjectionPreview();
@@ -1072,6 +1101,9 @@ export function createEmotionPanelController({
         if (!panel || panel.hidden) return;
         bottle.close(false);
         manual.close(false);
+        desirePage.closeSecret?.();
+        const reader = panel.querySelector('.es-type-picker');
+        if (reader) reader.open = false;
         panel.hidden = true;
         const entries = [returnFocus, byId('extensionsMenuButton'), byId('emotion-system-open-panel'), byId('emotion-system-wand-button')];
         returnFocus = null;
@@ -1088,6 +1120,7 @@ export function createEmotionPanelController({
     function bind() {
         if (bound) return;
         bound = true;
+        notebook.bind(root());
         bottle.bind();
         manual.bind(root());
         bindTidePreferences(root());
@@ -1106,18 +1139,20 @@ export function createEmotionPanelController({
             render();
         });
         const tabButtons = [...(root()?.querySelectorAll('[data-emotion-tab]') || [])];
-        tabButtons.forEach((button, index) => {
+        tabButtons.forEach((button) => {
             button.addEventListener('click', () => switchTab(button.dataset.emotionTab));
             button.addEventListener('keydown', (event) => {
+                const row = tabButtons.filter(item => !item.hidden);
+                const index = row.indexOf(button);
                 let next = -1;
-                if (event.key === 'ArrowRight') next = (index + 1) % tabButtons.length;
-                if (event.key === 'ArrowLeft') next = (index - 1 + tabButtons.length) % tabButtons.length;
+                if (event.key === 'ArrowRight') next = (index + 1) % row.length;
+                if (event.key === 'ArrowLeft') next = (index - 1 + row.length) % row.length;
                 if (event.key === 'Home') next = 0;
-                if (event.key === 'End') next = tabButtons.length - 1;
+                if (event.key === 'End') next = row.length - 1;
                 if (next < 0) return;
                 event.preventDefault();
-                switchTab(tabButtons[next].dataset.emotionTab);
-                tabButtons[next].focus();
+                switchTab(row[next].dataset.emotionTab);
+                row[next].focus();
             });
         });
         byId('emotion-system-roster-refresh')?.addEventListener('click', () => void synchronizeRosterFromUi());

@@ -1,0 +1,130 @@
+/* Editorial presentation for the Field Notes panel. Controls and saved records use the host controller. */
+#emotion-system-floating-panel.fn-notebook {
+    --fn-sans: var(--es-reading-font, system-ui, sans-serif);
+    --fn-serif: "Baskervville", "STIX Two Text", "Noto Serif CJK SC", "Songti SC", "SimSun", Georgia, serif;
+    --fn-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    --es-bg:#20211f; --es-panel:#282a27; --es-text:#eeede6; --es-heading:#f3f2e9; --es-muted:#b5b7ac; --es-subtle:#a4a79e;
+    --es-border:#6e726a; --es-line:#52564f; --es-accent:#aab3ff; --es-positive:#98bea6; --es-negative:#dca1ac; --es-relation:#d4bc89;
+    --es-danger:#f6a8a8; --tide-chrome:var(--es-bg); --tide-chrome-edge:var(--es-line); --tide-glass:transparent;
+    --tide-blue:#8dadbf; --tide-rose:#c297a7; --tide-sand:#cfbc91; --tide-coral:#d5a390; --tide-violet:#b3a2bd;
+    --tide-track:color-mix(in srgb,var(--es-muted) 23%,transparent); --es-gutter:clamp(14px,4cqi,30px);
+    width:min(710px,calc(100vw - 28px)); color-scheme:dark; color:var(--es-text);
+    background:var(--es-bg); backdrop-filter:none; -webkit-backdrop-filter:none; border:1px solid var(--es-border);
+    border-radius:5px; box-shadow:0 12px 48px #0004; scrollbar-color:var(--es-border) var(--es-bg);
+}
+#emotion-system-floating-panel.fn-notebook[data-tide-light] {
+    --es-bg:#f0f0ec; --es-panel:#f7f7f2; --es-text:#262923; --es-heading:#23251f; --es-muted:#5c625b; --es-subtle:#686e66;
+    --es-border:#989d91; --es-line:#b7bcb1; --es-accent:#384895; --es-positive:#4c735f; --es-negative:#9d5f70; --es-relation:#806a42;
+    --es-danger:#9d3838; color-scheme:light;
+}
+#emotion-system-floating-panel.fn-notebook[data-tide-font="custom"],
+#emotion-system-floating-panel.fn-notebook[data-tide-font="host"] {--fn-serif:var(--fn-sans)}
+#emotion-system-floating-panel.fn-notebook :is(.emotion-system-floating-header,.es-statusbar,.emotion-system-tabs,.fn-identity) {
+    background:var(--es-bg); border-radius:0; color:var(--es-text); box-shadow:none; backdrop-filter:none;
+}
+#emotion-system-floating-panel.fn-notebook .emotion-system-floating-header {
+    display:flex; align-items:center; gap:clamp(4px,1.6cqi,12px); flex:none; min-height:45px; height:auto;
+    margin:7px var(--es-gutter) 0; padding:0; border:0; border-top:2px solid var(--es-heading);
+    border-bottom:1px dotted var(--es-line); z-index:6; overflow:visible; isolation:auto;
+}
+#emotion-system-floating-panel.fn-notebook .emotion-system-floating-header::before,
+#emotion-system-floating-panel.fn-notebook .emotion-system-floating-header::after {content:none}
+#emotion-system-floating-panel.fn-notebook .emotion-system-floating-header > h2 {
+    margin:0 auto 0 0; padding:0; font:650 1.04em/1.3 var(--fn-serif); letter-spacing:.07em; flex:1 1 auto;
+}
+#emotion-system-floating-panel.fn-notebook :is(.emotion-system-floating-header button,.es-type-picker > summary,.fn-chapter button,.fn-home-tools button,.fn-tools button,.fn-specimen,.es-statusbar button) {
+    appearance:none; min-width:0; height:auto; width:auto; padding:4px; border:0; border-radius:0;
+    background:none; box-shadow:none; color:inherit; font-family:inherit; cursor:pointer; text-shadow:none; touch-action:manipulation;
+}
+#emotion-system-floating-panel.fn-notebook :is(.fn-settings-link,.es-type-picker > summary,#emotion-system-panel-close) {min-height:38px; display:inline-grid; align-items:center; font:500 .83em/1.2 var(--fn-sans); white-space:nowrap}
+#emotion-system-floating-panel.fn-notebook .fn-settings-link {color:var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook #es-notebook-home {display:inline-flex;align-items:center;gap:8px;min-height:38px; font:inherit;letter-spacing:inherit}
+#emotion-system-floating-panel.fn-notebook .fn-register {display:inline-block;font:normal 1.55em/1 var(--fn-serif);color:var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook #emotion-system-panel-close {font-size:1.33em;flex:0 0 30px;width:30px;border-left:1px solid var(--es-line);min-height:26px}
+#emotion-system-floating-panel.fn-notebook .es-type-picker {position:static;touch-action:manipulation}
+#emotion-system-floating-panel.fn-notebook .es-type-picker fieldset {top:100%;bottom:auto;right:0;max-height:min(68dvh,400px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--es-border);border-radius:1px;background:var(--es-panel);touch-action:pan-y}
+#emotion-system-floating-panel.fn-notebook .es-type-picker fieldset button {border:1px solid var(--es-line);min-height:33px;padding:5px 9px;line-height:1.3}
+#emotion-system-floating-panel.fn-notebook .es-type-picker button[aria-pressed=true] {color:var(--es-accent);border-color:var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook .fn-reading-toggles {display:flex;gap:8px}
+#emotion-system-floating-panel.fn-notebook .fn-identity {display:flex;align-items:center;gap:7px;margin-inline:var(--es-gutter);min-height:33px;flex:none;font-size:.86em}
+#emotion-system-floating-panel.fn-notebook .fn-identity strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#es-notebook-portrait {width:23px;height:23px;object-fit:cover;border-radius:50%;filter:grayscale(1)}
+#es-notebook-floor {margin-inline-start:auto;color:var(--es-muted);white-space:nowrap;font:.85em var(--fn-mono)}
+#emotion-system-floating-panel.fn-notebook .emotion-system-floating-body {position:relative;min-height:0;min-width:0}
+#emotion-system-floating-panel.fn-notebook .fn-index {padding:0 var(--es-gutter) 1.35em;gap:0}
+#emotion-system-floating-panel.fn-notebook .fn-mast {display:flex;flex:none;justify-content:space-between;align-items:flex-end;padding:10px 3px 13px;border-bottom:1px solid var(--es-heading);gap:8px}
+.fn-mast h3,.fn-mast p {margin:0}
+#emotion-system-floating-panel.fn-notebook .fn-mast h3 {
+    position:relative;padding:4px 18px 4px 12px;font:400 clamp(46px,13cqi,74px)/.78 Georgia,var(--fn-serif);
+    letter-spacing:-.064em;color:var(--es-heading);text-shadow:none;
+}
+.fn-mast h3 i {display:inline-block;margin-left:.28em;font-weight:400}
+.fn-mast h3 span {position:absolute;font:400 .62em/1 Georgia,serif;color:var(--es-accent)}
+.fn-mast h3 span:first-child {top:-2px;left:0}.fn-mast h3 span:last-child {bottom:-2px;right:0}
+.fn-mast p {text-align:right;font:600 1em/1.45 var(--fn-serif)}
+.fn-mast small {display:block;color:var(--es-muted);font:italic .82em/1.4 Georgia,serif}
+#emotion-system-floating-panel.fn-notebook .fn-specimens {position:relative;isolation:isolate;display:block;flex:none;align-self:center;width:min(100%,520px);height:clamp(330px,103cqi,520px);margin:5px auto 8px}
+.fn-paths {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:color-mix(in srgb,var(--es-muted) 65%,transparent)}
+#emotion-system-floating-panel.fn-notebook .fn-specimen {position:absolute;display:flex;flex-direction:column;align-items:stretch;justify-content:stretch;padding:0;text-align:left;color:var(--es-heading);background:none}
+#emotion-system-floating-panel.fn-notebook .fn-specimen[data-notebook-open=panel] {left:2%;top:5%;width:54%;height:39%}
+#emotion-system-floating-panel.fn-notebook .fn-specimen[data-notebook-open=relationship] {right:1%;top:24%;width:36%;height:32%}
+#emotion-system-floating-panel.fn-notebook .fn-specimen[data-notebook-open=desire] {left:8%;top:49%;width:38%;height:31%}
+#emotion-system-floating-panel.fn-notebook .fn-specimen[data-notebook-open=personality] {right:5%;top:64%;width:43%;height:33%}
+.fn-plate {position:relative;min-height:0;display:block;flex:1;border:1px dotted var(--es-border)}
+.fn-plate::before {content:'';position:absolute;left:-2px;top:-2px;width:4px;height:4px;background:var(--es-accent)}
+.fn-plate img {display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;mix-blend-mode:multiply;transform:rotate(-6deg)}
+#emotion-system-floating-panel.fn-notebook:not([data-tide-light]) :is(.fn-plate img,.fn-chapter img) {filter:invert(1) grayscale(1) brightness(.92);mix-blend-mode:screen}
+.fn-caption {display:flex;align-items:baseline;gap:6px;line-height:1.15;padding-top:5px}
+.fn-caption strong {font:600 1.16em/1.45 var(--fn-serif)}.fn-caption i {font:italic .87em/1.2 Georgia,serif;color:var(--es-muted)}
+.fn-caption b {font:400 1em var(--fn-serif);margin-inline-start:auto;color:var(--es-accent)}
+.fn-home-tools {display:flex;gap:3px 15px;flex-wrap:wrap;justify-content:space-between;border-top:1px solid var(--es-border);margin-top:9px}
+#emotion-system-floating-panel.fn-notebook .fn-home-tools button {min-height:38px;color:var(--es-muted);font-size:.8em}
+#emotion-system-floating-panel.fn-notebook .fn-chapter {position:relative;margin:0 var(--es-gutter);padding:1px 0 8px;border-bottom:1px solid var(--es-heading);flex:none}
+.fn-chapter>div {display:flex;justify-content:space-between;align-items:center;color:var(--es-muted)}
+#emotion-system-floating-panel.fn-notebook .fn-chapter button {padding-left:0;min-height:30px;font-size:.79em;color:var(--es-muted)}
+.fn-chapter i {font:italic 1.08em/1.35 Georgia,serif;color:var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook .fn-chapter h3 {font:550 clamp(25px,6cqi,39px)/1.18 var(--fn-serif);margin:0;letter-spacing:.06em;color:var(--es-heading)}
+.fn-chapter h3::before,.fn-chapter h3::after {font:400 .78em Georgia,serif;color:var(--es-accent)}
+.fn-chapter h3::before {content:'[ '}.fn-chapter h3::after {content:' ]'}
+.fn-chapter::after {content:'';position:absolute;bottom:-1px;left:0;width:43px;border-bottom:2px solid var(--es-accent)}
+.fn-chapter img {position:absolute;right:6px;bottom:2px;width:65px;height:38px;object-fit:contain}
+#emotion-system-floating-panel.fn-notebook .fn-tools {gap:0}
+#emotion-system-floating-panel.fn-notebook .fn-tools button {display:flex;justify-content:space-between;text-align:left;padding:14px 0;border-bottom:1px solid var(--es-line);color:var(--es-heading)}
+.fn-tools strong,.fn-tools small {display:block}.fn-tools strong{font:600 1.15em/1.55 var(--fn-serif)}.fn-tools small{font:.85em/1.65 var(--fn-sans);color:var(--es-muted)}.fn-tools i{color:var(--es-accent);font:normal 1.4em var(--fn-serif)}
+#emotion-system-floating-panel.fn-notebook .emotion-system-tabs {order:9;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;padding:0 var(--es-gutter);border:0;border-top:1px solid var(--es-border)}
+#emotion-system-floating-panel.fn-notebook .emotion-system-tabs[data-fn-tabgroup="tools"] {grid-template-columns:repeat(3,minmax(0,1fr))}
+#emotion-system-floating-panel.fn-notebook .emotion-system-tabs .emotion-system-tab {display:grid;place-items:center;min-height:38px;padding:5px 2px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--es-muted);font:500 .94em/1.35 var(--fn-serif);text-shadow:none}
+#emotion-system-floating-panel.fn-notebook .emotion-system-tabs .emotion-system-tab.is-active {color:var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook .emotion-system-tabs .emotion-system-tab.is-active::after {content:'';position:absolute;top:0;left:calc(50% - 10px);width:20px;height:2px;background:currentColor}
+#emotion-system-floating-panel.fn-notebook .es-statusbar {padding:3px var(--es-gutter);gap:8px;min-height:26px;align-items:center;border-color:var(--es-line)}
+#emotion-system-floating-panel.fn-notebook .es-statusbar .emotion-system-status {min-height:0;font-size:.72em;line-height:1.3;padding:0;color:var(--es-muted);background:none;border:none}
+#emotion-system-floating-panel.fn-notebook .es-statusbar .emotion-system-status::before {content:none}
+#emotion-system-floating-panel.fn-notebook .es-statusbar #es-tide-bottle-open {display:inline-block;visibility:visible;min-height:27px;border:0;margin-left:auto;padding:3px 0;white-space:nowrap;font:.76em var(--fn-sans);color:var(--es-muted)}
+#emotion-system-floating-panel.fn-notebook .es-statusbar .es-shell-version {display:block;margin:0;padding:0;border:0;border-radius:0;background:none;font:.67em var(--fn-mono);color:var(--es-muted)}
+#emotion-system-floating-panel.fn-notebook :is(.emotion-system-card,.emotion-system-event,.emotion-system-roster-row,.es-aff-section,.es-wants-section,.es-settings-disclosure) {border:1px solid var(--es-line);border-radius:2px;background:var(--es-panel);box-shadow:none}
+#emotion-system-floating-panel.fn-notebook .emotion-system-page {padding-inline:var(--es-gutter);scrollbar-color:var(--es-border) transparent}
+#emotion-system-floating-panel.fn-notebook :is(.emotion-system-page-head h3,.emotion-system-card h4,.emotion-system-section-title,.es-rule-title) {font-family:var(--fn-serif);color:var(--es-heading)}
+#emotion-system-floating-panel.fn-notebook :is(select,textarea,input:not([type=checkbox]):not([type=range]):not([type=radio]),.menu_button,.es-bottle-sheet,#es-manual-analysis) {border-color:var(--es-border);color:var(--es-text);border-radius:2px;background:var(--es-panel);text-shadow:none;box-shadow:none}
+#emotion-system-floating-panel.fn-notebook .menu_button {padding:.38em .6em;line-height:1.4}
+#emotion-system-floating-panel.fn-notebook .es-bottle-sheet {border-radius:2px}
+#emotion-system-floating-panel.fn-notebook :focus-visible {outline:2px solid var(--es-accent);outline-offset:1px}
+#emotion-system-floating-panel.fn-notebook [hidden] {display:none!important}
+@media (prefers-reduced-motion:no-preference) {
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .fn-specimen {animation:fn-arrive .44s both;animation-delay:var(--delay,0ms)}
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .fn-specimen:nth-of-type(2) {--delay:45ms}
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .fn-specimen:nth-of-type(3) {--delay:85ms}
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .fn-specimen:nth-of-type(4) {--delay:125ms}
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .fn-plate img {transition:transform .36s ease}
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .fn-specimen:is(:hover,:focus-visible) img {transform:rotate(0) scale(1.05)}
+  #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) .emotion-system-page:not([hidden]) {animation:fn-arrive .23s ease-out}
+}
+@keyframes fn-arrive {from{opacity:.5;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(max-width:640px) {
+  #emotion-system-floating-panel.fn-notebook {left:max(4px,env(safe-area-inset-left));right:max(4px,env(safe-area-inset-right));top:max(6px,env(safe-area-inset-top));bottom:max(6px,env(safe-area-inset-bottom));width:auto;min-width:0;max-width:none;height:auto;min-height:0;max-height:none;resize:none;--es-gutter:clamp(11px,4vw,20px)}
+}
+@media(max-height:600px) {#emotion-system-floating-panel.fn-notebook .fn-chapter {padding-bottom:3px}#emotion-system-floating-panel.fn-notebook .fn-chapter h3{font-size:1.45em}}
+
+#emotion-system-floating-panel.fn-notebook .fn-register {width:20px;height:20px;flex:none}
+#emotion-system-floating-panel.fn-notebook .emotion-system-floating-body::after {content:none}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page,#emotion-system-characters-page) > .emotion-system-page-heading h3 {display:none}
+#emotion-system-floating-panel.fn-notebook .es-settings-disclosure > summary {font-family:var(--fn-serif)}

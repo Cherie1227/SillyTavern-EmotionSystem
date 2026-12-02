@@ -42,8 +42,11 @@ export function bindTidePreferences(panel) {
         const button = panel.querySelector('[data-tide-toggle="' + id + '"]');
         if (!button) continue;
         const key = 'emotion-system:tide:' + id;
-        let active = false;
-        try { active = localStorage.getItem(key) === 'on'; } catch { /* Optional on private hosts. */ }
+        let active = id === 'light';
+        try {
+            const saved = localStorage.getItem(key);
+            if (saved !== null) active = saved === 'on';
+        } catch { /* Optional on private hosts. */ }
         const apply = () => {
             panel.toggleAttribute(attribute, active);
             button.setAttribute('aria-pressed', String(active));

@@ -34,6 +34,47 @@ function renderPicker(picker, roster, id) {
     picker.disabled = !id;
 }
 
+function portraitURL(entry, viewer) {
+    const context = globalThis.SillyTavern?.getContext?.();
+    if (!context || !entry) return '';
+    const type = viewer ? 'persona' : 'avatar';
+    let file;
+    if (viewer) {
+        file = context.userAvatar || context.user_avatar || '';
+        if (!file && entry.key && (entry.key !== entry.name || Object.hasOwn(context.powerUserSettings?.personas || {}, entry.key))) {
+            file = entry.key;
+        }
+    } else if (entry.characterKind !== 'npc') {
+        file = context.characters?.find(card => card?.avatar === entry.characterId)?.avatar;
+    }
+    if (typeof file !== 'string' || !file || file === 'none' || file === '{{user}}') return '';
+    return context.getThumbnailUrl?.(type, file) || '/thumbnail?type=' + type + '&file=' + encodeURIComponent(file);
+}
+
+function setPortrait(node, name, url) {
+    const face = node.querySelector('.es-rel-portrait');
+    const fullName = node.querySelector('strong');
+    fullName.textContent = name;
+    if (face.dataset.source === url && face.dataset.name === name) return;
+    face.dataset.source = url;
+    face.dataset.name = name;
+    face.dataset.monogram = Array.from(name).slice(0, 2).join('');
+    face.setAttribute('aria-hidden', 'true');
+    face.textContent = name;
+    node.classList.add('is-name');
+    if (!url) return;
+    const image = make('img');
+    image.alt = '';
+    image.addEventListener('load', () => {
+        if (face.contains(image)) node.classList.remove('is-name');
+    });
+    image.addEventListener('error', () => {
+        if (face.contains(image)) { face.textContent = name; node.classList.add('is-name'); }
+    });
+    face.replaceChildren(image);
+    image.src = url;
+}
+
 function displayedRange(row) {
     if (!Number.isFinite(row.rangeMin) || !Number.isFinite(row.rangeMax)) return null;
     const a = signedRelationship(row.field, row.rangeMin, row.scale);
@@ -243,6 +284,46 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
     const player = () => getPersonalityPlayer?.() || {};
     const identity = (id) => JSON.stringify([id, player().key || '']);
 
+    function showPortraits(item, profile, list) {
+        const pairNode = el('pair');
+        if (!pairNode) return;
+        pairNode.hidden = !item;
+        const dialog = el('picker');
+        if (!item) {
+            if (dialog.open) dialog.close();
+            return;
+        }
+        const choose = el('choose');
+        const name = profile.name || '当前人设';
+        choose.disabled = list.length < 2;
+        choose.setAttribute('aria-label', item.characterName + (choose.disabled ? '' : '，切换角色'));
+        choose.querySelector('small').textContent = choose.disabled ? (item.characterKind === 'npc' ? 'NPC' : '当前角色') : '切换角色 ⌄';
+        setPortrait(choose, item.characterName, portraitURL(item, false));
+        setPortrait(el('persona'), name, portraitURL(profile, true));
+        if (dialog.open) renderChoices();
+    }
+
+    function renderChoices() {
+        const box = el('choices');
+        const focused = box.contains(document.activeElement) && document.activeElement.dataset.actor;
+        box.replaceChildren(...roster().map(item => {
+            const button = make('button', 'es-rel-choice');
+            button.type = 'button';
+            button.dataset.actor = item.characterId;
+            button.setAttribute('aria-pressed', String(item.characterId === actor));
+            button.append(make('span', 'es-rel-portrait'), make('strong'), make('small', '', item.characterKind === 'npc' ? 'NPC' : '角色卡'));
+            setPortrait(button, item.characterName, portraitURL(item, false));
+            button.addEventListener('click', () => {
+                el('picker').close();
+                el('character').value = item.characterId;
+                el('character').dispatchEvent(new Event('change', { bubbles: true }));
+                el('choose').focus({ preventScroll: true });
+            });
+            return button;
+        }));
+        if (focused) [...box.children].find(button => button.dataset.actor === focused)?.focus({ preventScroll: true });
+    }
+
     const diagnostics = (id) => getPreview?.()?.includedCharacters?.find((c) => c.characterId === id)?.relationshipDiagnostics || [];
     function renderPersonaStyles() {
         const box = el('persona-styles');
@@ -253,7 +334,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const rules = active.length ? getRelationshipView(getChatState().characters[id]?.relationship, player().key).rules : [];
         const styles = rules.filter((r) => active.some((d) => d.ruleId === r.id && d.source === r.source));
         box.hidden = !styles.length;
-        el('persona-list').replaceChildren(...styles.map((r) => contextItem({ ...r, label:r.text || r.action }, '对玩家的阶段表现')));
+        el('persona-list').replaceChildren(...styles.map((r) => contextItem({ ...r, label:r.text || r.action }, '对' + (player().name || '当前人设') + '的阶段表现')));
     }
     function render(preferred) {
         const picker = el('character');
@@ -269,7 +350,9 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
             el('unknown').checked = false;
             el('rules').open = false;
         }
-        el('target').textContent = actor ? item.characterName + ' → ' + (player().name || '玩家') : '';
+        const profile = player();
+        showPortraits(item, profile, list);
+        el('target').textContent = actor ? item.characterName + ' → ' + (profile.name || '当前人设') : '';
         el('body').hidden = !actor;
         el('analyze').disabled = !actor || !onRelationshipAnalyze || pending.has(key);
         el('analyze').textContent = pending.has(key) ? '分析中…' : '分析关系';
@@ -324,7 +407,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         if (sourcePair === key && !force) return;
         sourcePair = key;
         const config = (id && getRelationshipSources?.(id)) || {};
-        el('bind-target').textContent = id ? '此聊天 · 对 ' + (player().name || '玩家') : '本聊天暂无可配置角色。';
+        el('bind-target').textContent = id ? '此聊天 · 对 ' + (player().name || '当前人设') : '本聊天暂无可配置角色。';
         el('rule-text').value = config.relationshipRuleText || '';
         el('auto').checked = config.relationshipAutoRules !== false;
         const ids = new Set(config.relationshipPromptIds || []);
@@ -367,7 +450,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
             await onRelationshipSourcesChange(id, next);
             if (key !== sourcePair || token !== version) return;
             status.classList.remove('is-error');
-            status.textContent = '已保存当前角色与玩家的关系来源。';
+            status.textContent = '已保存当前角色对' + (player().name || '当前人设') + '的关系来源。';
         } catch (error) {
             if (key !== sourcePair || token !== version) return;
             status.classList.add('is-error');
@@ -398,6 +481,18 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
     }
 
     function bind() {
+        const dialog = el('picker');
+        el('choose')?.addEventListener('click', () => {
+            renderChoices();
+            if (!dialog.open) dialog.showModal();
+            el('choices').querySelector('[aria-pressed="true"]')?.focus();
+        });
+        el('dismiss')?.addEventListener('click', () => dialog.close());
+        dialog?.addEventListener('click', e => {
+            if (e.target !== dialog) return;
+            const r = dialog.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+        });
         byId('emotion-system-personality-character')?.addEventListener('change', renderPersonaStyles);
         byId('emotion-system-personality-lenses')?.addEventListener('click', renderPersonaStyles);
         el('character')?.addEventListener('change', (e) => { selectCharacter(e.target.value); render(e.target.value); });
@@ -421,6 +516,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         pending.clear();
         notices.clear();
         editors = [];
+        if (el('picker')?.open) el('picker').close();
         if (el('sources')) el('sources').open = false;
     }
     return { bind, render, renderSources, renderPersonaStyles, reset };

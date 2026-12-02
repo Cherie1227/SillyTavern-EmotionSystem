@@ -7,9 +7,9 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: .12rem;
+    gap: .3rem;
     min-height: 44px;
-    padding: 0 .67rem 0 .13rem;
+    padding: 0 .67rem 0 .48rem;
     border: 1px solid transparent;
     border-radius: 30px;
     color: var(--es-ink, currentColor);
@@ -25,45 +25,23 @@
     border-color: rgba(125, 187, 183, .48);
 }
 #emotion-system-floating-panel .es-bottle-art {
-    position: relative;
     display: block;
-    width: 42px;
-    height: 40px;
-    transform: rotate(42deg);
-    transition: transform .2s ease-out;
-    filter: drop-shadow(1px 3px 2px rgba(3, 14, 21, .32));
+    flex: 0 0 auto;
+    width: 29px;
+    height: 33px;
+    color: var(--es-glass-ink, #ade1df);
+    stroke-width: 1.45;
+    transform-origin: 46% 69%;
+    transition: transform .22s ease-out;
 }
-#emotion-system-floating-panel .es-bottle-open:hover .es-bottle-art {transform: rotate(34deg) translateY(-1px);}
-.es-bottle-art i {display: block; position: absolute; box-sizing: border-box;}
-.es-bottle-glass {
-    width: 16px; height: 24px; top: 12px; left: 13px;
-    overflow: hidden;
-    border: 1px solid #97d9d4;
-    border-radius: 5px 5px 5px 5px / 7px 7px 4px 4px;
-    background: linear-gradient(100deg, #598f99a8, #bdffed80 21%, #3e909c94 38%, #407f85aa 70%, #dcfff19c);
-    box-shadow: inset 1px -2px 2px #4d898b, inset 0 1px 1px #c5f1e7;
+#emotion-system-floating-panel .es-bottle-wall { fill: currentColor; fill-opacity: .1; }
+#emotion-system-floating-panel .es-bottle-letter,
+#emotion-system-floating-panel .es-bottle-stopper { stroke: var(--es-glass-paper, #ecd0b2); stroke-width: 1.25; }
+#emotion-system-floating-panel .es-bottle-letter { fill: var(--es-glass-paper, #ecd0b2); fill-opacity: .1; }
+#emotion-system-floating-panel .es-bottle-glint { stroke-width: 1; opacity: .72; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    #emotion-system-floating-panel:not([data-tide-still]) .es-bottle-open:hover .es-bottle-art { transform: translateY(-1px) rotate(-8deg); }
 }
-.es-bottle-glass::after {
-    content: ''; position: absolute; left: 2px; top: 4px; height: 12px; width: 1px;
-    border-radius: 1px; background: #dcfff7e3;
-}
-.es-bottle-neck {
-    width: 8px; height: 8px; top: 6px; left: 17px;
-    border: 1px solid #acd9d2; border-bottom: 0; border-radius: 2px 2px 0 0;
-    background: linear-gradient(90deg,#6fa9adba,#bcf6e9ad,#477f8cbf);
-}
-.es-bottle-cork {
-    top: 3px; left: 17px; width: 8px; height: 5px;
-    border-top: 1px solid #e6c9a1; border-radius: 2px 2px 1px 1px;
-    background: linear-gradient(105deg,#937354,#d4ae7d 55%,#8d674d);
-}
-.es-bottle-scroll {
-    left: 4px; top: 6px; width: 8px; height: 14px; border-radius: 2px;
-    transform: rotate(12deg);
-    background: linear-gradient(90deg,#ad9874,#f3dfb5 40%,#e0c49c 66%,#af9875);
-    box-shadow: 0 1px 2px #385c6077;
-}
-.es-bottle-scroll::after {content:'';position:absolute;inset:5px 0 auto;height:1px;background:#a77f59;}
 dialog.es-bottle-sheet {
     --bottle-ink: #ecf3ef;
     --bottle-muted: #b2c5c4;
@@ -109,16 +87,18 @@ dialog.es-bottle-sheet::backdrop {background:rgba(4,15,21,.56);}
 }
 @media (prefers-reduced-motion: reduce) {
     #emotion-system-floating-panel .es-bottle-art {transition:none;}
-    #emotion-system-floating-panel .es-bottle-open:hover .es-bottle-art {transform:rotate(42deg);}
 }
 #emotion-system-floating-panel[data-tide-light] .es-bottle-sheet {
-    --bottle-ink: #213d40;
-    --bottle-muted: #476466;
-    background: linear-gradient(145deg,#f8f5e9,#e8f1e8 70%);
-    border-color: #94b3aa;
+    --bottle-ink: #173c47;
+    --bottle-muted: #3a5b65;
+    background: linear-gradient(140deg, rgb(245 255 253 / 98%), rgb(225 242 246 / 97%));
+    border-color: #88abb3;
+    box-shadow: 0 15px 55px rgb(16 58 71 / 24%);
 }
 #emotion-system-floating-panel[data-tide-light] .es-bottle-kicker,
-#emotion-system-floating-panel[data-tide-light] .es-bottle-floor {color:#365f59;}
-#emotion-system-floating-panel[data-tide-light] .es-bottle-sheet-head {border-color:#bfd1c6;}
-#emotion-system-floating-panel[data-tide-light] .es-bottle-entry {background:#dfebe24f;border-color:#7c9f92;}
-#emotion-system-floating-panel[data-tide-light] .es-bottle-back {background:#dfebe2;border-color:#9bb6aa;}
+#emotion-system-floating-panel[data-tide-light] .es-bottle-floor {color:#296171;}
+#emotion-system-floating-panel[data-tide-light] .es-bottle-sheet-head {border-color:#b4cdd2;}
+#emotion-system-floating-panel[data-tide-light] .es-bottle-entry {background:rgb(246 255 255 / 47%);border-color:#78a5ac;}
+#emotion-system-floating-panel[data-tide-light] .es-bottle-back {background:rgb(247 255 255 / 50%);border-color:#8aaeb4;}
+#emotion-system-floating-panel[data-tide-light] .es-bottle-sheet::backdrop { background: rgb(16 48 62 / 34%); }
+#emotion-system-floating-panel[data-tide-light] :is(.es-bottle-back, .es-bottle-body):focus-visible { outline-color: #276477; }
