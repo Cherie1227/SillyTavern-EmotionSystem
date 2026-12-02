@@ -53,7 +53,7 @@ test('酒馆事件完成判定、聊天保存与下一轮注入闭环', async ()
                 padDelta: { P: -0.3, A: 0.4, D: -0.2 },
                 stressDelta: 30,
                 fatigueDelta: 0,
-                emotionUpdates: [{ emotionId: 'sadness', S: 50, R: 0, cause: '对方离开', rootId: 'goodbye', importantUnresolved: true }],
+                emotionUpdates: [{ emotionId: 'sadness', S: 50, R: 0, cause: '对方离开', rootId: 'goodbye', evidenceId: 'goodbye', importantUnresolved: true }],
                 releaseUpdates: [],
             }],
         }),
@@ -102,7 +102,7 @@ test('普通新楼按新索引保存生成前注入，自动判定关闭也不�
         extensionSettings: { [STORAGE_KEY]: { enabled: false, injectionEnabled: true } },
         chatMetadata: { [STORAGE_KEY]: { characters: { 'A.png': {
             characterId: 'A.png', characterName: '角色 A', pad: { P: 0, A: 0, D: 0 },
-            emotions: { anger: { id: 'anger', label: '愤怒', value: 45 } },
+            emotions: { anger: { id: 'anger', label: '愤怒', value: 45, cause: '旧事件' } },
         } } } },
         chat: [{ name: '用户', mes: '玩家输入', is_user: true }],
         characterId: 0,

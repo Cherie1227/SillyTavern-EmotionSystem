@@ -40,7 +40,7 @@ test('读取预览不改写原始聊天，下一次结算前保留更新前的�
             characters: [{
                 characterId: 'A.png', characterName: '角色 A', eventId: 'backup-event', appraisal: {},
                 padDelta: { P: 0, A: 0, D: 0 }, stressDelta: 5, fatigueDelta: 0,
-                emotionUpdates: [{ emotionId: 'sadness', S: 10, R: 0, cause: '再次离开', rootId: 'goodbye', importantUnresolved: true }],
+                emotionUpdates: [{ emotionId: 'sadness', S: 10, R: 0, cause: '再次离开', rootId: 'goodbye', evidenceId: 'goodbye', importantUnresolved: true }],
                 releaseUpdates: [], desireUpdates: [],
             }],
         }),
@@ -57,9 +57,9 @@ test('读取预览不改写原始聊天，下一次结算前保留更新前的�
     const sadness = context.chatMetadata[STORAGE_KEY].characters['A.png'].emotions.sadness;
     // A v1 aggregate with no known cause remains distinct from the newly identified cause.
     assert.deepEqual(sadness.roots.map(({ rootId, value }) => [rootId, value]), [
-        ['legacy:sadness', 25], ['goodbye', 20],
+        ['legacy:sadness', 25], ['goodbye', 6],
     ]);
-    assert.equal(sadness.value, 40);
+    assert.equal(sadness.value, 29.5);
     const backups = context.chatMetadata[BACKUP_STORAGE_KEY];
     assert.equal(backups.length, 1);
     assert.equal(backups[0].revision, 7);

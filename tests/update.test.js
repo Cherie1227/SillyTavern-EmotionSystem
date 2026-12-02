@@ -41,21 +41,24 @@ function appraisal(turnId, characters, extras = {}) {
     };
 }
 
-test('固定目录恰好包含 26 条且 ID 唯一', () => {
-    assert.equal(EMOTION_DEFINITIONS.length, 26);
-    assert.equal(new Set(EMOTION_DEFINITIONS.map((item) => item.id)).size, 26);
+test('固定目录恰好包含 29 条且 ID 唯一', () => {
+    assert.equal(EMOTION_DEFINITIONS.length, 29);
+    assert.equal(new Set(EMOTION_DEFINITIONS.map((item) => item.id)).size, 29);
 });
 
 test('增长与修复保持非线性锚点', () => {
     assert.equal(stimulate(8, 10), 14);
     assert.equal(stimulate(92, 10), 100);
+    assert.equal(stimulate(99.4, 1), 100);
     assert.equal(repair(20, 20), 0);
     assert.equal(repair(92, 20), 84);
 });
 
 test('时间衰减连续地靠近日留下限，不低于下限', () => {
     const result = decayEmotion(92, 4320, 20);
-    assert.equal(result, 56);
+    const halfway = decayEmotion(92, 2160, 20);
+    assert.ok(result > 20 && result < halfway);
+    assert.ok(Math.abs(result - decayEmotion(halfway, 2160, 20)) < 1e-8);
     assert.equal(decayEmotion(20, 99999, 20), 20);
     assert.equal(decayEmotion(92, 0, 20), 92);
 });
@@ -81,51 +84,53 @@ test('多角色状态独立，正负情绪可以共存', () => {
     const result = applyAppraisal(
         createChatState(),
         appraisal('turn-1', [
-            characterUpdate('A', 'event-A', [{ emotionId: 'jealousy', S: 50 }, { emotionId: 'trust', S: 50 }]),
+            characterUpdate('A', 'event-A', [{ emotionId: 'jealousy', S: 50 }, { emotionId: 'security', S: 50 }]),
             characterUpdate('B', 'event-B', [{ emotionId: 'anger', S: 10 }]),
         ]),
     );
     assert.equal(result.state.characters.A.emotions.jealousy.value, 30);
-    assert.equal(result.state.characters.A.emotions.trust.value, 30);
+    assert.equal(result.state.characters.A.emotions.security.value, 30);
     assert.equal(result.state.characters.A.emotions.anger, undefined);
     assert.equal(result.state.characters.B.emotions.anger.value, 6);
     assert.equal(result.state.characters.B.emotions.jealousy, undefined);
 });
 
 test('state 型情绪可被削弱，100 也不会机械爆发', () => {
-    let state = applyAppraisal(createChatState(), appraisal('t1', [characterUpdate('A', 'e1', [{ emotionId: 'trust', S: 100 }])])).state;
-    state = applyAppraisal(state, appraisal('t2', [characterUpdate('A', 'e2', [{ emotionId: 'trust', S: 75 }])])).state;
-    assert.equal(state.characters.A.emotions.trust.value, 100);
-    assert.equal(state.characters.A.emotions.trust.pendingRelease, false);
-    state = applyAppraisal(state, appraisal('t3', [characterUpdate('A', 'e3', [{ emotionId: 'trust', R: 50 }])])).state;
-    assert.equal(state.characters.A.emotions.trust.value, 80);
+    let state = applyAppraisal(createChatState(), appraisal('t1', [characterUpdate('A', 'e1', [{ emotionId: 'security', S: 100 }])])).state;
+    state = applyAppraisal(state, appraisal('t2', [characterUpdate('A', 'e2', [{ emotionId: 'security', S: 75 }])])).state;
+    assert.equal(state.characters.A.emotions.security.value, 100);
+    assert.equal(state.characters.A.emotions.security.pendingRelease, false);
+    state = applyAppraisal(state, appraisal('t3', [characterUpdate('A', 'e3', [{ emotionId: 'security', R: 50 }])])).state;
+    assert.equal(state.characters.A.emotions.security.value, 80);
 });
 
-test('release 未处理前保持 100，处理后按 Q 余留并进入余波', () => {
+test('情绪到顶后可继续结算，起因部分解决时按当前值的 Q 比例留余波', () => {
     let state = applyAppraisal(createChatState(), appraisal('t1', [characterUpdate('A', 'e1', [{ emotionId: 'jealousy', S: 100 }])])).state;
     state = applyAppraisal(state, appraisal('t2', [characterUpdate('A', 'e2', [{ emotionId: 'jealousy', S: 75 }])])).state;
     assert.equal(state.characters.A.emotions.jealousy.value, 100);
-    assert.equal(state.characters.A.emotions.jealousy.pendingRelease, true);
+    assert.equal(state.characters.A.emotions.jealousy.pendingRelease, false);
 
     state = applyAppraisal(state, appraisal('t3', [characterUpdate('A', 'e3', [{ emotionId: 'jealousy', S: 10 }])])).state;
     assert.equal(state.characters.A.emotions.jealousy.value, 100);
 
     state = applyAppraisal(state, appraisal('t4', [characterUpdate('A', 'e4', [], {
-        releaseUpdates: [{ emotionId: 'jealousy', Q: 25, importantUnresolved: true, note: '争吵后只解释了一部分' }],
+        releaseUpdates: [{ emotionId: 'jealousy', rootId: 'root-1', Q: 25, importantUnresolved: true, note: '争吵后只解释了一部分' }],
     })])).state;
-    assert.equal(state.characters.A.emotions.jealousy.value, 45);
+    assert.equal(state.characters.A.emotions.jealousy.value, 75);
     assert.equal(state.characters.A.emotions.jealousy.unresolvedFloor, 20);
     assert.equal(state.characters.A.emotions.jealousy.pendingRelease, false);
     assert.equal(state.characters.A.emotions.jealousy.aftershock, true);
 
     state = applyAppraisal(state, appraisal('t5', [characterUpdate('A', 'e5', [{ emotionId: 'jealousy', S: 10 }])])).state;
-    assert.equal(state.characters.A.emotions.jealousy.value, 50);
+    assert.equal(state.characters.A.emotions.jealousy.value, stimulate(75, 10, 0.5));
 });
 
 test('完全解决直接归零，释放公式边界正确', () => {
     assert.deepEqual(settleRelease(100, true), { value: 0, floor: 0, aftershock: false });
-    assert.deepEqual(settleRelease(0, true), { value: 60, floor: 20, aftershock: true });
-    assert.deepEqual(settleRelease(75, true), { value: 20, floor: 20, aftershock: true });
+    assert.deepEqual(settleRelease(0, true), { value: 100, floor: 20, aftershock: false });
+    assert.deepEqual(settleRelease(75, true), { value: 25, floor: 20, aftershock: true });
+    assert.deepEqual(settleRelease(50, false, 12), { value: 6, floor: 0, aftershock: true });
+    assert.deepEqual(settleRelease(50, true, 12), { value: 12, floor: 12, aftershock: true });
 });
 
 test('stress 与 fatigue 不会自动生成焦虑，PAD 只按剧情时间衰减', () => {

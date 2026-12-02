@@ -8,7 +8,7 @@ test('空聊天显示空面板而不是虚构角色', () => {
     assert.deepEqual(buildPanelModel(createChatState()), { characters: [], selectedCharacterId: '', selected: null });
 });
 
-test('面板按角色隔离，默认仅显示激活情绪并可展开全部 26 条', () => {
+test('面板按角色隔离，默认仅显示激活情绪并可展开全部 29 条', () => {
     const state = createChatState();
     const a = createCharacterState('A', '角色 A');
     a.emotions.sadness = { id: 'sadness', label: '悲伤', value: 30, pendingRelease: false, aftershock: false, cause: '离别' };
@@ -23,10 +23,10 @@ test('面板按角色隔离，默认仅显示激活情绪并可展开全部 26 �
     assert.equal(model.characters.length, 2);
     assert.equal(model.selected.emotions.length, 2);
     assert.equal(model.selected.emotions[0].id, 'jealousy');
-    assert.equal(model.selected.emotions[0].weight, '达到对应临界类型');
+    assert.equal(model.selected.emotions[0].weight, '强度上限');
     assert.equal(model.selected.energy, 80);
     assert.deepEqual(model.selected.pad.map((item) => item.value), [-0.3, 0.4, -0.2]);
-    assert.equal(buildPanelModel(state, 'A', { showAll: true }).selected.emotions.length, 26);
+    assert.equal(buildPanelModel(state, 'A', { showAll: true }).selected.emotions.length, 29);
     assert.equal(buildPanelModel(state, 'B').selected.emotions.length, 0);
 });
 

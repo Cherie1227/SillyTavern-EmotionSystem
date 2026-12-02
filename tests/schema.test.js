@@ -26,6 +26,7 @@ test('可解析 Markdown JSON 代码块', () => {
 
 test('本地归一化限制数值并过滤未知情绪', () => {
     const input = structuredClone(valid);
+    input.characters[0].emotionUpdates[0].cause = input.turnId;
     input.characters[0].padDelta.P = 99;
     input.characters[0].stressDelta = 'not-a-number';
     input.characters[0].emotionUpdates.push({ emotionId: 'made-up-emotion', S: 100 });

@@ -32,6 +32,8 @@ export function reindexChatHistory(state, start, count) {
             for (const item of [...Object.values(character.desires || {}), ...(Array.isArray(character.drives) ? character.drives : [])]) {
                 if (item?.createdTurn) item.createdTurn = turnId(item.createdTurn);
                 if (item?.lastChangedTurn) item.lastChangedTurn = turnId(item.lastChangedTurn);
+                if (item?.motivation?.lastTurnId) item.motivation.lastTurnId = turnId(item.motivation.lastTurnId);
+                if (item?.motivation?.observationTurn) item.motivation.observationTurn = turnId(item.motivation.observationTurn);
             }
         }
     }

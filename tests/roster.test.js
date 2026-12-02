@@ -79,7 +79,7 @@ test('每轮更新人数只限制结算数量，不限制单角色的情绪或�
     const character = (id) => ({
         characterId: id, characterName: id, characterKind: 'card', eventId: `event-${id}`, appraisal: {},
         padDelta: { P: 0, A: 0, D: 0 }, stressDelta: 0, fatigueDelta: 0,
-        emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0 }, { emotionId: 'joy', S: 20, R: 0 }],
+        emotionUpdates: [{ emotionId: 'anger', S: 50, R: 0, cause: id }, { emotionId: 'joy', S: 20, R: 0, cause: id }],
         releaseUpdates: [], desireUpdates: [],
     });
     const result = normalizeAppraisal({

@@ -22,7 +22,7 @@ test('全部功能迁入悬浮面板，外部设置页只保留打开入口', ()
     ]) assert.match(panel, new RegExp(`id="${id}"`));
     assert.match(settings, /id="emotion-system-open-panel"/);
     assert.doesNotMatch(settings, /data-setting=|emotion-system-api-key/);
-    assert.match(panel, /全部 26 条/);
+    assert.match(panel, /全部 29 条/);
     assert.match(entry, /extensionsMenu/);
     assert.match(entry, /emotion-system-wand-button/);
 });

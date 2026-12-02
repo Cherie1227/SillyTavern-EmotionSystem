@@ -9,7 +9,7 @@ test('自动判定关闭时手动状态仍可注入，注入开关可单独关�
     const injections = [];
     const state = createChatState();
     const character = createCharacterState('A.png', '角色 A');
-    character.emotions.anger = { id: 'anger', label: '愤怒', value: 45, pendingRelease: false, aftershock: false };
+    character.emotions.anger = { id: 'anger', label: '愤怒', value: 45, cause: '旧事件', pendingRelease: false, aftershock: false };
     state.characters['A.png'] = character;
     const settings = { enabled: false, injectionEnabled: true, injectionDepth: 2, maxInjectionChars: 3500 };
     const context = {
