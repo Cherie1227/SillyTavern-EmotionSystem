@@ -1,4 +1,6 @@
+import { createTideBottle } from './tide-bottle.js';
 import { buildPanelModel } from '../core/panel.js';
+import { bindTidePreferences } from './tide-controls.js';
 import { filterModelIds } from '../core/api.js';
 import { ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
 import { DEFAULT_SETTINGS, EMOTION_BY_ID } from '../core/constants.js';
@@ -84,6 +86,15 @@ export function createEmotionPanelController({
     const desirePage = createDesirePage();
     let bound = false;
     let currentTab = 'personality';
+    const bottle = createTideBottle(() => {
+        const pickerId = {personality:'emotion-system-personality-character', relationship:'emotion-system-rel-character',
+            panel:'emotion-system-character-tabs', desire:'emotion-system-desire-character'}[currentTab];
+        const picker = pickerId && byId(pickerId);
+        const characterId = picker?.value || selectedCharacterId;
+        const state = getChatState();
+        const characterName = picker?.selectedOptions?.[0]?.textContent || state.characters[characterId]?.characterName || '';
+        return {state, characterId, characterName, playerKey: getPersonalityPlayer?.()?.key || ''};
+    });
     let returnFocus = null;
     let ioSection = 'records';
     let activeProfileId = '';
@@ -96,14 +107,14 @@ export function createEmotionPanelController({
     const runtimeApiKeys = new Map();
     const personality = createPersonalityPage({
         getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze,
-        selectCharacter: (id) => { selectedCharacterId = id; },
+        selectCharacter: (id) => { if (id !== selectedCharacterId) bottle.close(false); selectedCharacterId = id; },
     });
     const io = createIoPage(getIORecords);
     const relationship = createRelationshipPage({
         getChatState, getRoster, getPersonalityPlayer, onRelationshipAnalyze, getRelationshipSources,
         getRelationshipPrompts, onRelationshipSourcesChange,
         getPreview: () => relationshipPreview,
-        selectCharacter: (id) => { selectedCharacterId = id; },
+        selectCharacter: (id) => { if (id !== selectedCharacterId) bottle.close(false); selectedCharacterId = id; },
         openIo: (id) => {
             switchTab('io');
             io.openRelationship(id);
@@ -155,6 +166,7 @@ export function createEmotionPanelController({
         }
         const panel = root();
         if (!panel || !panel.querySelector(`[data-emotion-page="${name}"]`)) return;
+        if (name !== currentTab) bottle.close(false);
         if (currentTab === 'characters' && name !== currentTab) rosterNavigation++;
         if (bound && currentTab === 'settings' && name !== 'settings') saveCurrentApiForm();
         currentTab = name;
@@ -185,6 +197,8 @@ export function createEmotionPanelController({
         container.replaceChildren();
         for (const event of events) {
             const card = make('article', 'emotion-system-event');
+            card.dataset.eventKey = event.eventId || event.turnId || '';
+            card.tabIndex = -1;
             const timeDetails = [eventTime(event.appliedAt)];
             if (event.storyTimeAdvanceMinutes > 0) timeDetails.push(`剧情推进：${event.storyTimeAdvanceMinutes} 分钟`);
             else timeDetails.push('剧情推进：未明确');
@@ -231,6 +245,7 @@ export function createEmotionPanelController({
             emotionPicker.value = selectedCharacterId;
             emotionPicker.disabled = !model.selected;
         }
+        bottle.refresh();
         const selectedInfo = model.characters.find((character) => character.characterId === selectedCharacterId);
         text('emotion-system-panel-summary', selectedInfo
             ? [characterKindLabel(selectedInfo.characterKind), selectedInfo.trackingEnabled ? '参与判定' : '暂停判定'].join(' · ')
@@ -1026,6 +1041,7 @@ export function createEmotionPanelController({
         if (bound) saveCurrentApiForm();
         const panel = root();
         if (!panel || panel.hidden) return;
+        bottle.close(false);
         panel.hidden = true;
         const entries = [returnFocus, byId('extensionsMenuButton'), byId('emotion-system-open-panel'), byId('emotion-system-wand-button')];
         returnFocus = null;
@@ -1042,6 +1058,8 @@ export function createEmotionPanelController({
     function bind() {
         if (bound) return;
         bound = true;
+        bottle.bind();
+        bindTidePreferences(root());
         emotionPage.bind();
         personality.bind();
         relationship.bind();
@@ -1353,6 +1371,7 @@ export function createEmotionPanelController({
             return getActiveApiProfile(settings, runtimeApiKeys.get(profile.id));
         },
         resetSelection: () => {
+            bottle.close(false);
             rosterNavigation++;
             selectedCharacterId = '';
             emotionPage.reset();

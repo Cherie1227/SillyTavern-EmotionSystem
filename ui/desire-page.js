@@ -1,6 +1,7 @@
+import { syncFilterButtons } from './tide-controls.js';
 import { DESIRE_LABELS } from '../core/desire.js';
 import { round } from '../core/state.js';
-import { byId, make, text } from './elements.js';
+import { byId, make, showChangeLink, text } from './elements.js';
 
 const node = (key) => byId('emotion-system-' + key);
 const timeLabels = { current: '当前目标', long: '长期目标', unspecified: '时程未定' };
@@ -82,6 +83,7 @@ function goalCard(goal, prefs) {
         [goal.statusLabel, active && !['background', 'inactive'].includes(view.rule) && view.ruleLabel,
             goal.target, ...goal.domainLabels], active ? '当前迫切' : '执着',
         active ? goal.urgency : goal.strength, 'is-goal is-' + goal.status, prefs);
+    item.dataset.direction = goal.direction || '';
     const tags = make('div', 'es-wants-tags');
     for (const label of [goal.polarityLabel, goal.directionLabel, goal.horizonLabel,
         goal.urgencyCue === 'fading' && goal.urgency > 0 && '迫切度回落中']) {
@@ -111,22 +113,38 @@ function jumpLink(label, onClick, goalRef) {
 function driveCard(drive, prefs, goToGoal) {
     const view = drive.motivation;
     const isAttraction = drive.kind === 'attraction';
+    const isLibido = drive.kind === 'sexualUrge';
     const { item, body } = fold('drive:' + drive.id, drive.label, [
         driveNames[drive.kind] !== drive.label && driveNames[drive.kind],
         drive.target || (drive.kind === 'sexualUrge' && '未指向特定对象'),
         drive.inferred && '情绪推算',
-    ], isAttraction ? '吸引强度' : '冲动', isAttraction ? drive.value : view.impulse,
+    ], isAttraction ? '吸引强度' : isLibido ? '性欲强度' : '冲动',
+    isAttraction || isLibido ? drive.value : view.impulse,
     isAttraction ? 'is-attraction' : 'is-drive', prefs);
     if (!isAttraction && view.rule !== 'inactive') {
-        body.append(scores([['基础迫切', view.baseUrgency], ['当前迫切', view.urgency, 'is-hot'], ['冲动', view.impulse]]));
+        const impulseLabel = isLibido && drive.goalRef ? '关联目标的综合冲动' : '冲动';
+        body.append(scores([['基础迫切', view.baseUrgency], ['当前迫切', view.urgency, 'is-hot'], [impulseLabel, view.impulse]]));
         responseInfo(body, view, drive.cause);
     }
     addFacts(body, [
-        ['本条读数', !drive.inferred && !isAttraction ? String(drive.value) : ''],
+        ['本条读数', !drive.inferred && !isAttraction && !isLibido ? String(drive.value) : ''],
         ['起因', drive.cause !== view.responseCause && drive.cause],
     ]);
     if (drive.goalLabel) body.append(jumpLink('关联目标 · ' + drive.goalLabel, () => goToGoal(drive.goalRef), drive.goalRef));
     return item;
+}
+
+function renderLibido(selected, prefs, goToGoal) {
+    const urges = (selected?.intimateDrives || []).filter(drive => drive.kind === 'sexualUrge');
+    const strength = urges.reduce((peak, drive) => Math.max(peak, drive.value), 0);
+    text('emotion-system-libido-score', strength);
+    const meter = node('libido-meter');
+    meter.setAttribute('aria-valuenow', String(strength));
+    meter.firstElementChild.style.width = strength + '%';
+    const note = !selected ? '暂无角色记录' : !urges.length ? '暂无记录'
+        : urges.length > 1 ? urges.length + ' 条当前记录 · 显示最高强度' : '1 条当前记录';
+    text('emotion-system-libido-note', note);
+    node('libido-list').replaceChildren(...urges.map(drive => driveCard(drive, prefs, goToGoal)));
 }
 
 function dateText(value) {
@@ -143,6 +161,8 @@ function renderHistory(selected) {
     list.replaceChildren();
     for (const event of events) {
         const card = make('article', 'es-wants-event');
+        card.dataset.eventKey = event.eventId || event.turnId || '';
+        card.tabIndex = -1;
         const floor = /^m(\d+)-/.exec(event.turnId || '');
         const when = dateText(event.appliedAt);
         const meta = [floor && '楼层 #' + floor[1], when && '现实结算 ' + when,
@@ -198,14 +218,19 @@ export function createDesirePage() {
         const list = node('desire-list');
         if (!list) return;
         selected = value;
+        const focused = document.activeElement;
+        const focusedKey = focused?.closest?.('[data-want-key]')?.dataset.wantKey;
+        const focusedLink = focused?.dataset?.goalRef;
+        const prefs = selected ? prefsFor(selected.characterId) : null;
+        renderLibido(selected, prefs, goToGoal);
+        const lastEvent = selected?.recentDesireEvents?.find((event) => event.desireChanges.some((c) => c.before !== c.after));
+        const change = lastEvent?.desireChanges.find((c) => c.before !== c.after);
+        showChangeLink(byId('es-wants-latest'), change && `${change.label} · ${change.fieldLabel}　${change.before} → ${change.after}`,
+            lastEvent?.turnId, () => node('desire-history'), lastEvent?.eventId || lastEvent?.turnId);
         if (!selected) {
             text('emotion-system-desire-overview', '');
             return;
         }
-        const focused = document.activeElement;
-        const focusedKey = focused?.closest?.('[data-want-key]')?.dataset.wantKey;
-        const focusedLink = focused?.dataset?.goalRef;
-        const prefs = prefsFor(selected.characterId);
         const { desires, impulses, intimateDrives } = selected;
         const archived = desires.filter((goal) => ['satisfied', 'abandoned'].includes(goal.status)).length;
         text('emotion-system-desire-overview', `${selected.characterName} · ${impulses.length + intimateDrives.filter((d) => d.kind === 'sexualUrge').length} 项即时欲求 · ${desires.length - archived} 项持续中的目标`);
@@ -225,13 +250,23 @@ export function createDesirePage() {
         }));
         domain.value = prefs.domain;
         domain.disabled = !available.length;
+        syncFilterButtons(status);
+        syncFilterButtons(domain);
         const scoped = desires.filter((goal) => statusMatches(goal, prefs.status)
             && (prefs.domain === 'all' || goal.domains.includes(prefs.domain)));
         for (const button of node('desire-page').querySelectorAll('[data-desire-period]')) {
             const period = button.dataset.desirePeriod;
             button.setAttribute('aria-pressed', String(period === prefs.period));
             const count = period === 'all' ? scoped.length : scoped.filter((goal) => goal.horizon === period).length;
+            let countLabel = button.querySelector('small');
+            if (!countLabel) {
+                countLabel = make('small');
+                countLabel.setAttribute('aria-hidden', 'true');
+                button.append(countLabel);
+            }
+            countLabel.textContent = String(count);
             button.title = `${period === 'all' ? '全部时程' : timeLabels[period]} · ${count} 项`;
+            button.setAttribute('aria-label', button.title);
         }
         const visible = scoped.filter((goal) => prefs.period === 'all' || goal.horizon === prefs.period);
         text('emotion-system-desire-count', `${visible.length} / ${desires.length} 项`);
@@ -256,23 +291,20 @@ export function createDesirePage() {
             if (desires.length) empty.append(jumpLink('查看全部目标', () => {
                 Object.assign(prefs, { period: 'all', status: 'all', domain: 'all' });
                 render(selected);
-                status.focus();
+                status.nextElementSibling?.querySelector('[aria-pressed="true"]')?.focus();
             }));
             list.append(empty);
         }
         const intimacyGoals = desires.filter((goal) => goal.domains.includes('intimacy'));
         const intimateSection = node('intimacy-card');
-        intimateSection.hidden = !intimateDrives.length && !intimacyGoals.length;
+        const attractions = intimateDrives.filter((drive) => drive.kind === 'attraction');
+        intimateSection.hidden = !attractions.length && !intimacyGoals.length;
         intimateSection.open = prefs.open.has('intimacy');
-        const counts = [
-            ...['sexualUrge', 'attraction'].map((kind) => {
-                const n = intimateDrives.filter((drive) => drive.kind === kind).length;
-                return n && `${n} 项${kind === 'attraction' ? '吸引' : '性欲'}`;
-            }), intimacyGoals.length && `${intimacyGoals.length} 项目标`,
-        ].filter(Boolean);
+        const counts = [attractions.length && attractions.length + ' 项吸引',
+            intimacyGoals.length && intimacyGoals.length + ' 项目标'].filter(Boolean);
         text('emotion-system-intimacy-count', counts.join(' · '));
         const intimateList = node('intimacy-list');
-        intimateList.replaceChildren(...intimateDrives.map((drive) => driveCard(drive, prefs, goToGoal)));
+        intimateList.replaceChildren(...attractions.map((drive) => driveCard(drive, prefs, goToGoal)));
         for (const goal of intimacyGoals) {
             intimateList.append(jumpLink(`${goal.statusLabel} · ${goal.label}`, () => goToGoal(goal.id), goal.id));
         }

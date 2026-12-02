@@ -166,3 +166,58 @@
 #emotion-system-desire-page .es-wants-help summary::after { content: " ＋"; color: var(--w-violet); }
 #emotion-system-desire-page .es-wants-help[open] summary::after { content: " －"; }
 #emotion-system-desire-page .es-wants-help .es-wants-facts { margin-top: 9px; }
+
+#emotion-system-desire-page .es-wants-periods button { display: inline-flex; justify-content: center; align-items: center; gap: .32rem; }
+#emotion-system-desire-page .es-wants-periods small {
+    color: var(--w-muted);
+    font: 500 .72rem/1.1 ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+}
+@container es-shell (max-width: 640px) {
+    #emotion-system-desire-page .es-wants-periods { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    #emotion-system-desire-page .es-wants-periods button { flex-direction: column; gap: .16rem; min-height: 44px; }
+    #emotion-system-desire-page .es-wants-filters select { min-height: 40px; }
+}
+
+#emotion-system-desire-page .es-wants-libido {
+    --es-libido-ink: #f3c2e7;
+    --es-libido-line: #b39be9;
+    --es-libido-tip: #f49ac7;
+    border-color: color-mix(in srgb, var(--es-libido-line) 46%, var(--w-line));
+    background: linear-gradient(120deg, color-mix(in srgb, var(--es-libido-line) 12%, var(--w-surface)), var(--w-surface) 62%, color-mix(in srgb, var(--es-libido-tip) 8%, var(--w-surface)));
+}
+[data-tide-light] #emotion-system-desire-page .es-wants-libido {
+    --es-libido-ink: #783660;
+    --es-libido-line: #8461ac;
+    --es-libido-tip: #be5989;
+}
+.es-libido-heading { display: flex; gap: .6em; align-items: center; }
+#emotion-system-desire-page .es-libido-heading h4 { margin: 0; color: var(--es-libido-ink); }
+.es-libido-symbol {
+    display: grid;
+    place-items: center;
+    height: 1.65em;
+    width: 1.65em;
+    border-radius: 50%;
+    border: 1px solid color-mix(in srgb, var(--es-libido-line) 70%, transparent);
+    color: var(--es-libido-ink);
+}
+.es-libido-reading { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.es-libido-reading b { color: var(--es-libido-ink); font-size: 1.3em; }
+.es-libido-reading small, #emotion-system-libido-note { color: var(--w-muted); font-size: .8em; }
+.es-libido-track {
+    height: 7px;
+    overflow: hidden;
+    margin-block: .75em .4em;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--es-libido-line) 21%, var(--w-surface));
+}
+.es-libido-track i {
+    display: block;
+    border-radius: inherit;
+    height: 100%;
+    width: 0;
+    background: linear-gradient(90deg, var(--es-libido-line), var(--es-libido-tip));
+}
+#emotion-system-libido-note { margin: 0; }
+#emotion-system-libido-list:not(:empty) { margin-block-start: .7em; }

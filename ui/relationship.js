@@ -1,7 +1,7 @@
 import { getRelationshipView } from '../core/relationship.js';
 import { relationshipBounds, signedRelationship } from '../core/relationship-development.js';
 import { readRelationshipBindings } from '../core/relationship-sources.js';
-import { byId, make } from './elements.js';
+import { byId, make, showChangeLink } from './elements.js';
 
 const el = (name) => byId('emotion-system-rel-' + name);
 const fieldNames = { liking: '好感', trust: '信任', care: '长期牵挂', romance: '恋慕', resentment: '长期怨恨', custom: '作者自定义' };
@@ -73,9 +73,22 @@ function bar(row) {
     return meter;
 }
 
+function changeReading(change) {
+    const hasScore = Number.isFinite(change.before) || Number.isFinite(change.after);
+    if (hasScore && change.before !== change.after) return fmt(change.before, change.field) + ' → ' + fmt(change.after, change.field);
+    if (change.beforeRaw !== change.afterRaw && (Number.isFinite(change.beforeRaw) || Number.isFinite(change.afterRaw))) {
+        return (change.beforeRaw ?? '未知') + ' → ' + (change.afterRaw ?? '未知') + '（作者原刻度）';
+    }
+    return change.direction > 0 ? '方向趋升' : change.direction < 0 ? '方向趋降' : '方向未定';
+}
+
+function fieldIdentity(row) {
+    return JSON.stringify([row.field, row.scope || '', row.binding || '']);
+}
+
 function fieldCard(row, changes, open, cutoff) {
     const card = make('details', 'es-rel-field');
-    const key = JSON.stringify([row.field, row.scope, row.binding]);
+    const key = fieldIdentity(row);
     card.dataset.field = row.field;
     card.dataset.identity = key;
     card.open = open.has(key);
@@ -115,14 +128,12 @@ function fieldCard(row, changes, open, cutoff) {
         if (e.quote && e.quote !== row.quote) item.append(make('blockquote', '', e.quote));
         contents.append(item);
     }
-    const relevant = changes.filter((c) => c.field === row.field && (c.scope || '') === (row.scope || '') && (c.binding || '') === (row.binding || ''));
+    const relevant = changes.filter((c) => fieldIdentity(c) === key);
     for (const c of relevant.slice().reverse()) {
         const line = make('div', 'es-rel-change');
-        const before = c.before == null && Number.isFinite(c.beforeRaw) ? c.beforeRaw : fmt(c.before, row.field);
-        const after = c.after == null && Number.isFinite(c.afterRaw) ? c.afterRaw : fmt(c.after, row.field);
-        const change = c.before == null && c.after == null && c.beforeRaw == null && c.afterRaw == null
-            ? (c.direction > 0 ? '方向趋升' : '方向趋降') : before + ' → ' + after;
-        line.append(make('strong', '', change), make('small', '', join([turn(c.turnId), routes[c.route] || c.route])));
+        line.dataset.eventKey = JSON.stringify([c.turnId, c.eventId]);
+        line.tabIndex = -1;
+        line.append(make('strong', '', changeReading(c)), make('small', '', join([turn(c.turnId), routes[c.route] || c.route])));
         if (Number.isFinite(c.speed) || Number.isFinite(c.novelty)) line.append(note(join([Number.isFinite(c.speed) ? '速度 ' + c.speed : '', Number.isFinite(c.novelty) ? '新意 ' + c.novelty : ''])));
         if (c.reason && c.reason !== row.reason) line.append(make('p', '', c.reason));
         if (c.quote && c.quote !== row.quote) line.append(make('blockquote', '', c.quote));
@@ -265,7 +276,10 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const status = el('status');
         status.classList.toggle('is-error', Boolean(notices.get(key)?.error));
         status.textContent = actor ? notices.get(key)?.text || '' : '当前聊天没有角色。可在角色管理页同步来源。';
-        if (!actor) return;
+        if (!actor) {
+            showChangeLink(byId('es-rel-latest'), '');
+            return;
+        }
         const view = getRelationshipView(getChatState().characters[actor]?.relationship, player().key);
         const fields = el('fields');
         const open = new Set(same ? [...fields.querySelectorAll('details[open]')].map((n) => n.dataset.identity) : []);
@@ -273,6 +287,11 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const shown = view.fields.filter((r) => (Number.isFinite(r.rangeMin) && Number.isFinite(r.rangeMax)) || el('unknown').checked || Number.isFinite(r.value) || Number.isFinite(r.rawValue) || r.direction || r.trend || r.pendingCount || r.quote || r.locked);
         const nodes = shown.map((r) => fieldCard(r, view.changes, open, view.cutoffTurnId));
         fields.replaceChildren(...(nodes.length ? nodes : [note('还没有可显示的关系依据。可分析当前资料，或勾选「显示未知项」查看各分项。')]));
+        const shownCards = new Map(nodes.map((node) => [node.dataset.identity, node]));
+        const latest = view.changes.findLast((change) => shownCards.has(fieldIdentity(change)));
+        const card = latest && shownCards.get(fieldIdentity(latest));
+        showChangeLink(byId('es-rel-latest'), card && [latest.label, latest.scope, changeReading(latest)].filter(Boolean).join(' · '),
+            latest?.turnId, () => card, latest && JSON.stringify([latest.turnId, latest.eventId]));
         if (focus) nodes.find((n) => n.dataset.identity === focus)?.querySelector('summary')?.focus({ preventScroll: true });
         const facts = [...view.facts.map((r) => contextItem(r, '关系事实')), ...view.stages.map((r) => contextItem(r, '卡片阶段'))];
         el('context').hidden = !facts.length;

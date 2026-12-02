@@ -1,0 +1,361 @@
+/* The dialog owns this palette; the host chat and its extension settings keep theirs. */
+#emotion-system-floating-panel {
+    --es-bg: #101d27;
+    --es-panel: #1b2d37;
+    --es-border: #344c55;
+    --es-line: #3a525c;
+    --es-text: #e1eeef;
+    --es-heading: #fff3dc;
+    --es-muted: #b2c7ca;
+    --es-subtle: #9bb4ba;
+    --es-accent: #9ee0d9;
+    --es-positive: #8bdac3;
+    --es-negative: #f1a6a5;
+    --es-relation: #eac789;
+    --es-danger: #ffafae;
+    --tide-blue: #91c9e8;
+    --tide-violet: #c7b7ed;
+    --tide-sand: #edd4a9;
+    border-color: #52676a;
+    box-shadow: 0 18px 56px rgb(3 14 22 / 43%), 0 2px 9px rgb(3 14 22 / 30%);
+    scrollbar-color: #536e74 var(--es-bg);
+}
+
+#emotion-system-floating-panel .emotion-system-floating-header {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-bottom-color: #4b6267;
+    background: linear-gradient(106deg, #162c3b 0%, #203b49 47%, #263b43 82%, #21343c);
+}
+#emotion-system-floating-panel .emotion-system-floating-header > * {
+    position: relative;
+    z-index: 1;
+}
+
+/* A shallow sandbank with thin foam and contour lines, kept away from the heading. */
+#emotion-system-floating-panel .emotion-system-floating-header::before {
+    content: '';
+    position: absolute;
+    inset: -22% 2% -18% 34%;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse at 72% 136%,
+            transparent 0 39%, #a4dfd913 39.5% 40%, transparent 40.5% 45%,
+            #a4dfd91e 45.3% 45.8%, transparent 46.2% 51%,
+            #beece930 51.4% 52.2%, #5e9d9e26 52.7% 54%, transparent 55%),
+        radial-gradient(ellipse at 88% -70%,
+            #dbc69c3b 0 57%, #d5cab23e 57.2% 60%, #f4dfc980 60.35% 60.8%,
+            #b7dad36b 61.05% 61.6%, #7ebabc29 62% 64%,
+            transparent 64.6% 65.9%, #b4dcdc30 66.2% 66.7%, transparent 67%);
+    mask-image: linear-gradient(90deg, transparent, black 22% 86%, transparent);
+}
+#emotion-system-floating-panel .emotion-system-floating-header::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    width: 34%;
+    height: 76%;
+    inset: 8% 11% auto auto;
+    opacity: .78;
+    background:
+        radial-gradient(ellipse, #f5e4bb 0 11%, transparent 57%) 73% 27% / 2px 11px,
+        radial-gradient(ellipse, #f5e4bb 0 10%, transparent 60%) 73% 27% / 9px 2px,
+        radial-gradient(ellipse, #cce9e7 0 7%, transparent 58%) 23% 62% / 2px 7px,
+        radial-gradient(ellipse, #cce9e7 0 7%, transparent 62%) 23% 62% / 7px 2px,
+        radial-gradient(circle, #d6bd907d 0 1px, transparent 1.5px) 84% 19% / 6px 6px,
+        radial-gradient(circle, #d6ddd57a 0 .75px, transparent 1.1px) 58% 65% / 6px 6px;
+    background-repeat: no-repeat;
+}
+
+#emotion-system-floating-panel .es-orbit-symbol {
+    transform: none;
+    border: 1px solid #91b4b455;
+    border-radius: 12px;
+    background: linear-gradient(155deg, #304b54, #1b323e 78%);
+    box-shadow: inset 0 1px #e3efe914;
+    pointer-events: none;
+}
+#emotion-system-floating-panel .es-orbit-symbol::before {
+    width: 69%;
+    height: 69%;
+    border: 0;
+    border-radius: 0;
+    transform: rotate(-13deg);
+    background:
+        radial-gradient(circle at 1px 1px, #f6dbb75c 0 .55px, transparent .85px) 0 0 / 3px 3px,
+        conic-gradient(from 18deg, #efbd91, #c48270 17%, #f4c69f 31%, #cb8e75 46%, #ecc5a0 58%, #c48170 78%, #e9b38f);
+    clip-path: polygon(47% 0, 51% 2%, 56% 24%, 60% 35%, 69% 37%, 95% 35%, 100% 37%,
+        96% 42%, 75% 54%, 67% 60%, 69% 69%, 81% 93%, 80% 98%, 75% 96%, 56% 79%,
+        49% 74%, 42% 78%, 21% 94%, 16% 94%, 17% 89%, 28% 66%, 30% 59%, 24% 53%,
+        3% 42%, 0 38%, 5% 36%, 28% 38%, 37% 36%, 42% 22%);
+}
+#emotion-system-floating-panel .es-orbit-symbol::after {
+    width: 3px;
+    height: 3px;
+    top: 16%;
+    right: 15%;
+    border: 0;
+    border-radius: 50%;
+    transform: none;
+    background: #ddcfb4;
+    box-shadow: -2px 4px 0 -1px #e1ceb0, 2px 5px 0 -1px #a2bdba;
+}
+#emotion-system-floating-panel .es-orbit-symbol i { display: none; }
+#emotion-system-floating-panel .emotion-system-eyebrow {
+    color: #b4d6d1;
+    letter-spacing: .12em;
+}
+#emotion-system-floating-panel .es-shell-version {
+    padding: 2px 7px;
+    border: 1px solid #a6c3ba49;
+    border-radius: 999px;
+    color: #dbd8bf;
+    background-color: #1b3039;
+}
+#emotion-system-floating-panel .emotion-system-icon-button {
+    border-color: #526b70;
+    background: #213842;
+    color: #d8e7e5;
+}
+#emotion-system-floating-panel .emotion-system-icon-button:hover {
+    border-color: var(--es-negative);
+    color: var(--es-negative);
+}
+
+#emotion-system-floating-panel .emotion-system-tabs {
+    border-bottom-color: #314953;
+    background: #152630;
+}
+#emotion-system-floating-panel .emotion-system-tab:hover {
+    color: var(--es-text);
+    background: #213a43;
+}
+#emotion-system-floating-panel .emotion-system-tab[aria-selected="true"] {
+    border-color: #abdbce;
+    color: #163738;
+    background: linear-gradient(130deg, #c2e6d8, #a3d7d1);
+    box-shadow: inset 0 1px #f4f5de8c;
+}
+#emotion-system-floating-panel .emotion-system-page {
+    background:
+        radial-gradient(ellipse at 100% 100%, #d6ba8b0c 0%, transparent 37%),
+        radial-gradient(ellipse at 0 0, #527c8a14 0, transparent 43%),
+        var(--es-bg);
+}
+#emotion-system-floating-panel .emotion-system-floating-body { position: relative; }
+#emotion-system-floating-panel .emotion-system-floating-body::after {
+    content: '';
+    position: absolute;
+    inset: auto 9px 1px auto;
+    width: min(140px, 22%);
+    height: 8px;
+    pointer-events: none;
+    opacity: .66;
+    background:
+        radial-gradient(ellipse at 1px 2px, #d4bd90 0 .7px, transparent 1.2px) 3px 2px / 11px 5px,
+        radial-gradient(circle at 3px 1px, #8aa7a5 0 .65px, transparent 1px) 1px 0 / 17px 7px;
+    mask-image: linear-gradient(95deg, transparent, #0008 30%, black 80%, transparent);
+}
+#emotion-system-floating-panel .emotion-system-page-heading h3::before {
+    background: linear-gradient(var(--es-accent), var(--tide-sand));
+}
+#emotion-system-floating-panel .emotion-system-card {
+    border-color: var(--es-border);
+    background: linear-gradient(120deg, #20323a, #1a2c36 65%);
+}
+#emotion-system-floating-panel .emotion-system-empty {
+    border-color: var(--es-border);
+    color: var(--es-muted);
+}
+#emotion-system-floating-panel .menu_button.is-primary {
+    border-color: #8dbfb6;
+    background: #abdbd0;
+    color: #173534;
+}
+#emotion-system-floating-panel :is(button, a, summary, select, textarea, input):focus-visible {
+    outline: 2px solid #b5e6dd;
+    outline-offset: 2px;
+}
+
+/* The text labels, signed ranges and values continue to carry the meaning. */
+#emotion-system-floating-panel .es-aff-card[data-valence="positive"] { --aff-tone: var(--es-positive); }
+#emotion-system-floating-panel .es-aff-card[data-valence="negative"] { --aff-tone: var(--es-negative); }
+#emotion-system-floating-panel .es-aff-card[data-valence="mixed"] { --aff-tone: var(--es-relation); }
+#emotion-system-floating-panel .es-aff-track > span {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--aff-color) 57%, #36505e), var(--aff-color));
+}
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-score { --tide-value: var(--tide-blue); }
+#emotion-system-floating-panel #emotion-system-desire-page .is-goal .es-wants-score:first-child { --tide-value: var(--tide-violet); }
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-score.is-hot { --tide-value: var(--es-relation); }
+#emotion-system-floating-panel #emotion-system-desire-page .is-hot + .es-wants-score:not(.is-frustration) { --tide-value: #e9a4bc; }
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-score.is-frustration { --tide-value: var(--es-negative); }
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-score-track > i {
+    border-radius: inherit;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--tide-value) 55%, #344c58), var(--tide-value));
+}
+#emotion-system-floating-panel .es-rel-field { --tide-relation-value: var(--es-positive); }
+#emotion-system-floating-panel .es-rel-field[data-field="trust"] { --tide-relation-value: var(--tide-blue); }
+#emotion-system-floating-panel .es-rel-field[data-field="care"] { --tide-relation-value: var(--es-relation); }
+#emotion-system-floating-panel .es-rel-field[data-field="romance"] { --tide-relation-value: #e6a9c1; }
+#emotion-system-floating-panel .es-rel-meter .is-positive,
+#emotion-system-floating-panel .es-rel-value[data-sign="1"] { color: var(--tide-relation-value); }
+#emotion-system-floating-panel .es-rel-meter .is-positive { background: var(--tide-relation-value); }
+#emotion-system-floating-panel .es-rel-field[data-field="resentment"] { --tide-relation-value: var(--es-negative); }
+#emotion-system-floating-panel .es-rel-meter :is(.is-negative, .is-resentment) { background: var(--es-negative); }
+
+@media (prefers-reduced-motion: no-preference) {
+    #emotion-system-floating-panel .emotion-system-floating-header::after {
+        animation: es-tide-starlight 9s ease-in-out 2 alternate;
+    }
+    #emotion-system-floating-panel :is(.emotion-system-tab, .emotion-system-icon-button, .menu_button) {
+        transition: background-color .14s ease-out, border-color .14s ease-out, color .14s ease-out;
+    }
+    @keyframes es-tide-starlight {
+        from { opacity: .49; }
+        to { opacity: .83; }
+    }
+}
+@container es-shell (max-width: 500px) {
+    #emotion-system-floating-panel .emotion-system-floating-header::before { left: 50%; right: 1%; }
+    #emotion-system-floating-panel .emotion-system-floating-header::after { right: 16%; width: 23%; }
+    #emotion-system-floating-panel .emotion-system-tab { min-width: 0; }
+}
+@media (forced-colors: active) {
+    #emotion-system-floating-panel .emotion-system-floating-header::before,
+    #emotion-system-floating-panel .emotion-system-floating-header::after,
+    #emotion-system-floating-panel .emotion-system-floating-body::after { display: none; }
+    #emotion-system-floating-panel .emotion-system-tab[aria-selected="true"] { border-color: Highlight; }
+}
+
+/* Reading colors follow the recorded category or direction; inactive entries stay muted. */
+#emotion-system-floating-panel {
+    --tide-coral: #f0a28d;
+    --tide-rose: #eba4bd;
+    --tide-olive: #b8cc91;
+}
+#emotion-system-floating-panel .es-aff-card:is([data-emotion-id="joy"], [data-emotion-id="anticipation"], [data-emotion-id="pride"], [data-emotion-id="gratitude"]) { --aff-tone: var(--es-relation); }
+#emotion-system-floating-panel .es-aff-card:is([data-emotion-id="curiosity"], [data-emotion-id="surprise"], [data-emotion-id="admiration"]) { --aff-tone: var(--tide-blue); }
+#emotion-system-floating-panel .es-aff-card:is([data-emotion-id="sadness"], [data-emotion-id="loneliness"], [data-emotion-id="helplessness"], [data-emotion-id="fear"]) { --aff-tone: var(--tide-violet); }
+#emotion-system-floating-panel .es-aff-card:is([data-emotion-id="tenderness"], [data-emotion-id="compassion"], [data-emotion-id="hurt"], [data-emotion-id="embarrassment"]) { --aff-tone: var(--tide-rose); }
+#emotion-system-floating-panel .es-aff-card:is([data-emotion-id="anger"], [data-emotion-id="disappointment"]) { --aff-tone: var(--tide-coral); }
+#emotion-system-floating-panel .es-aff-card:is([data-emotion-id="envy"], [data-emotion-id="jealousy"], [data-emotion-id="disgust"]) { --aff-tone: var(--tide-olive); }
+#emotion-system-floating-panel .es-wants-item[data-direction="approach"] { --tide-goal-color: var(--es-positive); }
+#emotion-system-floating-panel .es-wants-item[data-direction="avoidance"] { --tide-goal-color: var(--tide-coral); }
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-item[data-direction] .es-wants-item-lead {
+    border-inline-start: 2px solid var(--tide-goal-color, var(--es-border));
+    padding-inline-start: .55rem;
+}
+#emotion-system-floating-panel #emotion-system-desire-page .is-hot + .es-wants-score:not(.is-frustration) { --tide-value: var(--tide-rose); }
+#emotion-system-floating-panel .es-rel-field[data-field="romance"] { --tide-relation-value: var(--tide-rose); }
+#emotion-system-floating-panel .es-rel-meter :is(.is-negative, .is-resentment) {
+    background: repeating-linear-gradient(115deg, transparent 0 4px, #18262b45 4px 6px), var(--es-negative);
+}
+#emotion-system-floating-panel .es-persona-facet { --tide-facet: var(--es-accent); }
+#emotion-system-floating-panel .es-persona-facet[data-group="B"] { --tide-facet: var(--tide-violet); }
+#emotion-system-floating-panel .es-persona-facet[data-group="C"] { --tide-facet: var(--es-relation); }
+#emotion-system-floating-panel .es-persona-facet[data-group="D"] { --tide-facet: var(--tide-rose); }
+#emotion-system-floating-panel .es-persona-facet[data-group="E"] { --tide-facet: var(--tide-blue); }
+#emotion-system-floating-panel .es-persona-facet[data-group="F"] { --tide-facet: var(--tide-coral); }
+#emotion-system-floating-panel .es-persona-facet[data-group="G"] { --tide-facet: var(--tide-olive); }
+#emotion-system-floating-panel .es-persona-facet[data-domain="H"] { --tide-facet: var(--es-positive); }
+#emotion-system-floating-panel .es-persona-facet[data-domain="E"] { --tide-facet: var(--es-relation); }
+#emotion-system-floating-panel .es-persona-facet[data-domain="X"] { --tide-facet: var(--tide-coral); }
+#emotion-system-floating-panel .es-persona-facet[data-domain="A"] { --tide-facet: var(--tide-blue); }
+#emotion-system-floating-panel .es-persona-facet[data-domain="C"] { --tide-facet: var(--tide-violet); }
+#emotion-system-floating-panel .es-persona-facet[data-domain="O"] { --tide-facet: var(--tide-rose); }
+#emotion-system-floating-panel .es-tide-facet-fill {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--tide-facet) 58%, var(--es-panel)), var(--tide-facet));
+}
+#emotion-system-floating-panel .es-statusbar {
+    background: #152832;
+    border-color: var(--es-border);
+}
+
+/* Day is a user choice, independent of the operating system and host chat theme. */
+#emotion-system-floating-panel[data-tide-light] {
+    --es-bg: #f3f0e7;
+    --es-panel: #fbf8f0;
+    --es-border: #b6c5bf;
+    --es-line: #aebeb9;
+    --es-text: #233d41;
+    --es-heading: #243e43;
+    --es-muted: #496367;
+    --es-subtle: #516a6d;
+    --es-accent: #216963;
+    --es-positive: #217051;
+    --es-negative: #9c414b;
+    --es-relation: #79541e;
+    --es-danger: #9e3441;
+    --tide-blue: #32658c;
+    --tide-violet: #77588e;
+    --tide-coral: #9b4a35;
+    --tide-rose: #97506e;
+    --tide-olive: #526a32;
+    --tide-sand: #ad8855;
+    border-color: #abb7ae;
+    color-scheme: light;
+    color: var(--es-text);
+    scrollbar-color: #90a5a3 var(--es-bg);
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-floating-header {
+    background: linear-gradient(104deg, #d9e9e3, #e6eee7 50%, #eae4d2);
+    border-bottom-color: #a6bcb6;
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-floating-header::before {
+    background:
+        radial-gradient(ellipse at 72% 137%, transparent 0 41%, #75adb64a 41.6% 42%, transparent 42.5% 47%, #72a6a83d 47.5% 48%, transparent 48.6%),
+        radial-gradient(ellipse at 88% -70%, #dfc59e8c 0 57%, #e6cfb275 57.2% 60%, #fffae2cf 60.35% 61.2%, #62acac75 61.7% 64%, #afdadc38 65% 70%, transparent 72%);
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-floating-header::after { filter: brightness(.63) saturate(.8); }
+#emotion-system-floating-panel[data-tide-light] .es-orbit-symbol {
+    background: linear-gradient(145deg, #fbf4df, #c8ddda 85%);
+    border-color: #9fb7ad;
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-eyebrow { color: #42665f; }
+#emotion-system-floating-panel[data-tide-light] .es-shell-version {
+    background: #f3eddb;
+    color: #5f5945;
+    border-color: #aeb8a6;
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-icon-button {
+    background: #e6ede5;
+    border-color: #9fb4ac;
+    color: #34534e;
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-tabs,
+#emotion-system-floating-panel[data-tide-light] .es-statusbar {
+    background: #e6e9dd;
+    border-color: var(--es-border);
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-tab:hover { color: var(--es-heading); background: #d6e5dc; }
+#emotion-system-floating-panel[data-tide-light] .emotion-system-tab[aria-selected="true"],
+#emotion-system-floating-panel[data-tide-light] .menu_button.is-primary {
+    border-color: #24665d;
+    background: linear-gradient(115deg, #256e64, #2b655f);
+    color: #fffdf0;
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-page {
+    background:
+        radial-gradient(ellipse at 0 0, #d3e7e47d, transparent 48%),
+        radial-gradient(ellipse at 100% 94%, #ecd8af55, transparent 35%), var(--es-bg);
+}
+#emotion-system-floating-panel[data-tide-light] .emotion-system-card {
+    background: linear-gradient(115deg, #fffaf0, #f7f5ec);
+}
+#emotion-system-floating-panel[data-tide-light] :is(.emotion-system-profile, .emotion-system-injection-text, .emotion-system-state, .emotion-system-model-option),
+#emotion-system-floating-panel[data-tide-light] #emotion-system-desire-page :is(.es-wants-periods, .es-wants-score) {
+    background: #e6ece4;
+    color: var(--es-text);
+}
+#emotion-system-floating-panel[data-tide-light] :is(select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"])) {
+    background-color: #fffdf5;
+    color: var(--es-text);
+    border-color: #a4b7af;
+}
+#emotion-system-floating-panel[data-tide-light] :is(input, textarea)::placeholder { color: #5a706e; opacity: 1; }
+#emotion-system-floating-panel[data-tide-light] option { background: #fffdf5; color: var(--es-text); }
+#emotion-system-floating-panel[data-tide-light] #es-wants-latest { --change-color: var(--tide-violet); }
+#emotion-system-floating-panel[data-tide-light] :is(button, a, summary, select, textarea, input):focus-visible {
+    outline-color: #246c63;
+}
