@@ -7,7 +7,7 @@
                 <h2 id="emotion-system-floating-title">角色状态面板</h2>
             </div>
         </div>
-        <span class="es-shell-version">v0.6.0</span>
+        <span class="es-shell-version">v0.6.1</span>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
     <div class="emotion-system-floating-body">
@@ -184,8 +184,12 @@
                 <details id="emotion-system-rel-persona-styles" class="emotion-system-card" hidden>
                     <summary>当前关系阶段的表现</summary><div id="emotion-system-rel-persona-list"></div>
                 </details>
+                <section id="emotion-system-personality-habits" class="emotion-system-card" aria-labelledby="emotion-system-personality-habits-title">
+                    <div class="emotion-system-card-heading"><h4 id="emotion-system-personality-habits-title">行为习惯</h4></div>
+                    <div id="emotion-system-personality-habits-list"></div>
+                </section>
                 <section id="emotion-system-personality-notes" class="emotion-system-card" hidden>
-                    <div class="emotion-system-card-heading"><h4>原则、习惯与性格描述</h4></div>
+                    <div class="emotion-system-card-heading"><h4>原则与性格描述</h4></div>
                     <div id="emotion-system-personality-notes-list"></div>
                 </section>
             </div>
@@ -315,6 +319,7 @@
                 </section>
                 <details class="emotion-system-card es-settings-disclosure" ><summary>注入深度与条数</summary><div class="es-settings-content">
                     <label class="checkbox_label" for="emotion-system-injection-enabled"><input id="emotion-system-injection-enabled" data-setting="injectionEnabled" type="checkbox" /><span><strong>把当前角色状态注入下一轮正文</strong><small>只描述状态与重量，不指定行为或台词</small></span></label>
+                    <label class="checkbox_label" for="emotion-system-inject-habits"><input id="emotion-system-inject-habits" data-setting="injectHabits" type="checkbox" /><span><strong>注入当前适用的行为习惯</strong><small>按角色、对象与本楼机会筛选。关闭后仍可在人格页查看习惯。</small></span></label>
                     <div class="emotion-system-form-grid">
                         <label for="emotion-system-depth">注入深度<input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" /></label>
                         <label for="emotion-system-max-characters">自动注入角色上限<input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" /></label>
