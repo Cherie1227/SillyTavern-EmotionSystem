@@ -686,6 +686,19 @@
     overflow-wrap: anywhere;
 }
 
+.emotion-system-emotion-roots {
+    margin-top: 8px;
+    font-size: 0.9em;
+}
+
+.emotion-system-emotion-roots > summary {
+    cursor: pointer;
+}
+
+#emotion-system-intimacy-card[open] > summary {
+    margin-bottom: 10px;
+}
+
 /* Desires: three independent values and lifecycle, never a behavior command. */
 .emotion-system-desire-list {
     display: grid;
@@ -1371,7 +1384,9 @@
         width: auto;
         min-width: 0;
         max-width: none;
-        height: auto;
+        /* The host's transformed root can have zero layout height on mobile. */
+        height: calc(100vh - 16px);
+        height: calc(100dvh - 16px);
         min-height: 0;
         max-height: none;
         resize: none;
