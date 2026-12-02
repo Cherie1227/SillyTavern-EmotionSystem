@@ -1,0 +1,55 @@
+name: DeepSeek UI Design
+run-name: DeepSeek UI · ${{ inputs.scope }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 要设计的页面（overview 为整体面板）
+        type: choice
+        required: true
+        default: overview
+        options:
+          - overview
+          - personality
+          - relationship
+          - emotions
+          - desires
+          - management
+          - settings
+          - io
+      brief:
+        description: 可选设计要求（公开内容，最多 500 字）
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  design:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 读取本次运行的公开面板代码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: 请求 DeepSeek 设计稿
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          UI_SCOPE: ${{ inputs.scope }}
+          UI_BRIEF: ${{ inputs.brief }}
+        run: python3 scripts/deepseek_ui.py
+
+      - name: 保存设计说明和交互预览
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deepseek-ui-design
+          path: |
+            ${{ runner.temp }}/deepseek-ui-output/design.md
+            ${{ runner.temp }}/deepseek-ui-output/preview.html
+          if-no-files-found: error
+          retention-days: 7
