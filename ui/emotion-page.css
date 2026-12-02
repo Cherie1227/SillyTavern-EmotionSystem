@@ -6,22 +6,6 @@
     container: emotion-view / inline-size;
 }
 
-#emotion-system-panel-page .es-aff-character-choice {
-    display: flex;
-    align-items: center;
-    gap: .8rem;
-    margin: 0;
-    color: var(--es-muted);
-    font-size: .82rem;
-}
-#emotion-system-panel-page .es-aff-character-choice select {
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: 24rem;
-    width: auto;
-    min-height: 38px;
-    color: var(--es-text);
-}
 .es-aff-board { display: grid; gap: 1rem; }
 .es-aff-toolbar, .es-aff-filter-line, .es-aff-section-head, .es-aff-source {
     display: flex;
@@ -155,4 +139,10 @@
     #emotion-system-panel-page .es-aff-layers button { padding-inline: .65rem; }
     .es-aff-valences { gap: 0; }
     #emotion-system-panel-page .es-aff-valences button { padding-inline: .38rem; }
+}
+
+@container emotion-view (max-width: 570px) {
+    #emotion-system-panel-page .es-aff-layers button,
+    #emotion-system-panel-page .es-aff-valences button { min-height: 40px; }
+    .es-aff-filter-line { row-gap: .15rem; }
 }

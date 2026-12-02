@@ -1,7 +1,7 @@
 import { EMOTION_BY_ID } from '../core/constants.js';
 import { emotionWeight } from '../core/injection.js';
 import { round } from '../core/state.js';
-import { byId, make, text } from './elements.js';
+import { byId, make, showChangeLink, text } from './elements.js';
 
 const VALENCES = { positive: '愉快', negative: '不愉快', mixed: '视情境' };
 const AUXILIARY = ['es-aff-metrics', 'es-aff-history', 'emotion-system-legacy-card', 'emotion-system-character-profile-section'];
@@ -117,6 +117,12 @@ export function createEmotionPage() {
             }
         }
         current = selected;
+        const event = current?.recentEvents?.find((entry) => entry.changes.some((c) => c.before !== c.after));
+        const change = event?.changes.find((c) => c.before !== c.after);
+        const level = change?.type?.startsWith('immediate') ? '即时' : '长线起因';
+        const reading = change?.after === null ? '即时读数已结束' : change?.after;
+        showChangeLink(byId('es-aff-latest'), change && `${level} · ${change.label}　${change.before} → ${reading}`,
+            event?.turnId, () => byId('es-aff-history'), event?.eventId || event?.turnId);
         if (!current) {
             state = null;
             for (const id of ['emotion-system-immediate-list', 'emotion-system-emotion-list', 'emotion-system-legacy-list']) {

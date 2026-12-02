@@ -1,6 +1,6 @@
 import { DESIRE_LABELS } from '../core/desire.js';
 import { round } from '../core/state.js';
-import { byId, make, text } from './elements.js';
+import { byId, make, showChangeLink, text } from './elements.js';
 
 const node = (key) => byId('emotion-system-' + key);
 const timeLabels = { current: '当前目标', long: '长期目标', unspecified: '时程未定' };
@@ -143,6 +143,8 @@ function renderHistory(selected) {
     list.replaceChildren();
     for (const event of events) {
         const card = make('article', 'es-wants-event');
+        card.dataset.eventKey = event.eventId || event.turnId || '';
+        card.tabIndex = -1;
         const floor = /^m(\d+)-/.exec(event.turnId || '');
         const when = dateText(event.appliedAt);
         const meta = [floor && '楼层 #' + floor[1], when && '现实结算 ' + when,
@@ -198,6 +200,10 @@ export function createDesirePage() {
         const list = node('desire-list');
         if (!list) return;
         selected = value;
+        const lastEvent = selected?.recentDesireEvents?.find((event) => event.desireChanges.some((c) => c.before !== c.after));
+        const change = lastEvent?.desireChanges.find((c) => c.before !== c.after);
+        showChangeLink(byId('es-wants-latest'), change && `${change.label} · ${change.fieldLabel}　${change.before} → ${change.after}`,
+            lastEvent?.turnId, () => node('desire-history'), lastEvent?.eventId || lastEvent?.turnId);
         if (!selected) {
             text('emotion-system-desire-overview', '');
             return;
@@ -231,7 +237,15 @@ export function createDesirePage() {
             const period = button.dataset.desirePeriod;
             button.setAttribute('aria-pressed', String(period === prefs.period));
             const count = period === 'all' ? scoped.length : scoped.filter((goal) => goal.horizon === period).length;
+            let countLabel = button.querySelector('small');
+            if (!countLabel) {
+                countLabel = make('small');
+                countLabel.setAttribute('aria-hidden', 'true');
+                button.append(countLabel);
+            }
+            countLabel.textContent = String(count);
             button.title = `${period === 'all' ? '全部时程' : timeLabels[period]} · ${count} 项`;
+            button.setAttribute('aria-label', button.title);
         }
         const visible = scoped.filter((goal) => prefs.period === 'all' || goal.horizon === prefs.period);
         text('emotion-system-desire-count', `${visible.length} / ${desires.length} 项`);

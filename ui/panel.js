@@ -185,6 +185,8 @@ export function createEmotionPanelController({
         container.replaceChildren();
         for (const event of events) {
             const card = make('article', 'emotion-system-event');
+            card.dataset.eventKey = event.eventId || event.turnId || '';
+            card.tabIndex = -1;
             const timeDetails = [eventTime(event.appliedAt)];
             if (event.storyTimeAdvanceMinutes > 0) timeDetails.push(`剧情推进：${event.storyTimeAdvanceMinutes} 分钟`);
             else timeDetails.push('剧情推进：未明确');

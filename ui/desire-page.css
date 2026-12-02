@@ -166,3 +166,15 @@
 #emotion-system-desire-page .es-wants-help summary::after { content: " ＋"; color: var(--w-violet); }
 #emotion-system-desire-page .es-wants-help[open] summary::after { content: " －"; }
 #emotion-system-desire-page .es-wants-help .es-wants-facts { margin-top: 9px; }
+
+#emotion-system-desire-page .es-wants-periods button { display: inline-flex; justify-content: center; align-items: center; gap: .32rem; }
+#emotion-system-desire-page .es-wants-periods small {
+    color: var(--w-muted);
+    font: 500 .72rem/1.1 ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+}
+@container es-shell (max-width: 640px) {
+    #emotion-system-desire-page .es-wants-periods { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    #emotion-system-desire-page .es-wants-periods button { flex-direction: column; gap: .16rem; min-height: 44px; }
+    #emotion-system-desire-page .es-wants-filters select { min-height: 40px; }
+}
