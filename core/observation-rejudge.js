@@ -15,13 +15,13 @@ export async function rejudgeObservationModules(state, {turnId,messageIndex,modu
         return current() && host.getPlayer().key === playerKey && message && !message.is_user && !message.is_system
             && createTurnId(messageIndex,message) === turnId;
     };
-    if (!isCurrent()) throw new Error('当前聊天、玩家或正文已改变，请重新选择。');
+    if (!isCurrent()) throw new Error('当前聊天、人设或正文已改变，请重新选择。');
     const snapshot = state.snapshots?.find(s => s.turnId === turnId);
     if (!snapshot?.characters) throw new Error('未保存本楼开始前的角色快照，无法安全替换人格或关系观察。');
     const journal = state.affectHistory?.rows?.find(row => row.turnId === turnId);
     const timeline = (state.personalityTimeline || []).filter(row => row.turnId === turnId);
     const owners = new Set([journal?.playerKey,...timeline.map(row => row.playerKey)].filter(Boolean));
-    if (owners.size !== 1 || !owners.has(playerKey)) throw new Error('无法确认本楼属于当前玩家，未重析人格或关系。');
+    if (owners.size !== 1 || !owners.has(playerKey)) throw new Error('无法确认本楼属于当前人设，未重析人格或关系。');
     const actors = new Set(), related = new Set();
     for (const row of timeline) {
         if (selected.has('personality')) for (const id of row.characterIds || []) actors.add(id);
@@ -47,7 +47,7 @@ export async function rejudgeObservationModules(state, {turnId,messageIndex,modu
     };
     const run = async (ids, workflow) => {
         for (const id of ids) {
-            if (!isCurrent()) throw new Error('当前聊天、玩家或正文已改变，已放弃本次重析。');
+            if (!isCurrent()) throw new Error('当前聊天、人设或正文已改变，已放弃本次重析。');
             const result = await workflow(id,local,isCurrent,{observationTurnId:turnId});
             if (!isCurrent() || !result.observed) throw new Error('未能重新判定所选角色的本楼观察，原记录已保留。');
         }

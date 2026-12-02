@@ -57,7 +57,7 @@ export function applySplitAffect(characters, row) {
                 output[field] = after[field];
                 if (JSON.stringify(before[field]) !== JSON.stringify(after[field])) changed = true;
             }
-            if (update && (keys.size || sources.size) && !previous) {
+            if (update && (keys.size || update === old && sources.size) && !previous) {
                 output.characterKind = after.characterKind;
                 output.characterName = after.characterName;
                 output.profileSource = after.profileSource;

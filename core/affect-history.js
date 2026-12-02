@@ -16,8 +16,9 @@ function affectCharacters(characters) {
 
 function overlay(characters, rebuilt) {
     for (const id of new Set([...Object.keys(characters), ...Object.keys(rebuilt)])) {
-        const c = characters[id] || (characters[id] = createCharacterState(id, rebuilt[id].characterName, rebuilt[id].characterKind));
         const from = rebuilt[id] || createCharacterState(id);
+        const c = characters[id] || (characters[id] = { ...createCharacterState(id, from.characterName, from.characterKind),
+            profile:from.profile, profileSource:from.profileSource, trackingEnabled:from.trackingEnabled });
         for (const key of fields) c[key] = clone(from[key]);
     }
 }
