@@ -11,8 +11,10 @@
 @import url('./ui/tideline.css');
 @import url('./ui/worldbook-browser.css');
 @import url('./ui/manual-analysis.css');
-@import url('./ui/notebook-shell.css?v=0.6.5');
-@import url('./ui/persona-notebook.css');
+@import url('./ui/notebook-shell.css?v=0.6.6');
+@import url('./ui/persona-notebook.css?v=0.6.6');
+@import url('./ui/folio-affect.css?v=0.6.6');
+@import url('./ui/folio-tools.css?v=0.6.6');
 
 /* Shared extension tokens and the small settings entry. */
 .emotion-system-settings {
