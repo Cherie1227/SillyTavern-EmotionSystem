@@ -315,6 +315,9 @@ export function createDesirePage({ getFloorKey } = {}) {
         domain.disabled = !available.length;
         syncFilterButtons(status);
         syncFilterButtons(domain);
+        text('emotion-system-desire-filter-caption', [status, domain]
+            .map(select => select.options[select.selectedIndex]?.textContent)
+            .filter(Boolean).join(' · '));
         const scoped = desires.filter((goal) => statusMatches(goal, prefs.status)
             && (prefs.domain === 'all' || goal.domains.includes(prefs.domain)));
         for (const button of node('desire-page').querySelectorAll('[data-desire-period]')) {

@@ -127,6 +127,10 @@ export function createEmotionDeck(host) {
         }
         if (gesture.drag && !quiet()) card.style.transform='translateX('+dx*.7+'px) rotate('+Math.max(-12,Math.min(12,dx/18))+'deg)';
     });
+    // A fast horizontal flick can otherwise consume the next tap as a fling stop.
+    card.addEventListener('touchmove', event => {
+        if (gesture?.drag && event.cancelable) event.preventDefault();
+    }, { passive: false });
     function release(e) {
         if (!gesture || e.pointerId!==gesture.id) return;
         const dx=e.clientX-gesture.x;

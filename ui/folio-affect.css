@@ -1,0 +1,265 @@
+/* Reading pages share the shell's paper and type. Measurements follow the
+   reader's chosen font size; the three chapters have different lead figures. */
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-panel-page, #emotion-system-desire-page, #emotion-system-relationship-page) {
+    --fn-figure-gap: clamp(1.5em, 6cqi, 2.8em);
+    gap: var(--fn-figure-gap);
+    padding-block: 1.2em var(--fn-section-space, 2.4em);
+}
+#emotion-system-floating-panel.fn-notebook .es-state-heading {
+    align-items: start;
+    gap: .55em 1.25em;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-panel-page, #emotion-system-desire-page) .es-state-heading h3 {
+    display: none; /* The notebook already labels the active chapter. */
+}
+#emotion-system-floating-panel.fn-notebook .es-state-heading p {
+    margin: 0;
+    color: var(--es-muted);
+    font: .88em/1.55 var(--fn-sans);
+}
+#emotion-system-floating-panel.fn-notebook .es-state-actions,
+#emotion-system-floating-panel.fn-notebook .es-state-actions.has-refresh {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: .25em .75em;
+}
+#emotion-system-floating-panel.fn-notebook .es-state-actions select {
+    flex: 1 1 5.5em;
+    width: auto;
+    min-width: 0;
+    max-width: 16em;
+    font: inherit;
+    border: 0;
+    border-bottom: 1px dotted var(--es-border);
+    border-radius: 0;
+    background-color: transparent;
+    padding: .3em;
+}
+#emotion-system-floating-panel.fn-notebook :is(.es-state-actions, .es-rel-title, .es-rel-footer) .menu_button {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 2.6em;
+    margin: 0;
+    padding: .35em .4em;
+    color: var(--es-accent);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    font: 500 .9em/1.4 var(--fn-sans);
+}
+#emotion-system-floating-panel.fn-notebook :is(.es-state-actions, .es-rel-title) button:last-child {
+    border: 1px solid var(--es-line);
+    border-radius: 2em;
+    padding-inline: .85em;
+}
+#emotion-system-floating-panel.fn-notebook .es-state-actions button:hover,
+#emotion-system-floating-panel.fn-notebook .es-rel-footer button:hover { text-decoration: underline; }
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-character-content, #emotion-system-desire-content, .es-rel-body) {
+    display: grid;
+    min-width: 0;
+    gap: var(--fn-figure-gap);
+}
+#emotion-system-floating-panel.fn-notebook :is(#es-aff-latest, #es-wants-latest, #es-rel-latest) {
+    align-self: start;
+    justify-self: end;
+    width: 92%;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .24em .8em;
+    padding: .1em .5em .15em 1em;
+    border: 0;
+    border-inline-start: 1px dotted var(--es-border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    text-align: start;
+}
+#emotion-system-floating-panel.fn-notebook .es-change-link small { color: var(--es-muted); font: .81em/1.5 var(--fn-sans); }
+#emotion-system-floating-panel.fn-notebook .es-change-link strong { font: 550 1.02em/1.55 var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook .es-change-link > span { color: var(--es-accent); }
+#emotion-system-floating-panel.fn-notebook :is(.es-notes-pad h4, .es-notes-deck-head h4, .es-wants-heading h4, .es-rel-title h3, .es-rel-body .emotion-system-card-heading h4) {
+    margin: 0;
+    color: var(--es-heading);
+    font: 550 1.38em/1.35 var(--fn-serif);
+    letter-spacing: .035em;
+}
+
+/* Affect: calibrated instruments followed by a larger, inset chart sheet. */
+#emotion-system-floating-panel.fn-notebook .es-notes-pad {
+    grid-template-columns: minmax(0, 1fr) minmax(4em, 28%);
+    gap: 1.1em 7%;
+    padding: 0 0 1.2em;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad > .emotion-system-card-heading {
+    gap: 1em;
+    margin: 0;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter + .emotion-system-meter { margin-top: .95em; }
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-heading { font: .92em/1.4 var(--fn-sans); }
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-value { font-family: var(--fn-mono); }
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track.is-pad {
+    height: .35em;
+    background: linear-gradient(var(--es-line), var(--es-line)) center / 100% 1px no-repeat,
+        repeating-linear-gradient(90deg, var(--es-line) 0 1px, transparent 1px 10%);
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track[aria-label^="P"] {
+    --fn-axis-ink: var(--es-positive);
+    --fn-axis-wash: #c3b379;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track[aria-label^="A"] {
+    --fn-axis-ink: var(--es-negative);
+    --fn-axis-wash: #c9a083;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track[aria-label^="D"] {
+    --fn-axis-ink: var(--es-accent);
+    --fn-axis-wash: #98acbc;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-fill {
+    --fn-axis-angle: 90deg;
+    background: linear-gradient(var(--fn-axis-angle), var(--fn-axis-wash), var(--fn-axis-ink));
+    border-radius: 1px;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-fill.is-negative { --fn-axis-angle: 270deg; }
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .es-notes-tuning-fork {
+    align-self: stretch;
+    height: 100%;
+    min-height: 0;
+    max-height: 11em;
+    padding: .45em .32em;
+    border-inline-start: 1px dotted var(--es-border);
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-deck { padding: 0; }
+#emotion-system-floating-panel.fn-notebook .es-notes-deck-head {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .5em 1em;
+    margin-bottom: .9em;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-stack { margin: 0 .55em .35em clamp(0px, 3cqi, 1.5em); }
+#emotion-system-floating-panel.fn-notebook .es-notes-topcard { padding: 1.2em 1.1em .9em; }
+#emotion-system-floating-panel.fn-notebook .es-notes-card-title h5 { font: 550 1.85em/1.3 var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook .es-notes-frontscore b { font: 400 2.15em/1.05 Georgia, var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook .es-notes-plot { height: clamp(5.2em, 23cqi, 8em); margin: .8em 0 .3em; }
+#emotion-system-floating-panel.fn-notebook .es-aff-board { gap: 1em; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page :is(.es-aff-section, .es-aff-aux, .es-aff-card) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page :is(.es-aff-section, .es-aff-aux) { padding: 0; }
+#emotion-system-floating-panel.fn-notebook .es-aff-section-head { padding-bottom: .65em; border-bottom: 1px solid var(--es-border); }
+#emotion-system-floating-panel.fn-notebook .es-aff-list { column-gap: 1.5em; row-gap: 0; }
+#emotion-system-floating-panel.fn-notebook .es-aff-card > summary { gap: .5em; padding: .9em 0; }
+#emotion-system-floating-panel.fn-notebook .es-aff-card + .es-aff-card { border-top: 1px dotted var(--es-line); }
+#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-aff-aux > summary {
+    padding-block: .7em;
+    border-top: 1px dotted var(--es-border);
+    font: 550 1em/1.6 var(--fn-serif);
+}
+
+/* Bonds: the two portraits form a figure; the values read like a ledger. */
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-cover {
+    padding: 0 0 1em;
+    border: 0;
+    border-bottom: 1px dotted var(--es-border);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-pair {
+    grid-template-columns: minmax(0, 1fr) minmax(2em, 1.05fr) minmax(0, 1fr);
+    margin: 1.65em auto .4em;
+    gap: .65em;
+}
+#emotion-system-floating-panel.fn-notebook .es-rel-pair .es-rel-portrait {
+    width: clamp(3.5em, 16cqi, 5.6em);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-rel-persona { margin-top: 1.45em; }
+#emotion-system-floating-panel.fn-notebook .es-rel-thread { align-self: center; margin-top: -.5em; }
+#emotion-system-floating-panel.fn-notebook .es-rel-person strong { font: 550 1.1em/1.55 var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook .es-rel-body > .emotion-system-card {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
+}
+#emotion-system-floating-panel.fn-notebook .es-rel-body .emotion-system-card-heading { flex-wrap: wrap; gap: .6em 1em; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-field > summary {
+    padding: 1.1em 0 .95em;
+    gap: .35em 1em;
+}
+#emotion-system-floating-panel.fn-notebook .es-rel-field-label strong { font: 550 1.14em/1.45 var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook .es-rel-field .es-rel-meter { height: .39em; }
+#emotion-system-floating-panel.fn-notebook .es-rel-field .es-rel-caption { line-height: 1.65; }
+#emotion-system-floating-panel.fn-notebook .es-rel-footer { gap: .25em 1.15em; border-top: 1px dotted var(--es-border); }
+#emotion-system-floating-panel.fn-notebook .es-rel-footer .menu_button { padding-inline: 0; }
+
+/* Desire: periods stay in view; secondary filters open into the margin. */
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page :is(.es-wants-section, .es-wants-fold) {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-heading {
+    padding: 0 0 .65em;
+    border-bottom: 1px solid var(--es-border);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-periods {
+    display: flex;
+    flex-wrap: wrap;
+    border: 0;
+    gap: .3em .75em;
+    margin: .7em 0 .3em;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-periods button {
+    flex: 0 1 auto;
+    min-width: max(40px, 2.7em);
+    min-height: 2.6em;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: baseline;
+    gap: .35em;
+    padding: .5em 0;
+}
+#emotion-system-floating-panel.fn-notebook .es-goal-filters { border-block: 1px dotted var(--es-line); margin-bottom: 1em; }
+#emotion-system-floating-panel.fn-notebook .es-goal-filters > summary {
+    display: flex;
+    align-items: center;
+    gap: .65em;
+    min-height: 2.9em;
+    font: 500 .88em/1.5 var(--fn-sans);
+}
+#emotion-system-floating-panel.fn-notebook .es-goal-filters > summary span { margin-inline-start: auto; color: var(--es-muted); text-align: end; }
+#emotion-system-floating-panel.fn-notebook .es-goal-filters > summary::after {
+    content: '';
+    width: .45em;
+    height: .45em;
+    border: solid var(--es-accent);
+    border-width: 0 1px 1px 0;
+    transform: rotate(45deg);
+}
+#emotion-system-floating-panel.fn-notebook .es-goal-filters[open] > summary::after { transform: rotate(225deg); }
+#emotion-system-floating-panel.fn-notebook .es-goal-filters .es-wants-filters { margin: .55em 0 1em; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-item-head { padding: .95em .1em; gap: .75em; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-item-lead strong { font: 550 1.1em/1.55 var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-fold > summary {
+    min-height: 3.2em;
+    border-top: 1px dotted var(--es-border);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-libido-card {
+    justify-self: end;
+    width: 92%;
+    margin: 0 0 .5em auto;
+    padding: 0;
+    border: 1px solid var(--es-libido-line);
+    background: linear-gradient(110deg, color-mix(in srgb, var(--es-libido-line) 8%, var(--es-bg)), var(--es-bg));
+    box-shadow: 3px 3px 0 -1px var(--es-bg), 3px 3px 0 var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook .es-libido-envelope { min-height: 5.4em; padding: .7em 1em; }
+@container es-shell (max-width: 338px) {
+    #emotion-system-floating-panel.fn-notebook .es-notes-stack { margin-inline-start: 0; }
+    #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-libido-card { width: 100%; }
+}
