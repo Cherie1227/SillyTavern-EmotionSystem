@@ -148,8 +148,20 @@
 
         <section id="emotion-system-relationship-page" class="emotion-system-page" data-emotion-page="relationship" role="tabpanel" aria-labelledby="emotion-system-tab-relationship" hidden>
             <div class="es-rel-cover">
-                <div class="es-rel-title"><h3>关系对象</h3><span id="emotion-system-rel-stage" class="es-rel-stage" hidden></span></div>
-                <p id="emotion-system-rel-target" class="es-rel-sr"></p>
+                <section id="emotion-system-rel-current" class="es-rel-current" aria-labelledby="emotion-system-rel-current-title" hidden>
+                    <div class="es-rel-current-summary">
+                        <div class="es-rel-current-heading">
+                            <h3 id="emotion-system-rel-current-title">当前关系</h3>
+                            <button id="emotion-system-rel-stage-toggle" class="es-rel-stage-toggle" type="button" aria-label="关系依据" title="关系依据" aria-controls="emotion-system-rel-stage-evidence" aria-expanded="false" hidden>
+                                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                                    <path d="M4 2.5h5.5L13 6v7.5H4zM9.5 2.5V6H13M6.25 8.75h4.5m-4.5 2.5h3"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <strong id="emotion-system-rel-stage" class="es-rel-stage"></strong>
+                    </div>
+                    <ol id="emotion-system-rel-stage-evidence" class="es-rel-stage-evidence" hidden></ol>
+                </section>
                 <select id="emotion-system-rel-character" aria-label="查看谁的关系" hidden></select>
                 <div id="emotion-system-rel-pair" class="es-rel-pair" hidden>
                     <button type="button" id="emotion-system-rel-choose" class="es-rel-person" aria-haspopup="dialog" aria-controls="emotion-system-rel-picker">
@@ -165,20 +177,28 @@
                 </div>
             </div>
             <div id="emotion-system-rel-body" class="es-rel-body" hidden>
-                <section class="emotion-system-card"><div class="emotion-system-card-heading es-rel-section-heading"><h4>关系读数</h4><span id="emotion-system-rel-floor" class="es-rel-floor" hidden></span></div>
+                <section id="emotion-system-rel-readings" class="emotion-system-card">
+                    <div class="emotion-system-card-heading es-rel-section-heading es-rel-readings-heading">
+                        <h4>关系读数</h4>
+                        <div class="es-rel-reading-meta">
+                            <span id="emotion-system-rel-floor" class="es-rel-floor" hidden></span>
+                            <span id="emotion-system-rel-target" class="es-rel-reading-direction"></span>
+                        </div>
+                    </div>
                     <div id="emotion-system-rel-fields" class="es-rel-fields"></div>
+                    <label class="es-rel-toggle es-rel-reading-toggle"><input id="emotion-system-rel-unknown" type="checkbox">显示未知项</label>
                 </section>
                 <section id="emotion-system-rel-context" class="emotion-system-card">
                     <div class="emotion-system-card-heading es-rel-section-heading"><h4>关系背景</h4></div>
                     <div id="emotion-system-rel-context-list"></div>
-                    <button id="es-rel-latest" type="button" class="es-change-link" aria-controls="emotion-system-rel-fields" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 </section>
                 <details id="emotion-system-rel-rules" class="emotion-system-card" hidden><summary>作者规则</summary><div id="emotion-system-rel-rule-list"></div></details>
                 <div class="es-rel-footer">
-                    <label class="es-rel-toggle"><input id="emotion-system-rel-unknown" type="checkbox" checked>显示未知项</label>
-                    <button id="emotion-system-rel-analyze" class="menu_button" type="button">分析关系</button>
-                    <button id="emotion-system-rel-io" class="menu_button" type="button">查看关系收发记录</button>
-                    <button id="emotion-system-rel-config" class="menu_button" type="button">配置关系来源</button>
+                    <button id="emotion-system-rel-analyze" class="menu_button es-rel-primary" type="button"><img class="es-rel-action-art" data-fn-art="relationship-lens" alt="" width="24" height="22"><span id="emotion-system-rel-analyze-label">分析关系</span></button>
+                    <div class="es-rel-tools" role="group" aria-label="关系工具">
+                        <button id="emotion-system-rel-io" class="menu_button" type="button" aria-label="查看关系收发记录"><img class="es-rel-action-art" data-fn-art="relationship-letters" alt="" width="24" height="22"><span>收发记录</span></button>
+                        <button id="emotion-system-rel-config" class="menu_button" type="button" aria-label="配置关系来源"><img class="es-rel-action-art" data-fn-art="relationship-index" alt="" width="24" height="22"><span>来源配置</span></button>
+                    </div>
                 </div>
             </div>
             <p id="emotion-system-rel-status" class="emotion-system-api-status" role="status"></p>
@@ -458,7 +478,7 @@
                 </section>
                 <details class="emotion-system-card es-settings-disclosure" ><summary>注入深度与条数</summary><div class="es-settings-content">
                     <label class="checkbox_label" for="emotion-system-injection-enabled"><input id="emotion-system-injection-enabled" data-setting="injectionEnabled" type="checkbox" /><span><strong>把当前角色状态注入下一轮正文</strong><small>只描述状态与重量，不指定行为或台词</small></span></label>
-                    <label class="checkbox_label" for="emotion-system-inject-habits"><input id="emotion-system-inject-habits" data-setting="injectHabits" type="checkbox" /><span><strong>注入当前适用的行为习惯</strong><small>按角色、对象与本楼机会筛选。关闭后仍可在人格页查看习惯。</small></span></label>
+                    <label class="checkbox_label" for="emotion-system-inject-habits"><input id="emotion-system-inject-habits" data-setting="injectHabits" type="checkbox" /><span><strong>注入当前适用的习惯与承诺</strong><small>按角色、对象与本楼机会筛选。关闭后仍可在人格页查看习惯与承诺。</small></span></label>
                     <div class="emotion-system-form-grid">
                         <label for="emotion-system-depth">注入深度<input id="emotion-system-depth" data-setting="injectionDepth" type="number" min="0" max="12" step="1" /></label>
                         <label for="emotion-system-max-characters">自动注入角色上限<input id="emotion-system-max-characters" data-setting="maxInjectedCharacters" type="number" min="1" max="20" step="1" /></label>
@@ -551,5 +571,5 @@
             <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" data-fn-tabgroup="tools" role="tab" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span>收发与注入</span></button>
         </div>
     </div>
-    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.9</span></footer>
+    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.10</span></footer>
 </div>

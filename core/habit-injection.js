@@ -1,10 +1,12 @@
+import { habitStageApplies } from './habits.js';
+
 // Only the latest visible message can establish a current opportunity.
 function normalized(value) {
     return typeof value === 'string' ? value.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase() : '';
 }
 
 const pastOrHypothetical = /回忆|回想|想起|记起|记得|曾经|那时|那天|当时|昨天|上次|从前|如果|假如|要是|万一|以后|明天|不是现在|复述|转述|写着|\b(?:remember(?:ed)?|recall(?:ed)?|yesterday|last time|used to|if|tomorrow)\b/iu;
-const unavailable = /不用|不必|不再|不要|不准|不能|不想|不打算|不愿|不该|不去|不方便|无法|改天|推迟|拒绝|作罢|稍后|等会再|还未|并未|没(?:有|到)|还没|尚未|取消|结束|已完成|已经.{0,8}(?:完|过|走|离开)|别再|\b(?:cancelled|canceled|finished|ended|not|never|already|cancel|postponed|later)\b/iu;
+const unavailable = /不用|不必|不需(?:要)?|不再|不要|不准|不能|不想|不打算|不愿|不该|不去|不方便|无法|改天|推迟|拒绝|作罢|稍后|等会再|还未|并未|没(?:有|到)|还没|尚未|取消|结束|已完成|已经.{0,8}(?:完|过|走|离开)|别再|\b(?:cancelled|canceled|finished|ended|not|never|already|cancel|postponed|later)\b/iu;
 const presentInvitation = /现在|此刻|眼前|开始|准备|轮到|请|要不要|我们来|一起来|一起去|正要|正在|到了|\b(?:now|please|let['’]s|about to|time to|ready to)\b/iu;
 const stateMarkup = /<\/?(?:角色状态集|习惯|anima[_:-][\w:-]+)(?=[\s/>])|anima_(?:knowledge|chat_history)_container/iu;
 const directAddress = /你|咱|我们|一起|\b(?:you|your|we|us|together|let['’]s)\b/iu;
@@ -46,16 +48,6 @@ function currentAudience(habit, sentence, context, options) {
     return habit.audience === 'shared' && (!target || sentence.includes(target));
 }
 
-function stageMatches(habit, view) {
-    const stage = normalized(habit.stage);
-    if (!stage) return true;
-    const rows = (view?.stages || []).filter(row => !row.scope || row.scope === habit.scopeKey || row.scope === habit.condition);
-    const name = row => normalized(row.stageLabel || (row.value === true ? row.label : row.value));
-    return rows.some(row => name(row) === stage && row.value != null && row.value !== false &&
-        !rows.some(other => other !== row && (other.key || other.id) === (row.key || row.id) && other.scope === row.scope &&
-            (other.value == null || other.value === false || name(other) !== stage)));
-}
-
 function explicitOpening(habit, sentence, character, context) {
     if (pastOrHypothetical.test(sentence) || unavailable.test(sentence.replace(/要不要/gu,'')) ||
         !presentInvitation.test(sentence) || differentActor.test(sentence)) return false;
@@ -63,7 +55,8 @@ function explicitOpening(habit, sentence, character, context) {
     const cue = literalCue(habit.trigger || habit.condition);
     // A model's unsourced trigger must not open this routine on a player's message.
     if (habit.displayConditions && !habit.displayConditions.some(value => literalCue(value) === cue)) return false;
-    if (!actor || !cue || !sentence.includes(cue) || habit.exception) return false;
+    const exception = literalCue(normalized(habit.exception).replace(/^(?:除非|除了|但在|unless\s+)/iu, ''));
+    if (!actor || !cue || !sentence.includes(cue) || exception && sentence.includes(exception)) return false;
     const beforeCue = sentence.slice(0, sentence.indexOf(cue));
     if (/(?:不|别|莫|没)$/u.test(beforeCue.trim())) return false;
     const mentionsActor = beforeCue.includes(actor);
@@ -92,14 +85,14 @@ function ownedByAuthor(habit, view, currentText) {
     const actions = [habit.meaning,...(habit.reactions || [])].map(normalized).filter(Boolean);
     const describesAction = value => actions.some(action => action === value ||
         (Math.min(action.length, value.length) >= 4 && (value.includes(action) || action.includes(value))));
-    if ((view?.rules || []).some(rule => {
-        // The same author clause owns the behavior even while waiting for
-        // its condition. Another clause can independently use the same words.
-        if (habit.source !== 'story' && habit.quote && normalized(rule.quote) === normalized(habit.quote)) return true;
+    // An exact copy of an author clause belongs to that clause, even when
+    // inactive. Separately observed routines only overlap applicable clauses.
+    if (habit.source !== 'story' && habit.quote && (view?.rules || []).some(rule => normalized(rule.quote) === normalized(habit.quote))) return true;
+    if ((view?.authorApplicableRules || []).some(rule => {
         const contexts = [currentText, habit.scopeKey, habit.trigger, habit.condition, habit.domain].map(normalized);
         const scopedFacts = (rule.conditions || []).filter(test => test?.kind === 'fact' && test.scope);
         if (scopedFacts.some(test => !contexts.some(value => value.includes(normalized(test.scope))))
-            && !(view.authorEntries || []).some(entry => entry.action === rule.action && entry.text === rule.text)) return false;
+            && !(view.authorEntries || []).some(entry => entry.action === rule.action && entry.text === rule.quote)) return false;
         return [rule.text, rule.action].map(normalized).filter(Boolean).some(describesAction);
     })) return true;
     return (view?.stages || []).some(row => row.value != null && row.value !== false &&
@@ -126,7 +119,7 @@ export function selectCurrentHabits(records, character, context, scene, relation
     const sentences = currentUser ? userSentences(context.text) : [];
     const topics = new Map();
     for (const habit of records) {
-        if (habit.status === 'observed' || !habit.meaning || !stageMatches(habit, relationship)) continue;
+        if (habit.status === 'observed' || !habit.meaning || !habitStageApplies(habit, relationship)) continue;
         const opportunity = habit.lastOpportunity;
         const current = Boolean(context.turnId && opportunity?.turnId === context.turnId);
         if (current && opportunity.status === 'excluded') continue;
@@ -158,4 +151,52 @@ export function selectCurrentHabits(records, character, context, scene, relation
         }
     }
     return [...selected.values()];
+}
+
+function currentCommitmentRecipient(sentence, cue, action, options) {
+    const recipients = [options.playerName, ...(options.playerAliases || []), '我', 'me'].map(normalized).filter(Boolean);
+    const isRecipient = (fragment, name) => {
+        if (!fragment.startsWith(name)) return false;
+        const tail = fragment.slice(name.length);
+        return !/^[的们]/u.test(tail) && (!/^[a-z]/iu.test(name) || !/^[a-z0-9_]/iu.test(tail));
+    };
+    const clauses = sentence.split(/[，,、:：]/u);
+    return clauses.some(clause => {
+        const at = clause.indexOf(action);
+        if (at < 0 || !clause.includes(cue)) return false;
+        const before = clause.slice(0, at), after = clause.slice(at + action.length).trim();
+        const namesDestination = /(?:给|向|到|\bto)$/iu.test(action);
+        return recipients.some(name => isRecipient(after, name) || ['给', '到', '向', 'to '].some(mark => after.startsWith(mark)
+            && isRecipient(after.slice(mark.length), name)) || !namesDestination && ['跟', '陪', '与', '和', '同', '给', '向', 'with '].some(mark => {
+            const target = before.indexOf(mark + name);
+            return target >= 0 && isRecipient(before.slice(target + mark.length), name);
+        }));
+    });
+}
+
+export function selectCurrentCommitments(records, character, context, options) {
+    // Wait for a visible request by the current player. A remembered promise,
+    // deadline on its own or an obligation of another party cannot open work.
+    if (!options.playerKey || !context?.isUser || typeof context.text !== 'string'
+        || stateMarkup.test(context.text) || character.characterKind === 'user') return [];
+    const sentences = userSentences(context.text);
+    return records.filter(commitment => {
+        if (commitment.promisor !== 'actor' || commitment.recipient !== 'user'
+            || !['pending', 'partial'].includes(commitment.status)) return false;
+        const cue = literalCue(commitment.trigger);
+        const action = literalCue(commitment.actionCue);
+        if (!cue || !action || cue === action) return false;
+        const original = normalized(commitment.events?.[0]?.quote);
+        const privateOnly = /私下|独处|只有两人|\b(?:in private|when alone)\b/iu.test(original);
+        if (/(?:如果|除非|只有.{1,25}才|\b(?:if|unless|only when)\b)/iu.test(original) && !commitment.condition) return false;
+        const opportunity = { audience: 'user', audienceKey: options.playerKey, target: options.playerName,
+            trigger: cue, condition: commitment.condition, displayConditions: [cue] };
+        return sentences.some(sentence => currentCommitmentRecipient(sentence, cue, action, options)
+            && (!privateOnly || /私下|独处|只有两人|\b(?:in private|when alone)\b/iu.test(sentence)
+                && !/公开|当众|所有人|\b(?:publicly|in public)\b/iu.test(sentence))
+            && (!commitment.due || sentence.includes(normalized(commitment.due)))
+            && (!commitment.place || sentence.includes(normalized(commitment.place)))
+            && currentAudience(opportunity, sentence, context, options)
+            && explicitOpening(opportunity, sentence, character, context));
+    });
 }

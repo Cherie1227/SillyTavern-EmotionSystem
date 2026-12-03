@@ -1,5 +1,5 @@
 import { createCharacterState } from './state.js';
-import { applyAppraisal } from './update.js';
+import { applyAppraisal, resolveAffectEvidence, settledAffectEvidence } from './update.js';
 
 const emotionFields = ['pad','stress','fatigue','emotions','immediateEmotions','processedEmotionEvidence'];
 const desireFields = ['desires','drives','processedDesireEvidence'];
@@ -13,24 +13,26 @@ function referencedFacts(update, module) {
     return ids;
 }
 
-function evaluate(characters, row, report) {
+function evaluate(characters, row, report, evidenceEvents) {
     const saved = row.appraisal;
     return applyAppraisal({characters}, {...report, turnId:row.turnId, storyTimeAdvanceMinutes:saved.storyTimeAdvanceMinutes,
-        sceneTransition:saved.sceneTransition}, row.options).state;
+        sceneTransition:saved.sceneTransition}, {...row.options,evidenceEvents}).state;
 }
 
 // Desire calculations can consult the emotion evidence and immediate reactions
 // from their own judgment. Run both from the same before-image; never feed the
 // newly computed emotion into an unselected old desire operation (or vice versa).
-export function applySplitAffect(characters, row) {
-    const reports = {emotion:row.moduleAppraisals.emotion || row.appraisal, desire:row.moduleAppraisals.desire || row.appraisal};
+export function applySplitAffect(characters, row, evidenceEvents = []) {
+    const originalReport = resolveAffectEvidence(row.appraisal);
+    const reports = {emotion:row.moduleAppraisals.emotion ? resolveAffectEvidence(row.moduleAppraisals.emotion) : originalReport,
+        desire:row.moduleAppraisals.desire ? resolveAffectEvidence(row.moduleAppraisals.desire) : originalReport};
     const sides = {};
     for (const [module, report] of Object.entries(reports)) {
-        const result = evaluate(characters,row,report);
+        const result = evaluate(characters,row,report,evidenceEvents);
         sides[module] = {characters:result.characters, events:new Map(result.eventLog.map(e=>[e.characterId,e])),
             updates:new Map(report.characters.map(c=>[c.characterId,c]))};
     }
-    const original = new Map(row.appraisal.characters.map(c=>[c.characterId,c]));
+    const original = new Map(originalReport.characters.map(c=>[c.characterId,c]));
     const result = {...characters}, events = [];
     for (const id of new Set([...Object.keys(sides.emotion.characters),...Object.keys(sides.desire.characters),...original.keys()])) {
         const previous = characters[id];
@@ -38,8 +40,9 @@ export function applySplitAffect(characters, row) {
         const sources = new Map(), eventIds = new Set(), old = original.get(id);
         // Fact-only observations on the original floor are independent of either module.
         const emotionIds = referencedFacts(old,'emotion'), desireIds = referencedFacts(old,'desire');
+        const prior = settledAffectEvidence(before, evidenceEvents);
         for (const fact of old?.facts || []) if (!emotionIds.has(fact.evidenceId) && !desireIds.has(fact.evidenceId)
-            && !before.processedFactIds.includes(fact.evidenceId)) {
+            && !prior.has(fact.evidenceId)) {
             sources.set(fact.evidenceId,fact);
             if (old.eventId) eventIds.add(old.eventId);
         }

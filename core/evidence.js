@@ -1,4 +1,5 @@
 import { confirmsElapsed } from './story-clock.js';
+import { findLastIndex } from './array-search.js';
 
 const changeGroups = [
     'emotionUpdates', 'immediateEmotionUpdates', 'releaseUpdates',
@@ -14,6 +15,63 @@ function text(value) {
 
 function hasWords(quote) {
     return /[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(quote);
+}
+
+function reactionFromJoinedQuote(quote, fact) {
+    const { anchorQuote, reactionQuote } = fact;
+    if (!anchorQuote || !reactionQuote || anchorQuote === reactionQuote
+        || !quote.startsWith(anchorQuote) || !quote.endsWith(reactionQuote)
+        || quote.length < anchorQuote.length + reactionQuote.length) return '';
+    const join = quote.slice(anchorQuote.length, quote.length - reactionQuote.length);
+    return /^[\s,，、.。!！?？;；:：…—–-]*$/u.test(join) ? reactionQuote : '';
+}
+
+const mildJoy = /(?:有|略有)?(?:一?点|些许|微微|稍微)[的地]?(?:高兴|开心|愉悦|欣喜)|\b(?:a little|slightly) (?:happy|pleased|glad)\b/iu;
+const strongAffect = /强烈|极度|极其|极为|难以克制|无法抑制|快要崩溃|几乎.{0,10}(?:压倒|无法|不能)|\b(?:overwhelming|extreme|completely overcome|uncontrollable)\b/iu;
+const explicitExtremes = [
+    ['joy', /欣喜若狂|喜[到得].{0,12}(?:发抖|说不出话|失控)/u, /兴奋|欣喜|高兴|狂喜|愉悦|开心|\b(?:joy|delight|happy)\b/iu],
+    ['fear', /惊恐万分|怕[到得].{0,12}(?:发抖|说不出话|失控)/u, /惊恐|恐惧|害怕|惊惧|\b(?:terror|fear|afraid)\b/iu],
+    ['anger', /怒不可遏|怒[到得].{0,12}(?:发抖|说不出话|失控)/u, /愤怒|怒火|生气|恼怒|\b(?:rage|anger|angry)\b/iu],
+    ['sadness', /痛不欲生|悲[到得].{0,12}(?:发抖|说不出话|失控)/u, /悲伤|悲痛|难过|\b(?:grief|sadness|sad)\b/iu],
+];
+const continuedAffect = /(?:依然|依旧|仍然?|还是|持续|照样).{0,10}(?:内疚|愧疚|焦虑|悲伤|害怕|紧张|惭愧|难过|生气|愤怒)|\bstill (?:felt |feels )?(?:guilty|afraid|sad|anxious|angry)\b/iu;
+const affectChange = /再次|一阵|重新|忽然|猛然|越想越|加(?:深|重|剧)|更加|更(?:恼|难|气|内疚|愧疚|焦虑|害怕)|减轻|退(?:去|尽)|松解|消(?:失|退)|\b(?:again|stronger|worse|deepened|intensified)\b/iu;
+const unrealizedResult = /(?:始终|一直|仍然?|还|并|根本|最终)?(?:没(?:有|能)?|未(?:能|曾)?|尚未)(?:得到|收到|等到|获得|看见|听见)?(?:答复|回复|回信|回应|确认|归还|交(?:付|给)|完成|解决|到账|送达|收到|做到|达成)|\b(?:no|without an?) (?:answer|reply|response|confirmation)|\b(?:was not|not yet) (?:delivered|completed|fulfilled|received)/iu;
+
+function supportsExtreme(row, quote) {
+    const witnesses = explicitExtremes.filter(([, idiom]) => idiom.test(quote));
+    if (witnesses.some(([id]) => id === row.emotionId)) return true;
+    const specific = explicitExtremes.find(([id]) => id === row.emotionId);
+    if (specific && !specific[2].test(quote)) return false;
+    return strongAffect.test(quote);
+}
+
+function resultStillUnrealized(quote) {
+    const clauses = quote.split(/[，,。！？!?；;\n]/u);
+    const lastNegative = findLastIndex(clauses, clause => unrealizedResult.test(clause));
+    if (lastNegative < 0) return false;
+    const initialReply = /(?:没有|没|尚未|未)(?:收到|得到|等到|获得)(?:任何|明确的|确切的|正式的|对方的|同一份)?(?:答复|回复|回信|回应)/u;
+    const confirmedReply = /(?:终于|这才|随后|已经|总算)(?:收到|得到|等到|获得)(?:明确的|确切的|正式的|对方的|同一份)?(?:答复|回复|回信|回应)/u;
+    return !initialReply.test(clauses[lastNegative])
+        || !clauses.slice(lastNegative + 1).some(clause => confirmedReply.test(clause));
+}
+
+function semanticReason(group, row, quote) {
+    if (group === 'immediateEmotionUpdates') {
+        if (row.value >= 90 && !supportsExtreme(row, quote)) return '极强即时情绪缺少对应程度的引文';
+        if (row.value === 0 && continuedAffect.test(quote) && !affectChange.test(quote)) return '引文仍在延续感受，未证实归零';
+        if (row.emotionId === 'joy' && row.value > 0 && /(?:毫不|并不|并没(?:有)?|没有一点|一点也不)(?:高兴|开心|愉悦|欣喜)/u.test(quote)) return '引文明示没有这种愉悦';
+    }
+    if (group === 'emotionUpdates' && row.S > 0 && continuedAffect.test(quote) && !affectChange.test(quote)) {
+        return '引文仅说明延续，未证实新刺激或加重';
+    }
+    if ((group === 'emotionUpdates' || group === 'immediateEmotionUpdates') && row.emotionId === 'anticipation'
+        && /(?:有点|有些|想|打算|计划|准备|希望)/u.test(quote) && !/期待|盼|憧憬|迫不及待|等不及|\blook(?:s|ed)? forward\b/iu.test(quote)) {
+        return '引文只说明意愿或计划，缺少独立的期待依据';
+    }
+    if (group === 'releaseUpdates' && row.Q === 100 && resultStillUnrealized(quote)) return '引文表明结果尚未达成，未证实起因已完全解决';
+    if (group === 'desireUpdates' && row.status === 'satisfied' && resultStillUnrealized(quote)) return '引文表明目标结果尚未达成';
+    return '';
 }
 
 function hasLinkExplanation(connection, anchor, reaction) {
@@ -78,6 +136,15 @@ function makeVerifier(appraisal, options) {
             // The new scene cue must introduce this occurrence locally, before the same words are spoken.
             if (between.length <= 100 && (between.match(/[。.!！？?；;]/gu) || []).length <= 1
                 && !isMemoryReference(between) && !pastFrame.test(between)) return true;
+        }
+        return false;
+    }
+
+    function orderedSpans(anchor, reaction) {
+        for (let at = target.indexOf(anchor); at !== -1; at = target.indexOf(anchor, at + anchor.length)) {
+            const end = at + anchor.length;
+            const pos = target.indexOf(reaction, end);
+            if (pos >= end && pos - end <= 120) return true;
         }
         return false;
     }
@@ -148,7 +215,7 @@ function makeVerifier(appraisal, options) {
         }
         return target.includes(quote);
     }
-    return { currentQuote, currentClock, verifiedFact, framedAsPast, freshOccurrence, attributedElsewhere };
+    return { currentQuote, currentClock, verifiedFact, framedAsPast, freshOccurrence, attributedElsewhere, orderedSpans };
 }
 
 // The scene anchor can distinguish an actual new opportunity even when the
@@ -193,7 +260,7 @@ function contradictsAttribution(quote, actor, otherNames, scene) {
     });
 }
 
-function verifyCharacter(actor, verifier, candidates) {
+function verifyCharacter(actor, verifier, candidates, diagnostics) {
     const otherNames = [...new Set(candidates.filter(c => c.characterId !== actor.characterId)
         .map(c => c.characterName).filter(name => name && name !== actor.characterName))];
     const facts = new Map();
@@ -212,36 +279,62 @@ function verifyCharacter(actor, verifier, candidates) {
         if (fact) facts.set(id, fact);
     }
     const used = new Set();
-    function supports(id, sourceQuote) {
+    function supportedQuote(id, sourceQuote) {
         const fact = facts.get(id);
-        const quote = text(sourceQuote);
-        if (!fact || verifier.attributedElsewhere(quote, actor, otherNames)) return false;
+        if (!fact) return '';
+        const rawQuote = text(sourceQuote);
+        const joinedReaction = reactionFromJoinedQuote(rawQuote, fact);
+        const quote = joinedReaction && verifier.orderedSpans(fact.anchorQuote, joinedReaction) ? joinedReaction : rawQuote;
+        if (verifier.attributedElsewhere(quote, actor, otherNames)) return '';
         if (!verifier.currentQuote(quote) && !(fact.type === 'present' && fact.reactionQuote.includes(quote)
-            && verifier.freshOccurrence(fact.anchorQuote, fact.reactionQuote))) return false;
+            && verifier.freshOccurrence(fact.anchorQuote, fact.reactionQuote))) return '';
         const containsQuote = (item) => item.reactionQuote.includes(quote)
             || (item.type === 'present' && item.anchorQuote.includes(quote));
-        if (!containsQuote(fact)) return false;
+        if (!containsQuote(fact)) return '';
         // A shared phrase ("she said", a name or a repeated response) cannot
         // disambiguate two independent facts. Request a longer local excerpt.
         for (const other of facts.values()) {
-            if (other !== fact && containsQuote(other)) return false;
+            if (other !== fact && containsQuote(other)) return '';
         }
-        used.add(id);
-        return true;
+        return quote;
+    }
+    function rejected(field, row, reason) {
+        diagnostics.push({ characterId: actor.characterId, characterName: actor.characterName,
+            field, item: row.emotionId || row.desireId || row.label || '', evidenceId: row.evidenceId, reason });
     }
     const result = { ...actor };
     for (const key of changeGroups) {
-        result[key] = (actor[key] || []).filter((row) => supports(row.evidenceId, row.evidenceQuote));
+        result[key] = [];
+        for (const row of actor[key] || []) {
+            const quote = supportedQuote(row.evidenceId, row.evidenceQuote);
+            const reason = quote ? semanticReason(key, row, quote) : '引文无法定位到同一人物的有效事实';
+            if (reason) { rejected(key, row, reason); continue; }
+            used.add(row.evidenceId);
+            const value = key === 'immediateEmotionUpdates' && row.emotionId === 'joy' && row.value > 0
+                && mildJoy.test(quote) && !strongAffect.test(quote) ? 18 : row.value;
+            result[key].push({ ...row, ...(key === 'immediateEmotionUpdates' ? { value } : {}), evidenceQuote: quote });
+        }
     }
     const changesLoad = Object.values(actor.padDelta || {}).some(Boolean) || actor.stressDelta || actor.fatigueDelta;
     const explainsChange = used.has(actor.stateEvidenceId) && Object.values(actor.appraisal || {}).some((value) => text(value));
-    if (!(changesLoad || explainsChange) || !supports(actor.stateEvidenceId, actor.stateEvidenceQuote)) {
+    const stateQuote = (changesLoad || explainsChange) && supportedQuote(actor.stateEvidenceId, actor.stateEvidenceQuote);
+    if (!stateQuote) {
+        if (changesLoad) rejected('state', { evidenceId: actor.stateEvidenceId }, '状态变化缺少可核对的本楼引文');
         result.padDelta = { P: 0, A: 0, D: 0 };
         result.stressDelta = 0;
         result.fatigueDelta = 0;
         result.appraisal = Object.fromEntries(Object.keys(actor.appraisal || {}).map((key) => [key, '']));
         result.stateEvidenceId = '';
         result.stateEvidenceQuote = '';
+    } else {
+        used.add(actor.stateEvidenceId);
+        result.stateEvidenceQuote = stateQuote;
+        const bodilyOnly = /腿酸|肌肉酸|腰酸|体力透支|身体疲(?:惫|劳)|困倦|\b(?:aching legs|muscle soreness|physically tired)\b/iu.test(stateQuote)
+            && !/压力|心理负荷|担忧|担心|紧张|烦躁|焦虑|不安|\bstress(?:ed)?\b/iu.test(stateQuote);
+        if (actor.stressDelta && bodilyOnly) {
+            result.stressDelta = 0;
+            rejected('stressDelta', { evidenceId: actor.stateEvidenceId }, '体力或身体感觉缺少独立心理负荷依据');
+        }
     }
     result.facts = [...facts.values()].filter((fact) => used.has(fact.evidenceId));
     return result.facts.length ? result : null;
@@ -256,12 +349,15 @@ export function verifyAppraisalEvidence(appraisal, options = {}) {
     const timeValid = verifier.currentClock(timeQuote) && confirmsElapsed(timeQuote, appraisal.storyTimeAdvanceMinutes);
     const sceneValid = verifier.currentClock(sceneQuote);
     const candidates = [...(options.knownCharacters || []), ...(appraisal.characters || [])];
+    const evidenceDiagnostics = [...(appraisal.evidenceDiagnostics || [])];
+    const characters = (appraisal.characters || []).map(actor => verifyCharacter(actor, verifier, candidates, evidenceDiagnostics)).filter(Boolean);
     return {
         ...appraisal,
         timeQuote: timeValid ? timeQuote : '',
         storyTimeAdvanceMinutes: timeValid ? appraisal.storyTimeAdvanceMinutes : 0,
         sceneQuote: sceneValid ? sceneQuote : '',
         sceneTransition: Boolean(sceneValid && appraisal.sceneTransition),
-        characters: (appraisal.characters || []).map((actor) => verifyCharacter(actor, verifier, candidates)).filter(Boolean),
+        characters,
+        ...(evidenceDiagnostics.length ? { evidenceDiagnostics } : {}),
     };
 }

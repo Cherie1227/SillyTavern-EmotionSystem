@@ -1,4 +1,4 @@
-角色手记中的八幅版画专为本项目制作。手记的版式和印刷风格参考 [Between Us](https://github.com/knacl47/between-us)。以下为参考项目的源码许可。
+角色手记中的八幅版画和关系页页脚的三张墨线小图均为本项目制作。手记的版式和印刷风格参考 [Between Us](https://github.com/knacl47/between-us)。以下为参考项目的源码许可。
 
 MIT License
 

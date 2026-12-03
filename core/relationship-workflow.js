@@ -5,6 +5,9 @@ import { getPersonalityView, readPersonality } from './personality.js';
 import { personalityFields } from './personality-workflow.js';
 import { applyRelationship, getRelationshipView, readRelationship } from './relationship.js';
 import { relationshipBackground, relationshipCardKey, relationshipRequest, readRelationshipResponse } from './relationship-analysis.js';
+import { observedRelationshipValue } from './relationship-development.js';
+import { relationshipContextKey } from './relationship-summary.js';
+import { worldEntryId } from './worldbooks.js';
 
 function indexOfTurn(id) {
     const match = /^m(\d+)-s/.exec(id || '');
@@ -53,7 +56,9 @@ function playerContext(messages, host, player) {
         if (owner) active = owner === player.key;
         if (active) visible.add(i);
     }
-    return messages.filter(row => visible.has(row.messageIndex));
+    return messages.filter(row => visible.has(row.messageIndex)).map(row => ({
+        ...row, turnId: createTurnId(row.messageIndex, chat[row.messageIndex]),
+    }));
 }
 
 function filterSnapshot(snapshot, characterId, playerKey, turnId) {
@@ -71,19 +76,33 @@ function inputSources(host, actor, turnId, useLive) {
     const worldRules = Object.fromEntries((worldInfo.entries || []).filter(w => !w.disabled && w.sourceType === 'world' && w.content)
         .map(w => [`world:${w.entryId || w.uid}`,w.content]));
     const card = pre.profileFields ?? end.profileFields ?? personalityFields(host.getEntry(actor.characterId)) ?? {};
-    const profileFields = { ...card, ...worldRules,
-        ...(pre.definitions || {}), ...(end.definitions || {}) };
+    const stableFields = Object.fromEntries(Object.entries(card).filter(([key]) => !key.startsWith('world:')));
+    Object.assign(stableFields, pre.definitions || {}, end.definitions || {});
+    const activeWorld = { ...Object.fromEntries(Object.entries(card).filter(([key]) => key.startsWith('world:'))), ...worldRules };
+    const revokedWorldSources = [...new Set((worldInfo.omitted || [])
+        .filter(row => row?.uid != null && ['disabled','empty','entry-unavailable','not-selected'].includes(row.reason))
+        .map(row => 'world:' + worldEntryId(row.book, row.uid)))].sort();
+    for (const key of revokedWorldSources) delete activeWorld[key];
+    const profileFields = { ...stableFields, ...activeWorld };
     const bindings = end.bindings || pre.bindings || [];
-    const cardKey = relationshipCardKey(profileFields,actor.player,bindings);
-    return { end, pre, worldInfo, profileFields, bindings, cardKey };
+    const cardKey = relationshipCardKey(stableFields,actor.player,bindings);
+    // Scene activation is a separate cache dimension; it must not be
+    // mistaken for a new author/pair contract or erase durable readings.
+    const worldKey = Object.keys(activeWorld).length || revokedWorldSources.length
+        ? hashString(JSON.stringify([relationshipCardKey(activeWorld, actor.player), revokedWorldSources])) : '';
+    return { end, pre, worldInfo, profileFields, bindings, cardKey, worldKey, revokedWorldSources };
 }
 
 function hostReadings(snapshot, actor, phase) {
     return (snapshot.readings || []).filter(row => row && row.actor === actor.characterId
         && row.playerKey === actor.player.key && row.key && row.value != null
-        && ['number','string','boolean'].includes(typeof row.value)).map(row => ({
-            ...row, field:row.field || 'custom', binding:row.key, phase:row.phase || snapshot.phase || phase,
-        }));
+        && ['number','string','boolean'].includes(typeof row.value)).map(row => {
+            const binding = (snapshot.bindings || []).find(candidate => candidate.key === row.key
+                && (candidate.scope || '') === (row.scope || '')
+                && (candidate.subjectSide || 'actor') === (row.subjectSide || 'actor'));
+            return { ...row, field:row.field || 'custom', binding:row.key, phase:row.phase || snapshot.phase || phase,
+                ...(binding?.locator ? { locator: binding.locator } : {}) };
+        });
 }
 
 function compactPersonality(character, playerKey, index) {
@@ -128,12 +147,17 @@ function lastVisible(chat) {
 }
 
 function compactView(view) {
-    return { fields:view.fields, facts:view.facts, stages:view.stages, stageDefinitions:view.stageDefinitions, rules:view.rules,
+    const fields = view.fields.map(row => !row.initialDefault ? row : { ...row,
+        value: observedRelationshipValue(row), rawValue: observedRelationshipValue(row, true),
+        baseline: null, openingValue: null, openingRawValue: null });
+    return { fields, facts:view.facts, stages:view.stages, stageDefinitions:view.stageDefinitions, rules:view.rules,
+        relationshipContext:view.relationshipContext,
+        commitments: view.commitments.slice(0, 16).map(({ events, ...entry }) => entry),
         history:(view.events || []).map(({ eventId, field, scope, kind, quote, currentQuote, reason }) =>
             ({ eventId, field, scope, kind, quote, currentQuote, reason })) };
 }
 
-export async function runRelationshipAnalysis(characterId, host, current = () => true, { observationTurnId = '' } = {}) {
+export async function runRelationshipAnalysis(characterId, host, current = () => true, { observationTurnId = '', refreshBaseline = false } = {}) {
     const entry=host.getEntry(characterId);
     if (!validEntry(entry)) throw new Error('这名角色尚未开启关系追踪。');
     const player=host.getPlayer();
@@ -150,13 +174,7 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
             || (!observationTurnId && view().processedTurns?.includes(source.turnId)))) return false;
         if (source.historyRows?.some(row => !host.chat()[row.messageIndex] || createTurnId(row.messageIndex,host.chat()[row.messageIndex]) !== row.turnId)) return false;
         const saveReport = c => {
-            let previous = c.relationship;
-            if (observationTurnId && source.turnId) {
-                previous = readRelationship(previous);
-                const profile = previous.profiles.find(p => p.playerKey === player.key);
-                if (profile) profile.events = profile.events.filter(row => row.turnId !== source.turnId || row.authority === 'external');
-            }
-            c.relationship = applyRelationship(previous,report,source);
+            c.relationship = applyRelationship(c.relationship, report, { ...source, replaceObservation: Boolean(observationTurnId && source.turnId) });
         };
         saveReport(currentCharacter);
         state.characters[characterId]=currentCharacter;
@@ -186,7 +204,8 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
     }
 
     let recoveredBaseline;
-    async function baseline(inputs,cutoff,effectiveIndex,live) {
+    const matchesSources = (left, right) => left.cardKey === right.cardKey && left.worldKey === right.worldKey;
+    async function baseline(inputs,cutoff,effectiveIndex,live,force = false) {
         recoveredBaseline = undefined;
         const before = view();
         const turnId = inputs.worldInfo.turnId;
@@ -195,27 +214,44 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
         const recovering = !live && before.processedTurns.some(id => indexOfTurn(id) > indexOfTurn(turnId));
         const snapshot = recovering && host.getState().snapshots?.find(row => row.turnId === turnId);
         const priorModel = snapshot?.characters?.[characterId]?.relationship;
-        if (recovering && priorModel && getRelationshipView(priorModel, player.key).cardKey === inputs.cardKey) {
+        if (recovering && priorModel && matchesSources(getRelationshipView(priorModel, player.key), inputs)) {
             recoveredBaseline = priorModel;
             return true;
         }
-        if (observationTurnId && before.cardKey || !recovering && before.cardKey === inputs.cardKey) return true;
+        if (observationTurnId && before.cardKey || !force && !recovering && matchesSources(before, inputs)) return true;
+        const profile = live && force && readRelationship(character(host.getState()).relationship).profiles.find(row => row.playerKey === player.key);
+        const contextSources = [...(profile?.facts || []), ...(profile?.events || [])]
+            .filter(row => row.key === relationshipContextKey).flatMap(row => [row.source, row.basisSource]);
+        const knownSources = live && force ? [...new Set([...Object.keys(inputs.profileFields),
+            ...(profile?.baselines || []).map(row => row.source), ...contextSources].filter(key => key.startsWith('world:')))] : [];
+        const knownWorldSources = knownSources.length ? await host.readRelationshipWorldSources?.(knownSources) : undefined;
+        if (!active()) return false;
+        const profileFields = { ...inputs.profileFields };
+        // A saved activation is tied to the text present when it fired. A
+        // live edit or disable cannot reuse it to enable new/removed rules.
+        for (const [key, original] of Object.entries(knownWorldSources || {})) {
+            if (Object.hasOwn(profileFields, key) && profileFields[key] !== original) delete profileFields[key];
+        }
         const historyRows = collectHistory(host,player,cutoff);
         const cutoffTurnId = historyRows.at(-1)?.turnId || '';
-        const payload = {...actor,cardKey:inputs.cardKey,profileFields:inputs.profileFields,bindings:inputs.bindings,
+        const payload = {...actor,cardKey:inputs.cardKey,profileFields,bindings:inputs.bindings,
             historyRows,cutoffTurnId,currentPersonality:compactPersonality(character(host.getState()),player.key,cutoff+1)};
-        const report = Object.keys(inputs.profileFields).length || historyRows.length || inputs.bindings.length
+        const report = Object.keys(profileFields).length || historyRows.length || inputs.bindings.length
             ? await evaluate(payload,true) : {baselines:[], facts:[], stages:[], stageDefinitions:[], rules:[]};
-        if (!active() || inputSources(host,actor,turnId,live).cardKey !== inputs.cardKey) return false;
-        const source = {cardKey:inputs.cardKey,playerKey:player.key,profileFields:inputs.profileFields,
+        const recheckedWorldSources = knownSources.length ? await host.readRelationshipWorldSources?.(knownSources) : undefined;
+        if (knownSources.some(key => knownWorldSources?.[key] !== recheckedWorldSources?.[key])) return false;
+        if (!active() || !matchesSources(inputSources(host,actor,turnId,live), inputs)) return false;
+        const source = {cardKey:inputs.cardKey,playerKey:player.key,profileFields,requireMetricSubject:true,
+            worldKey: inputs.worldKey, revokedWorldSources: inputs.revokedWorldSources, knownWorldSources,
             actorNames:[characterId,entry.characterName],playerNames:[player.key,player.name,...(player.aliases || [])],
             bindings:inputs.bindings,historyRows,cutoffTurnId,order:effectiveIndex};
         if (recovering) {
             recoveredBaseline = applyRelationship(priorModel || character(host.getState()).relationship,report,source);
             return true;
         }
-        result.baseline = await commit(report,source,effectiveIndex);
-        return result.baseline;
+        const saved = await commit(report,source,effectiveIndex);
+        result.baseline ||= saved;
+        return saved;
     }
 
     if (!active()) return result;
@@ -238,7 +274,7 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
     if (!turns.length) {
         const end=lastVisible(host.chat()), id=end>=0 ? createTurnId(end,host.chat()[end]) : '';
         const inputs=inputSources(host,actor,id,true);
-        await baseline(inputs,firstRun ? end : initialCutoff,end,true);
+        await baseline(inputs,firstRun ? end : initialCutoff,end,true,refreshBaseline);
         return result;
     }
     for (const {turnId,index} of turns) {
@@ -254,7 +290,9 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
         const stored=recoveredBaseline || snapshot?.characters?.[characterId]?.relationship;
         const hasBaseline=stored?.profiles?.some(p => p.playerKey===player.key && p.cardKey);
         const prev=getRelationshipView(hasBaseline ? stored : character(state).relationship,player.key,{beforeTurnId:turnId});
-        const payload={...actor,turnId,targetMessage,contextMessages:playerContext(contextMessages,host,player),profileFields:inputs.profileFields,worldInfo:inputs.worldInfo,
+        const directPair = host.directCharacterId?.() === characterId;
+        const contextRows = playerContext(contextMessages,host,player);
+        const payload={...actor,turnId,targetMessage,directPair,contextMessages:contextRows,profileFields:inputs.profileFields,worldInfo:inputs.worldInfo,
             currentRelationship:compactView(prev),currentPersonality:compactPersonality(historical,player.key,index),
             goals:Object.values(goals).map(({id,label,status})=>({id,label,status})),bindings:inputs.bindings,
             preReadings:hostReadings(inputs.pre,actor,'pre')};
@@ -262,11 +300,26 @@ export async function runRelationshipAnalysis(characterId, host, current = () =>
         // still deliver a verified bound variable.
         const report=targetMessage?.text ? await evaluate(payload,false) : {effects:[], facts:[], stages:[]};
         if (!active() || createTurnId(index,host.chat()[index]) !== turnId
-            || inputSources(host,actor,turnId,false).cardKey !== inputs.cardKey) break;
+            || !matchesSources(inputSources(host,actor,turnId,false), inputs)) break;
         const externalValues=[...payload.preReadings,...hostReadings(inputs.end,actor,'end')];
+        // A context inference can outlive this turn. Never keep it when the
+        // supporting earlier floor was changed while its request was in flight.
+        const basis = contextRows.find(row => row.turnId === report.relationshipContext?.basisSource);
+        if (basis && (!host.chat()[basis.messageIndex] || createTurnId(basis.messageIndex,host.chat()[basis.messageIndex]) !== basis.turnId)) {
+            report.relationshipContext = null;
+        }
         if (await commit(report,{playerKey:player.key,turnId,order:index,bodyText:targetMessage?.text || '',
+            actorName:actor.characterName,playerName:player.name,playerAliases:player.aliases,messageName:targetMessage?.name,directPair,
             bindings:inputs.bindings,externalValues,authorityFields:prev.fields,personalitySources:payload.currentPersonality.speedSources,profileFields:inputs.profileFields,backgroundTexts:relationshipBackground(payload),
+            contextRows,
             reservedEvidenceIds:(inputs.worldInfo.entries || []).flatMap(w => [w.entryId,w.uid,w.title])},index)) result.observed=true;
+    }
+    if (refreshBaseline && !observationTurnId && active()) {
+        const end = lastVisible(host.chat()), id = end >= 0 ? createTurnId(end, host.chat()[end]) : '';
+        const inputs = inputSources(host, actor, id, true);
+        if (!firstRun || !matchesSources(view(), inputs)) {
+            await baseline(inputs, indexOfTurn(view().cutoffTurnId), end, true, true);
+        }
     }
     return result;
 }

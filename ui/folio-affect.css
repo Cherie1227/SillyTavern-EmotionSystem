@@ -38,26 +38,10 @@
     background-color: transparent;
     padding: .3em;
 }
-#emotion-system-floating-panel.fn-notebook :is(.es-state-actions, .es-rel-title, .es-rel-footer) .menu_button {
+#emotion-system-floating-panel.fn-notebook .es-state-actions .menu_button {
     flex: 0 0 auto;
     width: auto;
-    min-height: 2.6em;
-    margin: 0;
-    padding: .35em .4em;
-    color: var(--es-accent);
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    font: 500 .9em/1.4 var(--fn-sans);
 }
-#emotion-system-floating-panel.fn-notebook :is(.es-state-actions, .es-rel-title) button:last-child {
-    border: 1px solid var(--es-line);
-    border-radius: 2em;
-    padding-inline: .85em;
-}
-#emotion-system-floating-panel.fn-notebook .es-state-actions button:hover,
-#emotion-system-floating-panel.fn-notebook .es-rel-footer button:hover { text-decoration: underline; }
 
 #emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions {
     display: grid;
@@ -68,7 +52,7 @@
     padding-block-end: .18em;
     border-block-end: 1px dotted var(--es-line);
 }
-#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions :is(select, .menu_button) {
+#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions select {
     min-height: max(40px, 2.6em);
     border: 0;
     border-radius: 2px;
@@ -89,32 +73,13 @@
     text-overflow: ellipsis;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions select:disabled { background-image: none; }
-#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions .menu_button {
-    padding-inline: .45em;
-    color: var(--es-muted);
-}
-#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions .is-primary {
-    display: inline-flex;
-    align-items: center;
-    gap: .55em;
-    color: var(--es-accent);
-    font-weight: 650;
-}
-#emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-state-actions .is-primary::after {
-    content: '';
-    width: .34em;
-    height: .34em;
-    border: solid currentColor;
-    border-width: 1px 1px 0 0;
-    transform: rotate(45deg);
-}
 
 #emotion-system-floating-panel.fn-notebook :is(#emotion-system-character-content, #emotion-system-desire-content, .es-rel-body) {
     display: grid;
     min-width: 0;
     gap: var(--fn-figure-gap);
 }
-#emotion-system-floating-panel.fn-notebook :is(#es-aff-latest, #es-wants-latest, #es-rel-latest) {
+#emotion-system-floating-panel.fn-notebook :is(#es-aff-latest, #es-wants-latest) {
     align-self: start;
     justify-self: end;
     width: 92%;
@@ -463,9 +428,7 @@
     --fn-bond-mask: repeating-linear-gradient(110deg, #000 0 3px, #0006 3px 4px);
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-rel-context-list > .emotion-system-card-note { margin-block: .6em 0; }
-#emotion-system-floating-panel.fn-notebook #emotion-system-rel-context > #es-rel-latest { margin-block-start: .8em; }
 #emotion-system-floating-panel.fn-notebook .es-rel-footer { gap: .25em 1.15em; border-top: 1px dotted var(--es-border); }
-#emotion-system-floating-panel.fn-notebook .es-rel-footer .menu_button { padding-inline: 0; }
 
 /* Desire: periods stay in view; secondary filters open into the margin. */
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page :is(.es-wants-section, .es-wants-fold) {

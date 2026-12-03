@@ -16,7 +16,7 @@
     background: var(--es-bg); box-shadow: none; transform: rotate(-3deg); margin: .15em 0 .5em;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-person:last-child .es-rel-portrait { transform: rotate(3deg); }
-#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-person img { border-radius: 0; filter: grayscale(1) contrast(1.12); }
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-person img { border-radius: 0; }
 #emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-person strong {
     --fn-text-size: calc(var(--es-type-size) * 1.38);
 }
@@ -141,7 +141,7 @@
     display: grid; grid-template-columns: minmax(0,1fr) max-content; align-items: center;
     width: min(100%, 31em); gap: .45em; padding-block-end: .18em; border-block-end: 1px dotted var(--es-line);
 }
-#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions :is(select, button) {
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions select {
     min-height: max(40px, 2.6em); border: 0; border-radius: 2px; background-color: transparent; box-shadow: none;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions select {
@@ -152,12 +152,6 @@
     background-position: right .53em center, right .28em center; background-size: .26em .26em; background-repeat: no-repeat;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions select:disabled { background-image: none; }
-#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions .is-primary {
-    display: inline-flex; align-items: center; gap: .55em; padding-inline: .45em; color: var(--es-accent); font-weight: 650;
-}
-#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions .is-primary::after {
-    content: ''; width: .34em; height: .34em; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg);
-}
 #emotion-system-desire-page > .es-state-heading > div:first-child {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }

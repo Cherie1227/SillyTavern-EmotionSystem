@@ -1,5 +1,6 @@
 // External values keep their original units. A binding grants access to one
 // named scalar for one actor/player pair, never to a preset or variable dump.
+import { relationshipSubject, relationshipSubjectFields } from './relationship-direction.js';
 const kinds = new Set(['status', 'local', 'global']);
 const scales = new Set(['native', 'signed', 'legacy_50_neutral', 'intensity100', 'negative100']);
 const fields = new Set(['liking', 'trust', 'care', 'romance', 'resentment']);
@@ -25,14 +26,15 @@ export function readRelationshipBindings(value = []) {
         if (!validKey(key) || !kinds.has(kind) || !actor || !playerKey || actor === '*' || playerKey === '*') {
             bad('请指定有效标识、读取类型、角色 ID 与当前玩家人设 ID。');
         }
-        const identity = JSON.stringify([actor, playerKey, key]);
+        if (raw.subjectSide && !['actor', 'user'].includes(raw.subjectSide)) bad('关系数值方向无效。');
+        const identity = JSON.stringify([actor, playerKey, key, relationshipSubject(raw)]);
         if (keys.has(identity)) bad('同一角色与玩家的绑定标识重复。');
         keys.add(identity);
         const field = trim(raw.field), scope = trim(raw.scope), scale = trim(raw.scale) || 'native';
         if ((field && !fields.has(field)) || !scales.has(scale)) bad('关系字段或量表无法识别。');
         if (['negative100', 'intensity100'].includes(scale) && field !== 'resentment') bad('此强度刻度仅适用于怨恨。');
         if (scale === 'legacy_50_neutral' && !['liking', 'trust'].includes(field)) bad('50 中立的原量表仅映射到好感或信任。');
-        const row = { key, kind, actor, playerKey, field, scope, scale };
+        const row = { key, kind, actor, playerKey, field, scope, scale, ...relationshipSubjectFields(raw) };
         const byTag = kind === 'status';
         if (byTag) {
             row.tag = trim(raw.tag);
@@ -204,7 +206,7 @@ export function captureRelationshipSources(context = {}, config = {}, options = 
         const read = name => byTag ? statusValue(body, name) : getVariable(context, row.kind, name);
         const value = read(byTag ? row.label : row.name);
         if (value == null) continue;
-        const result = { key: row.key, source: row.key, actor, playerKey, scope: row.scope, field: row.field,
+        const result = { key: row.key, source: row.key, actor, playerKey, scope: row.scope, field: row.field, ...relationshipSubjectFields(row),
             value, scale: row.scale, phase, turnId };
         const suffix = byTag ? 'Label' : 'Name';
         for (const [key, dest] of [['opportunity', 'opportunityId'], ['initiator', 'initiator'], ['recipient', 'recipient']]) {
@@ -219,7 +221,7 @@ export function captureRelationshipSources(context = {}, config = {}, options = 
         // reading, even when the old and new values have the same scale.
         const locator = JSON.stringify([row.kind, row.tag, row.name, row.label, row.opportunityName, row.opportunityLabel,
             row.initiatorName, row.initiatorLabel, row.recipientName, row.recipientLabel]);
-        return { key: row.key, source: row.key, kind: row.kind, field: row.field, scope: row.scope, scale: row.scale, locator };
+        return { key: row.key, source: row.key, kind: row.kind, field: row.field, scope: row.scope, scale: row.scale, locator, ...relationshipSubjectFields(row) };
     });
     return { definitions: definitions(context, settings, options.generationType), readings, phase, turnId, actor, playerKey, bindings };
 }

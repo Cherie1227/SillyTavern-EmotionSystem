@@ -116,6 +116,10 @@ function textReport(data) {
             for (const [index, rule] of (report.rules || []).entries()) {
                 lines.push(`  规则 ${index + 1}｜${rule.mode === 'extract' ? '提取' : '排除'}｜${rule.format === 'tag' ? '标签名' : '正则'}｜${rule.enabled ? '启用' : '停用'}｜命中 ${rule.matchCount || 0} 次｜${rule.pattern}`);
             }
+            const rejected = floor.judgeInput.evidenceDiagnostics || [];
+            for (const row of rejected) {
+                lines.push(`  未通过｜${row.characterName || row.characterId}｜${row.item || row.field}｜${row.reason}`);
+            }
             lines.push(targetText || '[空]');
         } else {
             lines.push('判定读取：旧版本未保存过滤后的目标正文；无法回溯。');

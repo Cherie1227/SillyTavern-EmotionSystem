@@ -29,6 +29,32 @@ export function habitIdentity(note) {
         note.trigger, note.noteKey]);
 }
 
+export function habitStageApplies(habit, view) {
+    const key = value => text(value).normalize('NFKC').replace(/\s+/gu, ' ').toLowerCase();
+    const required = key(habit.stage);
+    if (!required) return true;
+    const rows = (view?.stages || []).filter(row => !row.scope || row.scope === habit.scopeKey || row.scope === habit.condition);
+    const name = row => key(row.stageLabel || (row.value === true ? row.label : String(row.value ?? '')));
+    const candidates = rows.filter(row => row.value != null && row.value !== false
+        && (name(row) === required || key(row.definitionId) === required));
+    return candidates.length === 1 && !rows.some(other => other !== candidates[0]
+        && (other.key || other.id) === (candidates[0].key || candidates[0].id) && other.scope === candidates[0].scope
+        && (other.value == null || other.value === false || name(other) !== name(candidates[0])));
+}
+
+export function partitionCurrentHabits(records, playerKey, relationship) {
+    const personal = [], directed = [], history = [];
+    for (const habit of records) {
+        if (habit.audience === 'user' && (!playerKey || habit.audienceKey && habit.audienceKey !== playerKey)) continue;
+        const stageInactive = !habitStageApplies(habit, relationship);
+        if (habit.status !== 'established' || stageInactive) history.push({ ...habit, stageInactive });
+        else if (habit.audience === 'shared') personal.push(habit);
+        else if (habit.audience === 'user') directed.push(habit);
+        else history.push(habit);
+    }
+    return { personal, directed, history };
+}
+
 // The quoted passage must establish a routine or an explicit change to it.
 // A pile of separate incidents never authorizes a new standing tendency.
 function evidencedState(note) {
