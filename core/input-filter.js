@@ -1,3 +1,4 @@
+import { findLastIndex } from './array-search.js';
 const BASIC_ENTITIES = Object.freeze({
     amp: '&',
     apos: "'",
@@ -116,7 +117,7 @@ export function stripMachineBlocks(input) {
         }
         if (!stack.length) result += raw.slice(cursor, match.index) + ' ';
         if (match[1] || match[3] || match[5]) {
-            const at = stack.findLastIndex(open => open.tag === tag);
+            const at = findLastIndex(stack, open => open.tag === tag);
             if (at >= 0) stack.length = at;
         } else if (!match[0].endsWith('/>')) {
             stack.push({ tag, bracket: Boolean(match[4]) });

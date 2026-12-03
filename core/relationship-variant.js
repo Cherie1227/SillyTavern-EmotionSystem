@@ -1,3 +1,4 @@
+import { findLast } from './array-search.js';
 import { messageBelongsToPlayer } from './profiles.js';
 import { createTurnId } from './prompt.js';
 import { captureRelationshipSources, readRelationshipBindings } from './relationship-sources.js';
@@ -37,7 +38,7 @@ export function recoverVariantRelationshipSources({ context, state, previousFram
     const avatar = message.original_avatar || message.avatar;
     const names = roster.filter(c => c.characterName === message.name);
     const messageActorId = avatar || (names.length === 1 ? names[0].characterId : '');
-    const lastUser = chat.slice(0, messageIndex).findLast(m => m?.is_user && !m.is_system);
+    const lastUser = findLast(chat.slice(0, messageIndex), m => m?.is_user && !m.is_system);
     const namesakes = Object.keys(context.powerUserSettings?.personas || {}).filter(key =>
         context.powerUserSettings.personas[key] === context.name1);
     const knownPlayer = messageBelongsToPlayer(lastUser,{ key:playerKey, name:context.name1,

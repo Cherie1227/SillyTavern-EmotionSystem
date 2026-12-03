@@ -1,3 +1,4 @@
+import { findLast } from './array-search.js';
 // Display-only readings from the active text of completed character messages.
 import { filterJudgeText } from './input-filter.js';
 
@@ -49,13 +50,25 @@ function plainCue(term, tail) {
 }
 
 function nameMatcher(names) {
-    const escaped = names.toSorted((a,b) => b.length - a.length).map(name => {
+    const escaped = [...names].sort((a,b) => b.length - a.length).map(name => {
         const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-        return (/^[\p{Script=Latin}\d]/u.test(name) ? '(?<![\\p{Script=Latin}\\d_])' : '') + literal
-            + (/[\p{Script=Latin}\d]$/u.test(name) ? '(?![\\p{Script=Latin}\\d_])' : '');
+        return literal + (/[\p{Script=Latin}\d]$/u.test(name) ? '(?![\\p{Script=Latin}\\d_])' : '');
     });
-    const match = new RegExp(escaped.join('|'), 'gu');
-    return text => [...new Set(text.match(match) || [])];
+    // A zero-width match lets the next candidate start inside a rejected name.
+    const pattern = new RegExp('(?=(' + escaped.join('|') + '))', 'gu');
+    return text => {
+        const found = new Set();
+        let next = 0;
+        for (const match of text.matchAll(pattern)) {
+            const name = match[1];
+            if (match.index < next) continue;
+            const before = text.slice(Math.max(0, match.index - 2), match.index);
+            if (/^[\p{Script=Latin}\d]/u.test(name) && /[\p{Script=Latin}\d_]$/u.test(before)) continue;
+            found.add(name);
+            next = match.index + name.length;
+        }
+        return [...found];
+    };
 }
 
 function* evidenceSegments(paragraph) {
@@ -153,7 +166,7 @@ export function createHeartReader() {
                     cache.set(message,saved);
                 }
                 const attributed = saved.cues.filter(c => c.owner === actorName);
-                const cue = attributed.findLast(c => c.kind === 'literal') || attributed.at(-1);
+                const cue = findLast(attributed, c => c.kind === 'literal') || attributed.at(-1);
                 if (!cue) continue;
                 const previous = reading?.bpm ?? 72;
                 const bpm = cue.kind === 'literal' ? cue.bpm : cue.trend === 'faster'

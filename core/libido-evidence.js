@@ -15,7 +15,7 @@ export function hasLibidoEvidence(update, fact, previous) {
     const self = !fact.awareness || fact.awareness === 'self';
     const passages = fact.type === 'present' && self ? [fact.anchorQuote, fact.reactionQuote] : [fact.reactionQuote];
     const rising = Number.isFinite(update.salience) ? update.salience > (previous?.value || 0) : update.delta > 0;
-    return passages.filter(Boolean).some(passage => passage.split(/(?<=[。！？.!?；;\n])/u).some(sentence => {
+    return passages.filter(Boolean).some(passage => (passage.match(/[^。！？.!?；;\n]*[。！？.!?；;\n]|[^。！？.!?；;\n]+/gu) || []).some(sentence => {
         if (!sentence.includes(cue) && !cue.includes(sentence.trim())) return false;
         if (hypothetical.test(sentence) || unrelated.test(sentence)) return false;
         if (denied.test(sentence)) return !rising && Boolean(previous?.value);
