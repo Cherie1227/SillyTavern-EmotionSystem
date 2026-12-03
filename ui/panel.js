@@ -97,6 +97,7 @@ export function createEmotionPanelController({
     }});
     const notebook = createNotebookShell({navigate:switchTab});
     let bound = false;
+    let boundPanel;
     let currentTab = 'home';
     const manual = createManualAnalysis({getManualAnalysisTarget, onReanalyze, onAnalyze});
     const bottle = createTideBottle(() => {
@@ -1115,6 +1116,20 @@ export function createEmotionPanelController({
     }
 
     function open(opener) {
+        // Host layout changes may detach or clone the entire panel. The original
+        // node still owns its inputs and handlers, so restore that same instance.
+        if (boundPanel?.isConnected === false) {
+            const replacement = root();
+            if (replacement && replacement !== boundPanel) replacement.remove();
+            if (modalLayer) {
+                const previous = modalLayer;
+                modalLayer = null;
+                if (previous.open) previous.close();
+                previous.remove();
+            }
+            document.body.append(boundPanel);
+            boundPanel.hidden = true;
+        }
         const panel = root();
         if (!panel) return;
         if (!panel.hidden && panel.contains(document.activeElement)) return;
@@ -1165,6 +1180,7 @@ export function createEmotionPanelController({
 
     function bind() {
         if (bound) return;
+        boundPanel = root();
         bound = true;
         notebook.bind(root());
         bottle.bind();
