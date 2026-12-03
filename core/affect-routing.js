@@ -39,7 +39,7 @@ function savedEmotionSide(report) {
     if (!report) return undefined;
     const characters = [];
     for (const actor of report.characters) {
-        const rows = [...actor.emotionUpdates, ...actor.immediateEmotionUpdates, ...actor.releaseUpdates];
+        const rows = [...(actor.emotionUpdates || []), ...(actor.immediateEmotionUpdates || []), ...(actor.releaseUpdates || [])];
         const used = new Set([actor.stateEvidenceId, ...rows.map(row => row.evidenceId)].filter(Boolean));
         const facts = (actor.facts || []).filter(fact => used.has(fact.evidenceId));
         if (facts.length) characters.push({ ...actor, facts, desireUpdates: [], driveUpdates: [], motivationUpdates: [] });
