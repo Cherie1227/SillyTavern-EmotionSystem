@@ -11,7 +11,7 @@
 @import url('./ui/tideline.css');
 @import url('./ui/worldbook-browser.css');
 @import url('./ui/manual-analysis.css');
-@import url('./ui/notebook-shell.css');
+@import url('./ui/notebook-shell.css?v=0.6.5');
 @import url('./ui/persona-notebook.css');
 
 /* Shared extension tokens and the small settings entry. */
@@ -1467,18 +1467,27 @@
     cursor: pointer;
 }
 
+@media (min-width: 761px) and (max-height: 600px) {
+    .emotion-system-floating {
+        top: 8px;
+        min-height: 0;
+    }
+}
+
 @media (max-width: 760px) {
     .emotion-system-floating {
-        top: 8px !important;
-        right: 8px !important;
-        bottom: 8px !important;
-        left: 8px !important;
+        --es-screen-top: max(8px, env(safe-area-inset-top, 0px));
+        --es-screen-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+        top: var(--es-screen-top) !important;
+        right: max(8px, env(safe-area-inset-right, 0px)) !important;
+        bottom: var(--es-screen-bottom) !important;
+        left: max(8px, env(safe-area-inset-left, 0px)) !important;
         width: auto;
         min-width: 0;
         max-width: none;
         /* The host's transformed root can have zero layout height on mobile. */
-        height: calc(100vh - 16px);
-        height: calc(100dvh - 16px);
+        height: calc(100vh - var(--es-screen-top) - var(--es-screen-bottom));
+        height: calc(100dvh - var(--es-screen-top) - var(--es-screen-bottom));
         min-height: 0;
         max-height: none;
         resize: none;
