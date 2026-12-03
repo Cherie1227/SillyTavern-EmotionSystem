@@ -128,3 +128,10 @@
 #emotion-system-floating-panel.fn-notebook .emotion-system-floating-body::after {content:none}
 #emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page,#emotion-system-characters-page) > .emotion-system-page-heading h3 {display:none}
 #emotion-system-floating-panel.fn-notebook .es-settings-disclosure > summary {font-family:var(--fn-serif)}
+
+/* Keep the existing panel geometry when a host dialog owns the screen. */
+dialog#emotion-system-panel-layer[open] {
+    position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
+    margin:0; padding:0; overflow:visible; border:0; background:transparent; box-shadow:none; transform:none;
+}
+dialog#emotion-system-panel-layer::backdrop {background:transparent}

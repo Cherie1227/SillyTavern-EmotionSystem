@@ -1,6 +1,6 @@
 // Translate presentation text only. Quotes, identity keys, editable settings and
 // exact API / injection records keep their original contents in the source data.
-const aliases = /\{\{\s*user\s*\}\}|<user>|(?<![A-Za-z0-9_])user(?![A-Za-z0-9_])|(?:当前玩家|对玩家|与玩家|玩家人设|^玩家$)/gi;
+const aliases = /\{\{\s*user\s*\}\}|<user>|\buser\b|(?:当前玩家|对玩家|与玩家|玩家人设|^玩家$)/gi;
 function named(text, name) {
     return text.replace(aliases, token => {
         if (token === '对玩家') return '对' + name;

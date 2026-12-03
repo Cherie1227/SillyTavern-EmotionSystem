@@ -109,6 +109,7 @@ export function createEmotionPanelController({
         return {state, characterId, characterName, playerKey: getPersonalityPlayer?.()?.key || ''};
     });
     let returnFocus = null;
+    let modalLayer = null;
     let ioSection = 'records';
     let activeProfileId = '';
     let availableModels = [];
@@ -1077,12 +1078,49 @@ export function createEmotionPanelController({
         });
     }
 
-    function open() {
+    function activeModal() {
+        const selector = globalThis.CSS?.supports?.('selector(dialog:modal)') ? 'dialog:modal' : 'dialog[open]';
+        return document.querySelector(selector);
+    }
+
+    function showAboveHost(panel) {
+        if (modalLayer || !activeModal()) return;
+        // A body-level z-index cannot rise above a native modal. Use a sibling
+        // in the browser's top layer so a host removing its dialog keeps our DOM.
+        const layer = document.createElement('dialog');
+        if (typeof layer.showModal !== 'function') return;
+        layer.id = 'emotion-system-panel-layer';
+        layer.setAttribute('aria-labelledby', 'emotion-system-floating-title');
+        document.body.append(layer);
+        layer.append(panel);
+        try {
+            layer.showModal();
+        } catch (error) {
+            document.body.append(panel);
+            layer.remove();
+            throw error;
+        }
+        modalLayer = layer;
+        layer.addEventListener('keydown', event => {
+            if (event.key === 'Escape') event.stopPropagation();
+        });
+        layer.addEventListener('cancel', event => {
+            if (event.target !== layer) return;
+            event.preventDefault();
+            close();
+        });
+        layer.addEventListener('close', () => {
+            if (modalLayer === layer && !layer.open) close();
+        });
+    }
+
+    function open(opener) {
         const panel = root();
         if (!panel) return;
         if (!panel.hidden && panel.contains(document.activeElement)) return;
-        const trigger = document.activeElement?.closest?.('#emotion-system-open-panel, #emotion-system-wand-button, #extensionsMenuButton');
+        const trigger = (opener || document.activeElement)?.closest?.('#emotion-system-open-panel, #emotion-system-wand-button, #extensionsMenuButton');
         if (panel.hidden || trigger) returnFocus = trigger;
+        showAboveHost(panel);
         panel.hidden = false;
         (panel.querySelector('[data-emotion-tab][aria-selected="true"]') || byId('es-notebook-home'))?.focus({ preventScroll: true });
         render();
@@ -1101,10 +1139,18 @@ export function createEmotionPanelController({
         if (!panel || panel.hidden) return;
         bottle.close(false);
         manual.close(false);
+        for (const dialog of panel.querySelectorAll('dialog[open]')) dialog.close();
         desirePage.closeSecret?.();
         const reader = panel.querySelector('.es-type-picker');
         if (reader) reader.open = false;
         panel.hidden = true;
+        if (modalLayer) {
+            const layer = modalLayer;
+            modalLayer = null;
+            if (layer.open) layer.close();
+            document.body.append(panel);
+            layer.remove();
+        }
         const entries = [returnFocus, byId('extensionsMenuButton'), byId('emotion-system-open-panel'), byId('emotion-system-wand-button')];
         returnFocus = null;
         for (const entry of entries) {
@@ -1420,7 +1466,9 @@ export function createEmotionPanelController({
         render();
         renderInjectionPreview();
         document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && root()?.hidden === false) close();
+            if (event.key !== 'Escape' || event.defaultPrevented || root()?.hidden !== false || activeModal()) return;
+            event.preventDefault();
+            close();
         });
     }
 

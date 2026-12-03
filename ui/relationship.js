@@ -1,3 +1,4 @@
+import { findLast } from '../core/array-search.js';
 import { getRelationshipView } from '../core/relationship.js';
 import { relationshipBounds, signedRelationship } from '../core/relationship-development.js';
 import { readRelationshipBindings } from '../core/relationship-sources.js';
@@ -371,7 +372,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const nodes = shown.map((r) => fieldCard(r, view.changes, open, view.cutoffTurnId));
         fields.replaceChildren(...(nodes.length ? nodes : [note('还没有可显示的关系依据。可分析当前资料，或勾选「显示未知项」查看各分项。')]));
         const shownCards = new Map(nodes.map((node) => [node.dataset.identity, node]));
-        const latest = view.changes.findLast((change) => shownCards.has(fieldIdentity(change)));
+        const latest = findLast(view.changes, change => shownCards.has(fieldIdentity(change)));
         const card = latest && shownCards.get(fieldIdentity(latest));
         showChangeLink(byId('es-rel-latest'), card && [latest.label, latest.scope, changeReading(latest)].filter(Boolean).join(' · '),
             latest?.turnId, () => card, latest && JSON.stringify([latest.turnId, latest.eventId]));
