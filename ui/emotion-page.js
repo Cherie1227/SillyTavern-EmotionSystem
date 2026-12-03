@@ -157,14 +157,17 @@ export function createEmotionPage() {
         const pad = byId('emotion-system-pad-list')?.closest('section');
         const metrics = byId('es-aff-metrics');
         if (content && pad && metrics && !renderDeck) {
-            const padHeader = pad.querySelector('h4');
-            if (padHeader) padHeader.textContent = '情绪底色 · PAD';
             pad.classList.add('es-notes-pad');
-            const art=make('img','es-notes-tuning-fork');
-            art.alt='';art.src=new URL('./art/tuning-fork.webp',import.meta.url).href;
-            pad.append(art);
-            const deck=make('section','es-notes-deck');
-            deck.setAttribute('aria-label','情绪变化');deck.hidden=true;
+            const instrument = make('span', 'es-notes-instrument');
+            instrument.setAttribute('aria-hidden', 'true');
+            const art = make('img', 'es-notes-tuning-fork');
+            art.alt = '';
+            art.src = new URL('./art/tuning-fork.webp', import.meta.url).href;
+            instrument.append(art);
+            pad.append(instrument);
+            const deck = make('section', 'es-notes-deck');
+            deck.setAttribute('aria-label', '情绪变化');
+            deck.hidden = true;
             padFigure = pad;
             pad.hidden = true;
             page().prepend(pad, deck);

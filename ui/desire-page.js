@@ -1,5 +1,8 @@
 import { syncFilterButtons } from './tide-controls.js';
+import { affectBefore } from '../core/affect-history.js';
 import { DESIRE_LABELS } from '../core/desire.js';
+import { buildPanelModel } from '../core/panel.js';
+import { createTurnId } from '../core/prompt.js';
 import { round } from '../core/state.js';
 import { byId, make, showChangeLink, text } from './elements.js';
 
@@ -33,7 +36,7 @@ function fold(key, title, meta, label, value, tone, prefs) {
         if (item.open) prefs.open.add(key);
         else prefs.open.delete(key);
     });
-    return { item, body };
+    return { item, body, reading };
 }
 
 function scores(values) {
@@ -80,10 +83,15 @@ function responseInfo(body, view, otherCause) {
 function goalCard(goal, prefs) {
     const active = goal.status === 'active';
     const view = goal.motivation;
-    const { item, body } = fold('goal:' + goal.id, goal.label,
-        [goal.statusLabel, active && !['background', 'inactive'].includes(view.rule) && view.ruleLabel,
-            goal.target, ...goal.domainLabels], active ? '当前迫切' : '执着',
+    const { item, body, reading } = fold('goal:' + goal.id, goal.label,
+        [!active && goal.statusLabel, active && `执着 ${goal.strength}`], active ? '当前迫切' : '执着',
         active ? goal.urgency : goal.strength, 'is-goal is-' + goal.status, prefs);
+    if (active && Number.isFinite(goal.urgency)) {
+        const ruler = make('span', 'es-wants-urgency-rule');
+        ruler.setAttribute('aria-hidden', 'true');
+        ruler.style.setProperty('--urgency-position', `${Math.min(100, Math.max(0, goal.urgency))}%`);
+        reading.append(ruler);
+    }
     item.dataset.direction = goal.direction || '';
     if (goal.directionLabel) {
         const direction = make('span', 'es-goal-direction', goal.directionLabel);
@@ -101,7 +109,8 @@ function goalCard(goal, prefs) {
     body.append(scores(values));
     responseInfo(body, view, goal.cause);
     addFacts(body, [
-        ['动机根源', goal.rootId], ['满足条件', goal.successCriteria], ['最近结果', goal.lastOutcome],
+        ['对应对象', goal.target], ['领域', goal.domainLabels.join('、')], ['动机根源', goal.rootId],
+        ['满足条件', goal.successCriteria], ['最近结果', goal.lastOutcome],
         ['最近原因', goal.cause !== goal.lastOutcome && goal.cause !== view.responseCause && goal.cause],
     ]);
     return item;
@@ -146,7 +155,7 @@ function driveCard(drive, prefs, goToGoal) {
     const isAttraction = drive.kind === 'attraction';
     const isLibido = drive.kind === 'sexualUrge';
     const { item, body } = fold('drive:' + drive.id, drive.label, [
-        driveNames[drive.kind] !== drive.label && driveNames[drive.kind],
+        drive.kind !== 'impulse' && driveNames[drive.kind] !== drive.label && driveNames[drive.kind],
         drive.target || (drive.kind === 'sexualUrge' && '未指向特定对象'),
         drive.inferred && '情绪推算',
     ], isAttraction ? '吸引强度' : isLibido ? '性欲强度' : '冲动',
@@ -260,8 +269,39 @@ function statusMatches(goal, scope) {
     return scope === 'ongoing' ? ['active', 'dormant'].includes(goal.status) : goal.status === scope;
 }
 
+function liveTurnFloor(turnId, chat) {
+    const floor = Number(/^m(\d+)-s/.exec(turnId || '')?.[1] ?? -1);
+    const message = chat[floor];
+    return message && !message.is_user && !message.is_system && createTurnId(floor, message) === turnId ? floor : -1;
+}
+
+// Replaying to the next journal boundary gives the previous floor's complete
+// motivation state. Rejected or pending branches never provide a floor choice.
+function previousDesireFloor(state, chat) {
+    const rows = state?.affectHistory?.rows || [];
+    let last = -1;
+    let previous;
+    let ready = true;
+    for (const [index, row] of rows.entries()) {
+        const floor = liveTurnFloor(row.turnId, chat);
+        if (floor <= last) return null;
+        last = floor;
+        ready &&= !row.pending && !row.check && Boolean(row.appraisal);
+        if (ready && floor < chat.length - 1) {
+            previous = { floor, beforeTurn: rows[index + 1]?.turnId };
+        }
+    }
+    return previous;
+}
+
 export function createDesirePage({ getFloorKey } = {}) {
     let floorKey;
+    let current;
+    let context = {};
+    let prior;
+    let historical;
+    let historicalPreferences;
+    let showingHistory = false;
     function closeSecret() {
         const folio = node('libido-card');
         if (folio?.open) folio.open = false;
@@ -271,7 +311,9 @@ export function createDesirePage({ getFloorKey } = {}) {
     let goalCards = new Map();
 
     function prefsFor(id) {
-        if (!preferences.has(id)) preferences.set(id, { period: 'all', domain: 'all', status: 'ongoing', open: new Set() });
+        const defaults = () => ({ period: 'all', domain: 'all', status: 'ongoing', open: new Set() });
+        if (showingHistory) return historicalPreferences ||= defaults();
+        if (!preferences.has(id)) preferences.set(id, defaults());
         return preferences.get(id);
     }
 
@@ -284,38 +326,88 @@ export function createDesirePage({ getFloorKey } = {}) {
         if (!statusMatches(goal, prefs.status)) prefs.status = goal.status;
         if (prefs.domain !== 'all' && !goal.domains.includes(prefs.domain)) prefs.domain = 'all';
         prefs.open.add(key);
-        render(selected);
+        renderView();
         const summary = goalCards.get(key)?.querySelector('summary');
         summary?.focus({ preventScroll: true });
         summary?.scrollIntoView?.({ block: 'nearest' });
     }
 
-    function render(value) {
+    function render(value, nextContext = {}) {
+        const nextFloor = getFloorKey?.() ?? value?.lastChangedTurn ?? '';
+        if (floorKey !== nextFloor || current?.characterId !== value?.characterId) {
+            closeSecret();
+            showingHistory = false;
+            historicalPreferences = null;
+        }
+        floorKey = nextFloor;
+        current = value;
+        context = nextContext;
+        prior = current && previousDesireFloor(context.state, context.chat || []);
+        historical = null;
+        showingHistory &&= Boolean(prior);
+        renderView();
+    }
+
+    function renderFloor() {
+        const currentFloor = (context.chat?.length || 0) - 1;
+        const currentLabel = currentFloor >= 0 ? `${currentFloor} 楼` : '暂无楼层';
+        text('emotion-system-desire-floor-label', showingHistory ? '查看楼层' : '当前楼层');
+        if (current) text('es-notebook-floor', showingHistory ? `查阅第 ${prior.floor} 楼` : currentFloor >= 0 ? `第 ${currentFloor} 楼` : '');
+        const plain = node('desire-floor-text');
+        plain.textContent = currentLabel;
+        plain.hidden = Boolean(prior);
+        for (const [key, label, pressed] of [
+            ['prior', prior && `${prior.floor} 楼`, showingHistory],
+            ['current', currentLabel, !showingHistory],
+        ]) {
+            const button = node('desire-floor-' + key);
+            button.hidden = !prior;
+            button.textContent = label || '';
+            button.setAttribute('aria-pressed', String(pressed));
+        }
+    }
+
+    function historicalView() {
+        if (historical) return historical;
+        const replay = affectBefore(context.state, prior.beforeTurn);
+        replay.eventLog = replay.eventLog.filter(event => {
+            const floor = liveTurnFloor(event.turnId, context.chat);
+            return floor >= 0 && floor <= prior.floor;
+        });
+        const id = current.characterId;
+        historical = replay.characters[id] ? buildPanelModel(replay, id).selected : {
+            characterId: id, characterName: current.characterName,
+            desires: [], impulses: [], intimateDrives: [], recentDesireEvents: [],
+        };
+        return historical;
+    }
+
+    function renderView() {
         const list = node('desire-list');
         if (!list) return;
-        const nextFloor = getFloorKey?.() ?? value?.lastChangedTurn ?? '';
-        if (floorKey !== nextFloor || selected?.characterId !== value?.characterId) closeSecret();
-        floorKey = nextFloor;
-        selected = value;
+        selected = showingHistory ? historicalView() : current;
+        renderFloor();
         const focused = document.activeElement;
         const focusedKey = focused?.closest?.('[data-want-key]')?.dataset.wantKey;
         const focusedLink = focused?.dataset?.goalRef;
         const prefs = selected ? prefsFor(selected.characterId) : null;
-        renderLibido(selected, prefs, goToGoal);
+        const sleeve = node('libido-card');
+        sleeve.hidden = showingHistory;
+        if (!showingHistory) renderLibido(current, prefs, goToGoal);
         const events = publicEvents(selected);
         const lastEvent = events.find((event) => event.desireChanges.some((c) => c.before !== c.after));
         const change = lastEvent?.desireChanges.find((c) => c.before !== c.after);
         showChangeLink(byId('es-wants-latest'), change && `${change.label} · ${change.fieldLabel}　${change.before} → ${change.after}`,
             lastEvent?.turnId, () => node('desire-history'), lastEvent?.eventId || lastEvent?.turnId);
         const toolbar = node('desire-page').querySelector('.es-state-heading');
+        const help = node('desire-help');
+        help.hidden = !selected;
         if (selected) {
-            const sleeve = node('libido-card');
-            if (sleeve.nextElementSibling !== toolbar) sleeve.after(toolbar);
+            if (help.nextElementSibling !== toolbar) help.after(toolbar);
         } else {
             const empty = node('desire-empty');
             if (empty.previousElementSibling !== toolbar) empty.before(toolbar);
         }
-        node('impulse-card').hidden = !selected?.impulses?.length;
         node('desire-history').hidden = !selected;
         if (!selected) {
             text('emotion-system-desire-overview', '');
@@ -324,8 +416,23 @@ export function createDesirePage({ getFloorKey } = {}) {
         const { desires, impulses, intimateDrives } = selected;
         const archived = desires.filter((goal) => ['satisfied', 'abandoned'].includes(goal.status)).length;
         text('emotion-system-desire-overview', `${selected.characterName} · ${impulses.length} 项即时欲求 · ${desires.length - archived} 项持续中的目标`);
-        text('emotion-system-impulse-count', impulses.length + ' 项');
-        node('impulse-list').replaceChildren(...impulses.map((drive) => driveCard(drive, prefs, goToGoal)));
+        text('emotion-system-impulse-count', impulses.length > 1 ? impulses.length + ' 项' : '');
+        const impulseList = node('impulse-list');
+        impulseList.replaceChildren();
+        for (const drive of impulses) {
+            const signal = make('article', 'es-wants-signal');
+            const card = driveCard(drive, prefs, goToGoal);
+            const link = card.querySelector('.es-wants-link');
+            signal.append(card);
+            if (link) {
+                link.textContent = '关联　' + drive.goalLabel;
+                link.dataset.driveRef = drive.id;
+                signal.append(link);
+            }
+            impulseList.append(signal);
+        }
+        if (!impulses.length) impulseList.append(make('p', 'es-wants-empty es-wants-no-impulse',
+            showingHistory ? '本楼没有记录即时欲望。' : '当前没有记录即时欲望。'));
 
         const status = node('desire-filter');
         status.value = prefs.status;
@@ -341,9 +448,10 @@ export function createDesirePage({ getFloorKey } = {}) {
         domain.disabled = !available.length;
         syncFilterButtons(status);
         syncFilterButtons(domain);
-        text('emotion-system-desire-filter-caption', [status, domain]
-            .map(select => select.options[select.selectedIndex]?.textContent)
-            .filter(Boolean).join(' · '));
+        text('emotion-system-desire-filter-caption', [timeLabels[prefs.period],
+            prefs.status !== 'ongoing' && status.selectedOptions[0]?.textContent,
+            prefs.domain !== 'all' && domain.selectedOptions[0]?.textContent,
+        ].filter(Boolean).join(' · '));
         const scoped = desires.filter((goal) => statusMatches(goal, prefs.status)
             && (prefs.domain === 'all' || goal.domains.includes(prefs.domain)));
         for (const button of node('desire-page').querySelectorAll('[data-desire-period]')) {
@@ -361,6 +469,8 @@ export function createDesirePage({ getFloorKey } = {}) {
             button.setAttribute('aria-label', button.title);
         }
         const visible = scoped.filter((goal) => prefs.period === 'all' || goal.horizon === prefs.period);
+        const onlyLong = visible.length > 0 && visible.every(goal => goal.horizon === 'long');
+        text('emotion-system-desire-goal-heading', onlyLong ? '长线目标' : '持续目标');
         text('emotion-system-desire-count', `${visible.length} / ${desires.length} 项`);
         list.replaceChildren();
         goalCards = new Map();
@@ -368,9 +478,11 @@ export function createDesirePage({ getFloorKey } = {}) {
             const rows = visible.filter((goal) => goal.horizon === period);
             if (!rows.length) continue;
             const group = make('section', 'es-wants-group is-' + period);
-            const heading = make('h5', 'es-wants-group-title', label);
-            heading.append(make('small', '', String(rows.length)));
-            group.append(heading);
+            if (!onlyLong) {
+                const heading = make('h5', 'es-wants-group-title', label);
+                heading.append(make('small', '', String(rows.length)));
+                group.append(heading);
+            }
             for (const goal of rows) {
                 const card = goalCard(goal, prefs);
                 group.append(card);
@@ -382,7 +494,7 @@ export function createDesirePage({ getFloorKey } = {}) {
             const empty = make('div', 'es-wants-empty', desires.length ? '当前筛选下没有目标。' : '尚无已记录的目标。');
             if (desires.length) empty.append(jumpLink('查看全部目标', () => {
                 Object.assign(prefs, { period: 'all', status: 'all', domain: 'all' });
-                render(selected);
+                renderView();
                 status.nextElementSibling?.querySelector('[aria-pressed="true"]')?.focus();
             }));
             list.append(empty);
@@ -405,8 +517,9 @@ export function createDesirePage({ getFloorKey } = {}) {
         renderHistory(selected, events);
         if (focusedKey || focusedLink) {
             const card = [...node('desire-page').querySelectorAll('[data-want-key]')].find((row) => row.dataset.wantKey === focusedKey);
-            const scope = card || node('intimacy-list');
-            const link = focusedLink && [...scope.querySelectorAll('[data-goal-ref]')].find((button) => button.dataset.goalRef === focusedLink);
+            const scope = card || (focused?.dataset?.driveRef ? node('impulse-list') : node('intimacy-list'));
+            const link = focusedLink && [...scope.querySelectorAll('[data-goal-ref]')].find((button) =>
+                button.dataset.goalRef === focusedLink && button.dataset.driveRef === focused?.dataset?.driveRef);
             (link || card?.querySelector('summary'))?.focus({ preventScroll: true });
         }
     }
@@ -414,8 +527,15 @@ export function createDesirePage({ getFloorKey } = {}) {
     function bind() {
         const page = node('desire-page');
         if (!page) return;
-        page.prepend(node('impulse-card'));
         page.append(byId('es-wants-latest'), node('desire-history'));
+        for (const [key, past] of [['prior', true], ['current', false]]) {
+            node('desire-floor-' + key).addEventListener('click', () => {
+                if (!prior || showingHistory === past) return;
+                closeSecret();
+                showingHistory = past;
+                renderView();
+            });
+        }
         const legend = node('desire-legend');
         for (const [label, explanation] of Object.entries(explanatoryText)) {
             legend.append(make('dt', '', label), make('dd', '', explanation));
@@ -423,13 +543,13 @@ export function createDesirePage({ getFloorKey } = {}) {
         page.querySelectorAll('[data-desire-period]').forEach((button) => button.addEventListener('click', () => {
             if (!selected) return;
             prefsFor(selected.characterId).period = button.dataset.desirePeriod;
-            render(selected);
+            renderView();
         }));
         for (const [id, field] of [['desire-filter', 'status'], ['desire-domain', 'domain']]) {
             node(id).addEventListener('change', (event) => {
                 if (!selected) return;
                 prefsFor(selected.characterId)[field] = event.target.value;
-                render(selected);
+                renderView();
             });
         }
         for (const [id, key] of [['intimacy-card', 'intimacy'], ['desire-history', 'history'], ['desire-help', 'help']]) {
@@ -442,5 +562,8 @@ export function createDesirePage({ getFloorKey } = {}) {
         }
     }
 
-    return { render, bind, closeSecret, reset: () => { closeSecret(); floorKey = undefined; preferences.clear(); selected = null; goalCards.clear(); } };
+    return { render, bind, closeSecret, reset: () => {
+        closeSecret(); floorKey = undefined; preferences.clear(); current = selected = historical = null;
+        showingHistory = false; prior = historicalPreferences = null; context = {}; goalCards.clear();
+    } };
 }

@@ -57,6 +57,36 @@
     min-height: 32px; width: auto; max-width: 100%; margin: 0; border-radius: 7px;
     background-color: var(--w-surface);
 }
+#emotion-system-desire-page .es-wants-floor {
+    display: flex;
+    align-items: center;
+    gap: .9em;
+    min-height: 42px;
+    border-block-end: 1px solid var(--w-ink);
+    color: var(--w-muted);
+}
+#emotion-system-desire-page .es-wants-floor > span {
+    flex: 1;
+    --fn-text-size: var(--fn-caption);
+}
+#emotion-system-desire-page .es-wants-floor :is(button, b) {
+    --fn-text-face: var(--fn-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--w-ink);
+}
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-floor button {
+    min-height: 42px;
+    padding: .2em .15em;
+    border: 0;
+    border-block-end: 1px solid transparent;
+    border-radius: 0;
+    background: transparent;
+}
+#emotion-system-floating-panel #emotion-system-desire-page .es-wants-floor button[aria-pressed="true"] {
+    color: var(--es-accent);
+    border-block-end-color: currentColor;
+}
 #emotion-system-desire-page .es-wants-list,
 #emotion-system-desire-page .es-wants-group,
 #emotion-system-desire-page .es-wants-history { display: grid; gap: 8px; min-width: 0; }
@@ -98,6 +128,7 @@
 }
 #emotion-system-desire-page .es-wants-item-lead small,
 #emotion-system-desire-page .es-wants-reading small { color: var(--w-muted); line-height: 1.45; font-size: calc(.75 * var(--es-type-size, 14px)); overflow-wrap: anywhere; }
+#emotion-system-desire-page .es-wants-item-lead > small:empty { display: none; }
 #emotion-system-desire-page .es-wants-reading { gap: 0; text-align: right; }
 #emotion-system-desire-page .es-wants-reading b { color: var(--w-violet); font: 550 calc(1.25 * var(--es-type-size, 14px))/1.35 var(--es-serif,Georgia,serif); font-variant-numeric: tabular-nums; }
 #emotion-system-desire-page :is(.is-drive,.is-attraction,.is-long .es-wants-item) > summary .es-wants-reading b { color: var(--w-ochre); }
@@ -238,6 +269,30 @@
 .es-dial-track{stroke:var(--es-border)}.es-dial-level{stroke:var(--es-accent)}
 #emotion-system-desire-page .es-wants-dial b{grid-row:2;align-self:end;line-height:1;color:var(--es-text)}
 #emotion-system-desire-page .es-wants-dial small{grid-row:3;line-height:1;font-size:.7em}
+#emotion-system-desire-page .es-wants-urgency-rule {
+    position: relative;
+    justify-self: end;
+    inline-size: clamp(45px, 3.5em, 60px);
+    block-size: 7px;
+    margin-block-start: .2em;
+    color: var(--w-violet);
+    background:
+        linear-gradient(var(--w-line), var(--w-line)) center / 100% 1px no-repeat,
+        repeating-linear-gradient(90deg, var(--w-muted) 0 1px, transparent 1px 25%) center / 100% 5px no-repeat,
+        linear-gradient(var(--w-muted), var(--w-muted)) right center / 1px 5px no-repeat;
+}
+#emotion-system-desire-page .es-wants-group.is-long .es-wants-urgency-rule { color: var(--w-ochre); }
+#emotion-system-desire-page .es-wants-urgency-rule::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: var(--urgency-position);
+    width: 5px;
+    height: 5px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: currentColor;
+}
 #emotion-system-floating-panel #emotion-system-desire-page .es-wants-score{border:0;border-radius:0;background:transparent}
 #emotion-system-desire-page .es-wants-score[data-metric="执着"]{--register-ink:#8980a9;--register-tip:#b9a8bd}
 #emotion-system-desire-page .es-wants-score[data-metric="基础迫切"]{--register-ink:#9a855e;--register-tip:#c9ad77}

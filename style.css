@@ -1,8 +1,8 @@
-@import url('./ui/emotion-page.css?v=0.6.8');
-@import url('./ui/desire-page.css');
+@import url('./ui/emotion-page.css?v=0.6.9');
+@import url('./ui/desire-page.css?v=0.6.9');
 @import url('./ui/secondary-pages.css');
 @import url('./ui/personality-page.css');
-@import url('./ui/relationship.css');
+@import url('./ui/relationship.css?v=0.6.9');
 @import url('./ui/tide-panel.css');
 @import url('./ui/tide-portrait.css');
 @import url('./ui/tide-bottle.css');
@@ -11,10 +11,10 @@
 @import url('./ui/tideline.css');
 @import url('./ui/worldbook-browser.css');
 @import url('./ui/manual-analysis.css');
-@import url('./ui/notebook-shell.css?v=0.6.8');
+@import url('./ui/notebook-shell.css?v=0.6.9');
 @import url('./ui/persona-notebook.css?v=0.6.7');
-@import url('./ui/folio-affect.css?v=0.6.7');
-@import url('./ui/folio-bonds-desires.css?v=0.6.7');
+@import url('./ui/folio-affect.css?v=0.6.9');
+@import url('./ui/folio-bonds-desires.css?v=0.6.9');
 @import url('./ui/folio-tools.css?v=0.6.7');
 
 /* Shared extension tokens and the small settings entry. */

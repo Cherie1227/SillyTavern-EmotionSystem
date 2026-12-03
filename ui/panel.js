@@ -182,6 +182,7 @@ export function createEmotionPanelController({
         }
         const panel = root();
         if (!panel || !panel.querySelector(`[data-emotion-page="${name}"]`)) return;
+        const changedTab = name !== currentTab;
         if (name !== currentTab) { bottle.close(false); manual.close(false); desirePage.closeSecret?.(); }
         manual.refresh();
         if (currentTab === 'characters' && name !== currentTab) rosterNavigation++;
@@ -197,6 +198,7 @@ export function createEmotionPanelController({
             page.hidden = page.dataset.emotionPage !== name;
         });
         notebook.showPage(panel, name);
+        if (changedTab && name === 'panel') panel.querySelector('.emotion-system-floating-body')?.scrollTo({ top: 0, behavior: 'instant' });
         if (name === 'personality') renderPersonality();
         else if (name === 'relationship') renderRelationship();
         else if (name === 'injection') showIoSection(ioSection);
@@ -347,7 +349,7 @@ export function createEmotionPanelController({
             meter('剩余精力', selected.energy, { tone: 'is-positive' }),
         );
 
-        if (currentTab === 'desire') desirePage.render(selected);
+        if (currentTab === 'desire') desirePage.render(selected, { state, chat: getHostContext()?.chat });
         renderEvents(selected.recentEvents);
     }
 
