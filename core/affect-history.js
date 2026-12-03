@@ -1,4 +1,5 @@
 import { applySplitAffect } from './selective-affect.js';
+import { mergeReanalyzedAffect } from './affect-reanalysis.js';
 import { clone, createCharacterState } from './state.js';
 import { hashString } from './prompt.js';
 import { applyAppraisal } from './update.js';
@@ -91,11 +92,12 @@ function replay(state, beforeId, persist) {
             for (const c of Object.values(characters)) c.trackingEnabled = ids.has(c.characterId);
         }
         if (row.moduleAppraisals) {
-            const result = applySplitAffect(characters, row);
+            const result = applySplitAffect(characters, row, events);
             characters = result.characters;
             events.push(...result.eventLog);
         } else if (row.appraisal.characters.length || row.appraisal.storyTimeAdvanceMinutes || row.appraisal.sceneTransition) {
-            const result = applyAppraisal({characters}, { ...row.appraisal, turnId: row.turnId }, row.options);
+            const result = applyAppraisal({characters}, { ...row.appraisal, turnId: row.turnId },
+                { ...row.options, evidenceEvents: events });
             characters = result.state.characters;
             events.push(...result.state.eventLog);
         }
@@ -146,7 +148,8 @@ export function replaceAffectModules(state, appraisal, modules) {
     const row = journal?.rows.at(-1);
     if (!row?.appraisal || row.turnId !== appraisal.turnId || row.pending || row.check)
         throw new Error('该楼缺少可独立替换的原判定，或其后已有其他判定。');
-    const {turnId, ...report} = appraisal;
+    const { turnId, ...incoming } = appraisal;
+    const report = mergeReanalyzedAffect(row.appraisal, row.moduleAppraisals, incoming, modules);
     if (modules.includes('emotion') && modules.includes('desire')) {
         row.appraisal = {...report, storyTimeAdvanceMinutes:row.appraisal.storyTimeAdvanceMinutes, sceneTransition:row.appraisal.sceneTransition};
         delete row.moduleAppraisals;

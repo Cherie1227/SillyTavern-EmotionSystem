@@ -122,7 +122,7 @@ export function createEmotionPanelController({
     let rosterNavigation = 0;
     const runtimeApiKeys = new Map();
     const personality = createPersonalityPage({
-        getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze,
+        getChatState, getRoster, getPersonalityPlayer, getHostContext, onPersonalityAnalyze,
         selectCharacter: selectNotebookCharacter,
     });
     const io = createIoPage(getIORecords,cancelIORequest);

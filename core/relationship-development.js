@@ -9,6 +9,12 @@ export function relationshipBounds(field) {
     return bipolar(field) ? [-100, 100] : [0, 100];
 }
 
+export function observedRelationshipValue(row, raw = false) {
+    if (!row || row.initialDefault) return null;
+    const reading = raw ? row.rawValue : row.value;
+    return Number.isFinite(reading) ? reading : null;
+}
+
 // Older host bindings named “signed” used −100 for maximum resentment.
 // A new positive host scale must be declared, even when the current reading is zero.
 export function bindingRelationshipScale(field, scale) {
@@ -79,6 +85,15 @@ export function relativeRelationship(row, cell, novelty) {
     return cell.value + row.direction * change;
 }
 
+function accumulateChangeWithoutBaseline(cell, row, daily, novelty) {
+    const [lo, hi] = relationshipBounds(cell.field);
+    const middle = (lo + hi) / 2;
+    const reference = { ...cell, value: middle + (cell.unanchoredChange ?? 0) };
+    const next = row.kind === 'relative' ? relativeRelationship(row,reference,novelty)
+        : estimatedRelationship(row,reference,daily,novelty);
+    cell.unanchoredChange = next - middle;
+}
+
 export function developRelationship(cell, row, history) {
     if (row.kind === 'absolute' || row.kind === 'external' || row.kind === 'author_delta') {
         let raw = row.value;
@@ -105,6 +120,7 @@ export function developRelationship(cell, row, history) {
         history.pending = [];
         cell.trend = 0;
         cell.direction = 0;
+        cell.unanchoredChange = null;
         cell.rangeMin = cell.rangeMax = null;
         // A qualitative reassessment in the same stage confirms the prior reading.
         if (row.kind === 'absolute' && row.estimated !== false && cell.value !== null
@@ -130,7 +146,10 @@ export function developRelationship(cell, row, history) {
             history.pending = [];
         }
         history.used = pieces.map(piece => piece.eventId);
-        if (cell.value === null) cell.direction = direction;
+        if (cell.value === null) {
+            cell.direction = direction;
+            for (const piece of pieces) accumulateChangeWithoutBaseline(cell,piece,true,1);
+        }
         else {
             const previous = cell.value;
             for (const piece of pieces) cell.value = estimatedRelationship(piece,cell,true,1);
@@ -147,7 +166,10 @@ export function developRelationship(cell, row, history) {
         if (!novelty) return;
         history.pending = [];
         cell.trend = 0;
-        if (cell.value === null) cell.direction = direction;
+        if (cell.value === null) {
+            cell.direction = direction;
+            accumulateChangeWithoutBaseline(cell,row,false,novelty);
+        }
         else {
             const previous = cell.value;
             cell.value = row.kind === 'relative' ? relativeRelationship(row,cell,novelty)
@@ -159,6 +181,29 @@ export function developRelationship(cell, row, history) {
         cell.rangeMin = cell.rangeMax = null;
         cell.rawValue = toSourceValue(cell.value,cell.scale);
     }
+}
+
+const pairStageHeading = /(?:双方关系|(?:两人|两性|人物)关系|关系|感情|情感|恋爱)(?:的|发展|进展|当前|所处|处于|第\s*)*[一二三四五六七八九十\d]*\s*(?:个|段)?\s*阶段/u;
+const pairStageName = /^(?:陌生(?:人)?|初识|熟悉|熟识|相识|同事|搭档|同盟|朋友|好友|挚友|暧昧|恋人|交往中|恋爱中|伴侣|家人|敌对|仇敌|疏远|分手|复合)$/u;
+const authorStateHeading = /(?:试探|玩法|任务|支线|副本|战斗|剧情|行为|情境)阶段|^\s*【?[^：:，。\n]{0,16}(?:试探值|任务进度|探索度|战斗值)\s*[:：]/u;
+
+export function relationshipStageKind(row, sourceText = '') {
+    const quote = String(row.quote || '').trim();
+    if (!quote) return 'author';
+    const name = String(row.value || row.label || '').trim();
+    if (!name || !quote.includes(name) && !quote.includes(String(row.label || name))) return 'author';
+    const index = sourceText.indexOf(quote);
+    const preceding = index > 0 ? sourceText.slice(0, index).split(/\r?\n/u).slice(-3)
+        .join('\n').split(/(?:任务进程|剧情进程|战斗阶段|玩法规则)\s*[:：]/u).at(-1) : '';
+    if (pairStageHeading.test(quote)) return 'relationship';
+    if (authorStateHeading.test([row.slot, row.key, row.label].join(' ')) || authorStateHeading.test(quote)) return 'author';
+    if (pairStageHeading.test(preceding)) return 'relationship';
+    if (/(?:当前|现在|目前)(?:双方|两人)的关系(?:确定|确立)?(?:为|是|属于)/u.test(quote)) return 'relationship';
+    if (pairStageName.test(name) && quote.includes(name)
+        && (pairStageHeading.test(row.slot || row.label || '') || /阶段\s*(?:规则|[一二三四五六七八九十\d]+)|(?:初始|当前|进入|变为|阶段为)\s*(?:为|是|[:：])?/u.test(quote))) {
+        return 'relationship';
+    }
+    return 'author';
 }
 
 // A stage is a label defined by the author for one relationship slot. Keep
@@ -176,9 +221,27 @@ export function resolveRelationshipStages(view, evaluate, context = { actorNames
         groups.get(key).push(def);
     }
     const identity = row => JSON.stringify([row.source,row.id,row.scope]);
-    const previous = new Map((view.stageState || []).map(row => [identity(row),row.active]));
+    const previous = new Map((view.stageState || []).map(row => [identity(row),row]));
     const state = [], derived = new Map(), resolved = new Set(), visiting = new Set(), cyclic = new Set();
-    const visible = () => [...stages.filter(row => !derived.has(slotKey(row.key || row.id,row.scope))), ...derived.values()];
+    const visible = () => [...stages.filter(row => {
+        const key = slotKey(row.key || row.id,row.scope);
+        return !derived.has(key) && (row.authority !== 'story'
+            || !groups.get(key)?.some(def => def.conditions.length || def.exitConditions.length));
+    }), ...derived.values()];
+    function conditionEvidence(def, inputs) {
+        const found = new Map();
+        for (const test of def.conditions) {
+            const group = test.kind === 'field' ? 'fields' : test.kind === 'stage' ? 'stages' : 'facts';
+            const matching = (inputs[group] || []).filter(row => row.quote && (row.scope || '') === (test.scope || '')
+                && [row.id,row.key,row.field,row.binding].includes(test.key)
+                && evaluate(test,{ ...inputs, [group]: [row] },context) === true);
+            if (matching.length !== 1) continue;
+            const row = matching[0];
+            const proof = { turnId: row.turnId || row.activeSinceTurnId || '', source: row.evidenceSource || row.source || '', quote: row.quote };
+            found.set(JSON.stringify(proof),proof);
+        }
+        return [...found.values()];
+    }
     function resolve(key, path) {
         if (resolved.has(key)) return;
         if (visiting.has(key)) {
@@ -208,20 +271,32 @@ export function resolveRelationshipStages(view, evaluate, context = { actorNames
         for (const def of rows) {
             const enter = def.conditions.length ? all(def.conditions) : false;
             const exit = def.exitConditions.length ? all(def.exitConditions) : false;
-            const wasActive = previous.get(identity(def)) ?? def.initialActive;
+            const was = previous.get(identity(def));
+            const wasActive = was?.active ?? def.initialActive;
             const active = !cyclic.has(key) && exit !== true && (enter === true || def.latched && wasActive);
-            state.push({ id:def.id, source:def.source, scope:def.scope, active });
+            const atEntry = active && (was?.active ? was : {
+                activeSinceTurnId: enter === true ? view.stageEvaluationTurnId || '' : '',
+                activeSinceEvidence: enter === true ? conditionEvidence(def,inputs) : [],
+            });
+            const status = { id:def.id, source:def.source, scope:def.scope, active,
+                ...(atEntry && { activeSinceTurnId: atEntry.activeSinceTurnId || '', activeSinceEvidence: atEntry.activeSinceEvidence || [] }) };
+            state.push(status);
             const certain = exit === false && active;
-            if (certain || exit === null && active || enter === null && !active && exit !== true) candidates.push({ def, certain });
+            if (certain || exit === null && active || enter === null && !active && exit !== true) candidates.push({ def, certain, status });
         }
         const overrides = new Set(candidates.filter(r => r.certain).map(r => r.def.overrides).filter(Boolean));
-        const possible = candidates.filter(r => !overrides.has(r.def.id));
+        const retained = candidates.filter(r => r.certain && !overrides.has(r.def.id));
+        const possible = candidates.filter(r => !overrides.has(r.def.id)
+            && (r.certain || !retained.some(current => r.def.overrides === current.def.id)));
         const confirmed = possible.find(r => r.certain);
         if (!confirmed || new Set(possible.map(r => r.def.value)).size !== 1) return;
         const def = confirmed.def;
         derived.set(key,{ id: def.slot, key: def.slot, label: def.slot, value: def.value, scope: def.scope,
-            definitionId: def.id, stageLabel: def.label, source: def.source, authority: 'card', quote: def.quote,
-            turnId: '', eventId: '', initiator: '', recipient: '', derived: true });
+            definitionId: def.id, stageLabel: def.label, stageKind: def.stageKind || relationshipStageKind(def),
+            source: def.source, authority: 'card', quote: def.quote,
+            ...(def.sourcePassage ? { sourcePassage: def.sourcePassage, sourceOffset: def.sourceOffset } : {}),
+            turnId: '', eventId: '', initiator: '', recipient: '', derived: true,
+            activeSinceTurnId: confirmed.status.activeSinceTurnId, activeSinceEvidence: confirmed.status.activeSinceEvidence });
     }
     for (const key of groups.keys()) resolve(key,[]);
     return { ...view, stages:visible(), stageState:state };

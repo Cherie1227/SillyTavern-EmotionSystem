@@ -30,13 +30,14 @@ export function buildJudgeInput({
     if (targetPosition < 0) throw new Error('找不到本轮需要判定的角色正文。');
 
     const contextSize = Math.max(0, Math.floor(Number(historyLength) || 12) - 1);
-    const firstContextPosition = Math.max(0, targetPosition - contextSize);
     const options = { preprocessRules };
     const target = toJudgeMessage(messages[targetPosition], options);
-    const contextMessages = messages.slice(firstContextPosition, targetPosition)
-        .map((entry) => toJudgeMessage(entry, options))
-        .filter(({ message }) => message.text)
-        .map(({ message }) => message);
+    const contextMessages = [];
+    for (let position = targetPosition - 1; position >= 0 && contextMessages.length < contextSize; position--) {
+        const { message } = toJudgeMessage(messages[position], options);
+        if (message.text) contextMessages.push(message);
+    }
+    contextMessages.reverse();
 
     return {
         targetMessage: target.message,

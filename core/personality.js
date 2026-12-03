@@ -1,6 +1,7 @@
 import { PERSONALITY_DOMAINS, PERSONALITY_FACETS, getPersonalityFacet } from './personality-catalog.js';
 import { developPersonality, noteStatuses } from './personality-development.js';
 import { createPersonalityEvidenceGate } from './evidence.js';
+import { cardEvidenceContext, cardEvidenceKey, reconcileFloorEventIds, sameCardEvidence, sameFloorEvidence, supersededCardEvidence } from './card-evidence.js';
 import { collectHabitRecords, habitDetails, habitIdentity, legacyHabitNote } from './habits.js';
 
 export { PERSONALITY_DOMAINS, PERSONALITY_FACETS } from './personality-catalog.js';
@@ -57,7 +58,8 @@ function readBaseline(row) {
     const level = [-2, -1, 0, 1, 2].includes(row.level) ? row.level : null;
     const direction = level === null ? ([-1, 1].includes(row.direction) ? row.direction : null) : Math.sign(level);
     if (direction === null) return null;
-    return { ...scope, level, direction, quote, source: text(row.source) };
+    return { ...scope, level, direction, quote, source: text(row.source),
+        ...(row.sourceContext ? { sourceContext: text(row.sourceContext) } : {}) };
 }
 
 function readObservation(row) {
@@ -93,6 +95,7 @@ function readNote(row) {
     return { ...context, type: row.type, meaning: text(row.meaning), noteKey: text(row.noteKey) || text(row.meaning),
         ...(row.type === 'habit' ? { ...habitDetails(row), legacyHabit: row.legacyHabit === true || (!turnId && !Object.hasOwn(row, 'habitState')) } : {}),
         quote: text(row.quote), source: text(row.source), trigger: text(row.trigger), exception: text(row.exception),
+        ...(!turnId && row.sourceContext ? { sourceContext: text(row.sourceContext) } : {}),
         reactions: Array.isArray(row.reactions) ? row.reactions.map(text).filter(Boolean) : [],
         stability: ['general','core','local'].includes(row.stability) && text(row.stabilityQuote) ? row.stability : 'unknown',
         stabilityQuote: text(row.stabilityQuote), turnId, kind: text(row.kind), eventId: text(row.eventId),
@@ -217,6 +220,9 @@ export function applyPersonality(previous, report = {}, source = {}) {
     const groundedCard = row => {
         const original = originalField(row, source);
         if (typeof original !== 'string' || !original.includes(row.quote) || !acceptAudience(row, source, false)) return false;
+        const context = cardEvidenceContext(original, row.quote);
+        if (supersededCardEvidence(context)) return false;
+        row.sourceContext = cardEvidenceKey(context);
         checkStability(row, original);
         if (row.type === 'habit') groundHabit(row, original, false);
         return true;
@@ -226,32 +232,37 @@ export function applyPersonality(previous, report = {}, source = {}) {
         const incomingSources = source.sourceVersions || {};
         const versioned = Object.keys(model.sourceVersions).length > 0;
         const sameVersion = versioned && JSON.stringify(model.sourceVersions) === JSON.stringify(incomingSources);
+        const sameCard = Boolean(model.cardKey && model.cardKey === text(source.cardKey));
+        const sameField = field => Object.hasOwn(model.sourceVersions, field) && model.sourceVersions[field] === incomingSources[field];
         const legacySwitch = !versioned && model.cardKey && priorPlayer && priorPlayer !== model.playerKey;
-        const stillGrounded = row => originalField(row, source)?.includes(row.quote);
-        // Private re-extraction cannot replace another viewer's saved evidence.
-        // On card edits only shared rows from unchanged fields remain authoritative.
-        const reusable = row => row.audience === 'shared'
-            ? (legacySwitch && stillGrounded(row)) || (versioned && model.sourceVersions[row.source] && model.sourceVersions[row.source] === incomingSources[row.source])
-            : row.audienceKey !== model.playerKey && stillGrounded(row);
-        const keepBases = model.baselines.filter(reusable);
-        const keepNotes = model.notes.filter(row => row.turnId || reusable(row));
-        const slot = row => JSON.stringify([row.facet, recordKey(row)]);
-        const noteSlot = row => row.type === 'habit' ? habitIdentity(row) : JSON.stringify([row.type, row.noteKey, recordKey(row)]);
-        const sharedBaseSlots = new Set(keepBases.filter(row => row.audience === 'shared').map(slot));
-        const sharedNoteSlots = new Set(keepNotes.filter(row => !row.turnId && row.audience === 'shared').map(noteSlot));
-        const accept = (row, slots, key) => row.audience !== 'shared'
-            || (!sameVersion && !(legacySwitch && slots.has(key(row))) &&
-                !(versioned && Object.hasOwn(model.sourceVersions, row.source) && model.sourceVersions[row.source] === incomingSources[row.source]));
-        const incoming = rows(report.baselines, readBaseline).filter(groundedCard).map(keyAudience)
-            .filter(row => accept(row, sharedBaseSlots, slot));
-        if (upgrade) {
-            const populated = new Set([...keepBases, ...incoming].map(slot));
-            keepBases.push(...model.baselines.filter(row => !populated.has(slot(row)) && groundedCard(row)));
-        }
-        model.baselines = [...keepBases, ...incoming];
+        const retainCard = row => {
+            if (row.turnId) return row;
+            const original = originalField(row, source);
+            const sameSource = sameField(row.source) || upgrade || sameCard;
+            if (!sameCardEvidence(original, row.quote, row.sourceContext, sameSource)) return null;
+            const context = cardEvidenceContext(original, row.quote);
+            return { ...row, sourceContext: cardEvidenceKey(context) };
+        };
+        const keepBases = model.baselines.map(retainCard).filter(Boolean);
+        const keepNotes = model.notes.map(retainCard).filter(Boolean);
+        const slot = row => JSON.stringify([row.facet, recordKey(row), row.mode, row.source]);
+        const noteSlot = row => JSON.stringify([row.type, row.type === 'habit' ? habitIdentity(row) : row.noteKey,
+            recordKey(row), row.source]);
+        const baseSlots = new Set(keepBases.map(slot));
+        const noteSlots = new Set(keepNotes.filter(row => !row.turnId).map(noteSlot));
+        // An unchanged source can still contain evidence omitted by the first extraction.
+        const accept = (row, slots, key) => !slots.has(key(row))
+            || !(row.audience === 'shared' || source.fillBaselineGaps)
+            || !(sameVersion || sameCard || sameField(row.source) || legacySwitch);
+        const incomingBases = rows(report.baselines, readBaseline).filter(groundedCard).map(keyAudience)
+            .filter(row => accept(row, baseSlots, slot));
+        const updatedBases = new Set(incomingBases.map(slot));
+        model.baselines = [...keepBases.filter(row => !updatedBases.has(slot(row))), ...incomingBases];
         const incomingNotes = Array.isArray(report.notes) ? report.notes.map(row => ({ ...row, turnId: '' })) : [];
-        model.notes = keepNotes.concat(rows(incomingNotes, readNote).filter(groundedCard).map(keyAudience)
-            .filter(row => accept(row, sharedNoteSlots, noteSlot)));
+        const nextNotes = rows(incomingNotes, readNote).filter(groundedCard).map(keyAudience)
+            .filter(row => accept(row, noteSlots, noteSlot));
+        const updatedNotes = new Set(nextNotes.map(noteSlot));
+        model.notes = [...keepNotes.filter(row => row.turnId || !updatedNotes.has(noteSlot(row))), ...nextNotes];
         model.cardKey = text(source.cardKey);
         model.cardViews = [...new Set([...(sameVersion ? model.cardViews : []), model.cardKey].filter(Boolean))];
         model.sourceVersions = incomingSources;
@@ -260,18 +271,39 @@ export function applyPersonality(previous, report = {}, source = {}) {
     if (!body || !Array.isArray(report?.observations)) return model;
     const isCurrent = createPersonalityEvidenceGate({ targetText: body,
         backgroundTexts: source.backgroundTexts || [], reservedEvidenceIds: source.reservedEvidenceIds || [] });
-    const evidenceKey = row => JSON.stringify([row.facet, recordKey(row), row.eventId]);
+    const observationSlot = row => JSON.stringify([row.facet, recordKey(row), row.mode]);
+    const noteSlot = row => JSON.stringify([row.type, row.type === 'habit' ? habitIdentity(row) : row.noteKey, recordKey(row)]);
+    const supports = row => row && body.includes(row.quote) && acceptAudience(row, source, true)
+        && (!row.current || isCurrent(row));
+    let accepted = report.observations.map(raw => readObservation({ ...raw, turnId: source.turnId, ...evidenceTime(raw, source) }))
+        .filter(supports).map(keyAudience);
+    let acceptedNotes = (Array.isArray(report.notes) ? report.notes : [])
+        .map(raw => readNote({ ...raw, turnId: source.turnId, source: 'story', ...evidenceTime(raw, source) }))
+        .filter(row => row?.current && supports(row)).map(keyAudience);
+    const slotForRow = row => row.facet ? 'observation:' + observationSlot(row) : 'note:' + noteSlot(row);
+    const proofOrderKey = row => JSON.stringify([row.turnId, slotForRow(row), row.quote, row.currentQuote || row.quote]);
+    let originalOrder;
+    if (source.replaceObservation) {
+        const isSelectedFloor = row => row.turnId === source.turnId
+            && (row.audience === 'shared' || !row.audienceKey || row.audienceKey === source.playerKey);
+        const previous = [...model.observations, ...model.notes];
+        originalOrder = new Map(previous.map((row, index) => [proofOrderKey(row), index]));
+        const merged = reconcileFloorEventIds(previous.filter(isSelectedFloor), [...accepted, ...acceptedNotes], slotForRow);
+        acceptedNotes = merged.slice(accepted.length);
+        accepted = merged.slice(0, accepted.length);
+        const retain = (row, updates, slot) => !isSelectedFloor(row)
+            || (supports(row) && !updates.some(next => slot(row) === slot(next) && sameFloorEvidence(row, next)));
+        model.observations = model.observations.filter(row => retain(row, accepted, observationSlot));
+        model.notes = model.notes.filter(row => retain(row, acceptedNotes, noteSlot));
+    }
+    const evidenceKey = row => JSON.stringify([observationSlot(row), row.eventId]);
     const seen = new Map();
     for (const row of model.observations) {
         const key = evidenceKey(row);
         if (!seen.has(key)) seen.set(key, new Set());
         seen.get(key).add(row.diagnostic ? row.direction : 0);
     }
-    for (const raw of report.observations) {
-        const row = readObservation({ ...raw, turnId: source.turnId, ...evidenceTime(raw, source) });
-        if (!row || !body.includes(row.quote) || !acceptAudience(row, source, true)) continue;
-        if (row.current && !isCurrent({ ...raw, currentQuote: row.currentQuote, sourceType: row.sourceType })) continue;
-        row.audienceKey = keyAudience(row).audienceKey;
+    for (const row of accepted) {
         const key = evidenceKey(row);
         const signs = seen.get(key);
         const sign = row.diagnostic ? row.direction : 0;
@@ -287,15 +319,17 @@ export function applyPersonality(previous, report = {}, source = {}) {
         ? JSON.stringify([row.type, habitIdentity(row), row.eventId, row.habitState, row.habitTriggerStatus])
         : JSON.stringify([row.type, row.noteKey, recordKey(row), row.eventId]);
     const seenNotes = new Set(model.notes.filter(row => row.turnId).map(noteId));
-    for (const raw of Array.isArray(report.notes) ? report.notes : []) {
-        const row = readNote({ ...raw, turnId: source.turnId, source: 'story', ...evidenceTime(raw, source) });
-        if (!row || !body.includes(row.quote) || !acceptAudience(row, source, true)
-            || !isCurrent({ ...raw, currentQuote: row.currentQuote, sourceType: row.sourceType })) continue;
-        row.audienceKey = keyAudience(row).audienceKey;
+    for (const row of acceptedNotes) {
         if (row.type === 'habit') groundHabit(row, body, true);
         if (seenNotes.has(noteId(row))) continue;
         seenNotes.add(noteId(row));
         model.notes.push(checkStability(row, body));
+    }
+    if (originalOrder) {
+        const position = row => originalOrder.get(proofOrderKey(row)) ?? Number.MAX_SAFE_INTEGER;
+        const earlier = (left, right) => position(left) - position(right);
+        model.observations.sort(earlier);
+        model.notes.sort(earlier);
     }
     return model;
 }

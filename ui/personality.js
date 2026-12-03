@@ -1,5 +1,12 @@
 import { createPersonaIndex, bindPersonaDialog } from './persona-index.js';
+import { findLast, findLastIndex } from '../core/array-search.js';
+import { COMMITMENT_LABELS } from '../core/commitments.js';
+import { partitionCurrentHabits } from '../core/habits.js';
 import { getHabitRecords, getPersonalityView } from '../core/personality.js';
+import { createTurnId } from '../core/prompt.js';
+import { getRelationshipView } from '../core/relationship.js';
+import { currentRelationshipSources } from '../core/relationship-context.js';
+import { currentRelationshipView } from '../core/relationship-decision.js';
 import { byId, make } from './elements.js';
 
 const el = (name) => byId('emotion-system-personality-' + name);
@@ -218,6 +225,7 @@ function habitDetails(habit, open, player) {
     if (habitStatuses[habit.status] && location.textContent !== habitStatuses[habit.status]) {
         location.append(document.createTextNode(' · ' + habitStatuses[habit.status]));
     }
+    if (habit.stageInactive) location.append(document.createTextNode(' · 当前阶段不适用'));
     const action = make('small','es-habit-action');
     action.append(make('span', 'es-fold-closed', '展开便签'), make('span', 'es-fold-open', '收起便签'));
     title.append(location, make('strong', '', habit.meaning || habit.reactions?.join('、') || '习惯记录'), action);
@@ -267,20 +275,13 @@ function habitDetails(habit, open, player) {
     return item;
 }
 
-function renderHabits(personality, player, sameSelection, scope, setScope) {
+function renderHabits(personality, player, relationship, sameSelection, scope, setScope) {
     const list = el('habits-list');
     if (!list) return;
     const rows = getHabitRecords(personality, player?.key || '', [player?.name, ...(player?.aliases || [])]);
     const open = new Set(sameSelection ? [...list.querySelectorAll('[data-habit-id][open]')].map(item => item.dataset.habitId) : []);
     const showPast = sameSelection && list.querySelector('.es-persona-habit-history')?.open;
-    const personal = [], directed = [], history = [];
-    for (const row of rows) {
-        if (row.audience === 'user' && (!player?.key || (row.audienceKey && row.audienceKey !== player.key))) continue;
-        if (row.status !== 'established') history.push(row);
-        else if (row.audience === 'shared') personal.push(row);
-        else if (row.audience === 'user') directed.push(row);
-        else history.push(row);
-    }
+    const { personal, directed, history } = partitionCurrentHabits(rows, player?.key, relationship);
     const scopes = make('nav','es-note-tabs es-habit-scopes');
     scopes.setAttribute('aria-label', '习惯归属');
     const personalLabel = '对' + (player?.name || '你');
@@ -308,6 +309,21 @@ function renderHabits(personality, player, sameSelection, scope, setScope) {
         nodes.push(box);
     }
     list.replaceChildren(...nodes);
+}
+
+function pairView(state, saved, character, player, host) {
+    if (!player?.key || !saved?.relationship) return getRelationshipView(null, player?.key);
+    const chat = host?.chat || [];
+    const floor = findLastIndex(chat, message => message && !message.is_user && !message.is_system && String(message.mes || '').trim());
+    const turnId = floor >= 0 ? createTurnId(floor, chat[floor]) : '';
+    const view = getRelationshipView(saved.relationship, player.key, { currentTurnId: turnId });
+    if (!host) return view;
+    const source = currentRelationshipSources(host, state, character, player.key, { turnId });
+    const latestEnd = findLast(state.relationshipSourceSnapshots || [], frame => frame.playerKey === player.key
+        && frame.end.some(row => row.actor === character.characterId));
+    const names = { characterName: character.characterName, playerName: player.name, playerAliases: player.aliases };
+    return currentRelationshipView(view, source, character.characterId, player.key,
+        latestEnd?.end.find(row => row.actor === character.characterId) || null, names);
 }
 
 // A motivation event can identify a sourced clue about a goal directed at this
@@ -345,17 +361,62 @@ function commitmentClues(state, characterId, player) {
     return [...clues.values()];
 }
 
-function renderCommitments(state, characterId, player, sameSelection) {
+const commitmentEventLabels = {
+    undertake: '立约', acknowledge: '知情', condition_met: '条件成立', progress: '进展',
+    fulfill: '结果', expire: '期限已过', breach: '失约依据', release: '解除依据',
+};
+
+function commitmentBook(commitment, names, open) {
+    const book = make('details', 'es-pledge-book');
+    book.dataset.commitmentId = commitment.id;
+    book.dataset.status = commitment.status;
+    book.open = open.has(commitment.id);
+    const title = make('summary');
+    title.append(make('small', '', `${names[commitment.promisor]} 向 ${names[commitment.recipient]} 承诺`),
+        make('strong', '', commitment.action), make('small', '', COMMITMENT_LABELS[commitment.status]));
+    book.append(title);
+    const page = make('div', 'es-pledge-page');
+    const details = [
+        ['接收方知情', commitment.acknowledged ? '有原文依据' : '尚未确认'], ['生效条件', commitment.condition],
+        ['约定期限', commitment.due], ['约定地点', commitment.place], ['履行标准', commitment.criterion],
+        ['目前记录', commitment.result],
+    ];
+    for (const [label, value] of details) if (value) page.append(make('p', '', `${label} · ${value}`));
+    for (const event of [...commitment.events].reverse()) {
+        const evidence = make('div', 'es-pledge-record');
+        const floor = floorName(event.turnId);
+        evidence.append(make('small', '', [commitmentEventLabels[event.kind], floor ? `第 ${floor.slice(1)} 楼` : ''].filter(Boolean).join(' · ')),
+            make('blockquote', '', event.quote));
+        if (event.currentQuote && event.currentQuote !== event.quote && !event.quote.includes(event.currentQuote)) {
+            evidence.append(make('blockquote', '', event.currentQuote));
+        }
+        page.append(evidence);
+    }
+    book.append(page);
+    return book;
+}
+
+function renderCommitments(state, character, player, commitments, sameSelection) {
     const list = el('commitments-list');
     if (!list) return;
-    const clues = commitmentClues(state, characterId, player);
-    if (!clues.length) {
+    const clues = commitmentClues(state, character.characterId, player);
+    if (!commitments.length && !clues.length) {
         list.replaceChildren(make('p', 'es-record-empty', '暂无可核对的承诺记录。'),
             make('p', 'es-record-explanation', '有承诺原句时可在这里按楼层查阅。'));
         return;
     }
     const previous = new Map(sameSelection ? [...list.querySelectorAll('[data-pledge-goal]')].map(book =>
         [book.dataset.pledgeGoal, { open: book.open, turn: book.querySelector('[aria-pressed="true"]')?.dataset.pledgeTurn }]) : []);
+    const previousOpen = new Set(sameSelection ? [...list.querySelectorAll('[data-commitment-id][open]')]
+        .map(book => book.dataset.commitmentId) : []);
+    const showPast = Boolean(sameSelection && list.querySelector('.es-pledge-history')?.open);
+    const names = { actor: character.characterName, user: player?.name || '当前人设' };
+    const active = [], finished = [];
+    for (const commitment of commitments) {
+        const node = commitmentBook(commitment, names, previousOpen);
+        if (['fulfilled', 'broken', 'released'].includes(commitment.status)) finished.push(node);
+        else active.push(node);
+    }
     const goals = new Map();
     for (const clue of clues) {
         if (!goals.has(clue.goalId)) goals.set(clue.goalId, []);
@@ -397,7 +458,14 @@ function renderCommitments(state, characterId, player, sameSelection) {
         book.append(head, nav, page);
         books.push(book);
     }
-    list.replaceChildren(...books, make('p','es-record-explanation','按关联目标整理正文原句。履行状态尚未记录。'));
+    list.replaceChildren(...active);
+    if (finished.length || books.length) {
+        const history = make('details', 'es-pledge-history');
+        history.open = showPast;
+        history.append(make('summary', '', '已结束的承诺与旧线索'), ...finished);
+        if (books.length) history.append(make('p', 'es-record-explanation', '旧目标线索保留当楼原句。'), ...books);
+        list.append(history);
+    }
 }
 
 function chartRow(domain, selected, choose, otherValue, otherLabel, comparisonHint) {
@@ -437,7 +505,7 @@ function chartRow(domain, selected, choose, otherValue, otherLabel, comparisonHi
     return row;
 }
 
-export function createPersonalityPage({ getChatState, getRoster, getPersonalityPlayer, onPersonalityAnalyze, selectCharacter }) {
+export function createPersonalityPage({ getChatState, getRoster, getPersonalityPlayer, getHostContext, onPersonalityAnalyze, selectCharacter }) {
     let index;
     let trace;
     let sheet = 'traits';
@@ -499,8 +567,9 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
             index?.reset();
             if (trace?.open) trace.close();
         }
-        renderHabits(model, player, sameRecords, habitScope, scope => { habitScope = scope; render(); });
-        renderCommitments(state, selectedId, player, sameRecords);
+        const relationship = pairView(state, saved, character, player, getHostContext?.());
+        renderHabits(model, player, relationship, sameRecords, habitScope, scope => { habitScope = scope; render(); });
+        renderCommitments(state, character, player, relationship.commitments, sameRecords);
         selectedPlayerKey = player?.key || '';
         const changedPlayer = Boolean(model && player?.key && model.playerKey !== player.key);
         const visibleModel = changedPlayer ? { ...model, playerKey: player.key } : model;

@@ -119,7 +119,7 @@
 #emotion-system-floating-panel.fn-notebook #es-notebook-character:focus-visible { outline:2px solid var(--es-accent); }
 #emotion-system-floating-panel.fn-notebook #es-notebook-character:disabled { opacity:1; }
 #emotion-system-floating-panel.fn-notebook .fn-identity strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#es-notebook-portrait {width:23px;height:23px;object-fit:cover;border-radius:50%;filter:grayscale(1)}
+#es-notebook-portrait {width:23px;height:23px;object-fit:cover;border-radius:50%}
 #es-notebook-floor {margin-inline-start:auto;color:var(--es-muted);white-space:nowrap;font:.85em var(--fn-mono)}
 #emotion-system-floating-panel.fn-notebook .emotion-system-floating-body {position:relative;min-height:0;min-width:0}
 #emotion-system-floating-panel.fn-notebook .fn-index {
@@ -251,7 +251,7 @@
     mix-blend-mode: multiply;
     transform: rotate(var(--fn-tilt));
 }
-#emotion-system-floating-panel.fn-notebook:not([data-tide-light]) :is(.fn-plate img,.fn-chapter img) {
+#emotion-system-floating-panel.fn-notebook:not([data-tide-light]) :is(.fn-plate img,.fn-chapter img,.es-rel-action-art) {
     filter: invert(1) grayscale(1) brightness(.92);
     mix-blend-mode: screen;
 }
@@ -321,8 +321,89 @@
 #emotion-system-floating-panel.fn-notebook :is(.emotion-system-card,.emotion-system-event,.emotion-system-roster-row,.es-aff-section,.es-wants-section,.es-settings-disclosure) {border:1px solid var(--es-line);border-radius:2px;background:var(--es-panel);box-shadow:none}
 #emotion-system-floating-panel.fn-notebook .emotion-system-page {padding-inline:var(--es-gutter);scrollbar-color:var(--es-border) transparent}
 #emotion-system-floating-panel.fn-notebook :is(.emotion-system-page-head h3,.emotion-system-card h4,.emotion-system-section-title,.es-rule-title) {font-family:var(--fn-serif);color:var(--es-heading)}
-#emotion-system-floating-panel.fn-notebook :is(select,textarea,input:not([type=checkbox]):not([type=range]):not([type=radio]),.menu_button,.es-bottle-sheet,#es-manual-analysis) {border-color:var(--es-border);color:var(--es-text);border-radius:2px;background:var(--es-panel);text-shadow:none;box-shadow:none}
-#emotion-system-floating-panel.fn-notebook .menu_button {padding:.38em .6em;line-height:1.4}
+#emotion-system-floating-panel.fn-notebook :is(select,textarea,input:not([type=checkbox]):not([type=range]):not([type=radio]),.es-bottle-sheet,#es-manual-analysis) {border-color:var(--es-border);color:var(--es-text);border-radius:2px;background:var(--es-panel);text-shadow:none;box-shadow:none}
+
+#emotion-system-floating-panel.fn-notebook button.menu_button {
+    --fn-text-face: var(--fn-sans);
+    --fn-text-size: var(--fn-control);
+    --fn-action-ink: var(--es-text);
+    appearance: none;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    inline-size: fit-content;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    min-block-size: max(44px, 2.65em);
+    margin: 0;
+    padding: .42em .76em .52em;
+    color: var(--fn-action-ink);
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    text-shadow: none;
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+    text-decoration: none;
+    text-decoration-thickness: 1px;
+    text-underline-offset: .25em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button:is(.is-primary, .es-rel-primary) {
+    --fn-action-ink: var(--es-accent);
+    background: transparent;
+    border: 0;
+    color: var(--fn-action-ink);
+    font-weight: 600;
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button:is(.is-primary, .es-rel-primary):not(:disabled)::after {
+    content: '';
+    position: absolute;
+    inset-inline-start: .76em;
+    inset-block-end: .45em;
+    inline-size: 1.05em;
+    border-block-end: 1px solid var(--es-accent);
+    pointer-events: none;
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button.danger_button {
+    --fn-action-ink: color-mix(in srgb, var(--es-danger) 76%, var(--es-text));
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button:not(.is-primary, .es-rel-primary, :disabled):is(:hover, :focus-visible) {
+    text-decoration-line: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 56%, transparent);
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button:not(:disabled):active {
+    color: color-mix(in srgb, var(--fn-action-ink) 72%, var(--es-muted));
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button:focus-visible {
+    outline: 2px solid var(--es-accent);
+    outline-offset: 2px;
+}
+#emotion-system-floating-panel.fn-notebook button.menu_button:disabled {
+    color: var(--es-muted);
+    opacity: .52;
+    cursor: not-allowed;
+}
+@media (prefers-reduced-motion: no-preference) {
+    #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) button.menu_button:not(:disabled) {
+        transition: color 120ms ease-out;
+    }
+    #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) button.menu_button:is(.is-primary, .es-rel-primary):not(:disabled)::after {
+        transition: inline-size 120ms ease-out, transform 120ms ease-out;
+    }
+    #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) button.menu_button:is(.is-primary, .es-rel-primary):not(:disabled):is(:hover, :focus-visible)::after {
+        inline-size: 1.45em;
+    }
+    #emotion-system-floating-panel.fn-notebook:not([data-tide-still]) button.menu_button:is(.is-primary, .es-rel-primary):not(:disabled):active::after {
+        transform: translateY(1px);
+    }
+}
 #emotion-system-floating-panel.fn-notebook .es-bottle-sheet {border-radius:2px}
 #emotion-system-floating-panel.fn-notebook :focus-visible {outline:2px solid var(--es-accent);outline-offset:1px}
 #emotion-system-floating-panel.fn-notebook [hidden] {display:none!important}

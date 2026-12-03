@@ -288,6 +288,11 @@ async function setSourceConfig(characterId, config) {
 function participantHost(current) {
     return {
         getState: getChatState, getPlayer: getPersonalityPlayer, chat: () => liveContext().chat || [],
+        directCharacterId: () => {
+            const host = liveContext();
+            const card = host.groupId == null && host.characterId != null ? host.characters?.[host.characterId] : null;
+            return card?.avatar || card?.name || '';
+        },
         getEntry: (id) => getRoster().characters.find((entry) => entry.characterId === id),
         input: personalityInput,
         historyText: message => filterJudgeText(message.mes, { preprocessRules: getSettings().judgePreprocessRules }).text,
@@ -302,6 +307,33 @@ function participantHost(current) {
             const entry = getRoster(state).characters.find(row => row.characterId === id);
             return entry ? currentRelationshipSources(liveContext(), state, entry, player.key) : {};
         },
+        async readRelationshipWorldSources(keys) {
+            const prefs = getChatState().worldbookPreferences, live = liveContext();
+            const byBook = new Map();
+            for (const key of keys) {
+                let pair;
+                try { pair = JSON.parse(key.slice('world:'.length)); } catch { continue; }
+                if (!Array.isArray(pair) || pair.length !== 2 || pair.some(value => typeof value !== 'string' || !value)) continue;
+                const [book, uid] = pair;
+                if ('world:' + worldEntryId(book, uid) !== key) continue;
+                if (!byBook.has(book)) byBook.set(book, []);
+                byBook.get(book).push([key, uid]);
+            }
+            const checked = await Promise.all([...byBook].map(async ([book, entries]) => {
+                if (prefs.mode === 'manual' && !prefs.books.includes(book)) return entries.map(([key]) => [key, null]);
+                let data;
+                try { data = await loadHostBook(live, book); } catch { return []; }
+                if (!data?.entries || typeof data.entries !== 'object') return [];
+                const rows = new Map(Object.entries(data.entries).filter(([, row]) => row && typeof row === 'object')
+                    .map(([id, row]) => [String(row.uid ?? row.id ?? id), row]));
+                return entries.map(([key, uid]) => {
+                    const row = rows.get(uid);
+                    const text = typeof row?.content === 'string' && !row.disable && !row.disabled ? row.content.trim() : '';
+                    return [key, text || null];
+                });
+            }));
+            return Object.fromEntries(checked.flat());
+        },
         request: (messages, schema, metadata) => requestAppraisal(messages, getSettings(), schema, metadata),
         save: async (state) => {
             await saveChatState(state);
@@ -310,12 +342,12 @@ function participantHost(current) {
     };
 }
 
-function runPersonality(characterId, current) {
-    return runPersonalityAnalysis(characterId, participantHost(current), current);
+function runPersonality(characterId, current, options) {
+    return runPersonalityAnalysis(characterId, participantHost(current), current, options);
 }
 
-function runRelationship(characterId, current) {
-    return runRelationshipAnalysis(characterId, participantHost(current), current);
+function runRelationship(characterId, current, options) {
+    return runRelationshipAnalysis(characterId, participantHost(current), current, options);
 }
 
 function analyzeRelationship(characterId) {
@@ -324,7 +356,7 @@ function analyzeRelationship(characterId) {
     const current = () => owner === chatIdentity() && originSession === session && getPersonalityPlayer().key === playerKey;
     const run = async () => {
         if (!current()) return;
-        const result = await runRelationship(characterId, current);
+        const result = await runRelationship(characterId, current, { refreshBaseline: true });
         if (current()) refreshInjection();
         return result;
     };
@@ -332,11 +364,11 @@ function analyzeRelationship(characterId) {
     return analysisQueue;
 }
 
-function analyzePersonality(characterId) {
+function analyzePersonality(characterId, { refreshBaseline = true } = {}) {
     const origin = chatIdentity();
     const originSession = session, player = getPersonalityPlayer().key;
     const current = () => originSession === session && origin === chatIdentity() && player === getPersonalityPlayer().key;
-    const run = () => current() ? runPersonality(characterId, current) : { baseline: false, observed: false };
+    const run = () => current() ? runPersonality(characterId, current, { refreshBaseline }) : { baseline: false, observed: false };
     analysisQueue = analysisQueue.then(run, run);
     return analysisQueue;
 }
@@ -393,7 +425,7 @@ function buildInitialPersonalities() {
     const active = new Set(candidates.map((entry) => entry.characterId));
     for (const entry of getRoster().characters) {
         if (!active.has(entry.characterId) || entry.trackingEnabled === false || entry.characterKind === 'user') continue;
-        if (personalityFields(entry)) void analyzePersonality(entry.characterId).catch(error => {
+        if (personalityFields(entry)) void analyzePersonality(entry.characterId, { refreshBaseline: false }).catch(error => {
             console.warn('[EmotionSystem] Personality build:', error.message);
         });
         if (getSettings().relationshipAutoAnalysis) void analyzeRelationship(entry.characterId).catch(error => {
@@ -603,10 +635,13 @@ function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
     const chat = context.chat || [];
     const recent = [];
     let index = -1;
+    let relationshipSceneTurnId = '';
     for (let i = chat.length - 1; i >= 0 && (index < 0 || recent.length < 2); i--) {
         const message = chat[i];
         if (!message || message.is_system || !String(message.mes || '').trim()) continue;
-        if (sourceOptions.excludedTurnId && createTurnId(i,message) === sourceOptions.excludedTurnId) continue;
+        const turnId = createTurnId(i, message);
+        if (sourceOptions.excludedTurnId === turnId) continue;
+        if (!relationshipSceneTurnId) relationshipSceneTurnId = turnId;
         if (index < 0 && !message.is_user) index = i;
         if (recent.length < 2) recent.push(message);
     }
@@ -626,7 +661,7 @@ function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
             const frame = findLast(rawState.relationshipSourceSnapshots, row => row.playerKey === player.key && row.end.some(src => src.actor === id));
             return frame?.end.find(src => src.actor === id) || null;
         },
-        latestNarrativeTurnId,
+        latestNarrativeTurnId, relationshipSceneTurnId,
         maxCharacters: settings.maxInjectedCharacters,
         currentSpeakerNames: recent.filter(m => m.is_user ? messageBelongsToPlayer(m,player) : messageSpeakerId(m,known)).map(m => m.name).filter(Boolean),
         nextSpeakerId, groupGeneration: context.groupId != null && Boolean(nextSpeakerId), playerPresent,
@@ -1105,6 +1140,7 @@ async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame
                 createdAt,
                 targetMessage: clone(judgeInput.targetMessage),
                 filterReport: clone(judgeInput.filterReport),
+                evidenceDiagnostics: clone(appraisal.evidenceDiagnostics || []),
                 contextMessages: judgeInput.contextMessages.map((entry) => ({
                     messageIndex: entry.messageIndex,
                     name: entry.name,
@@ -1129,8 +1165,10 @@ async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame
         if (!current()) return;
         refreshInjection();
         const count = result.appliedCharacterIds?.length || 0;
-        setStatus(`判定完成：${count} 名角色进入结算，${result.changedCharacterIds.length} 名角色状态变化。`);
-        if (manual) notify('最新正文判定完成。', 'success');
+        const rejected = appraisal.evidenceDiagnostics?.length || 0;
+        const evidenceStatus = rejected ? `另有 ${rejected} 项未通过证据核对，可在测试日志查看原因。` : '';
+        setStatus(`判定完成：${count} 名角色进入结算，${result.changedCharacterIds.length} 名角色状态变化。${evidenceStatus}`);
+        if (manual) notify('最新正文判定完成。' + evidenceStatus, rejected ? 'warning' : 'success');
         await analyzePersonalities(personalityIds, current);
         await analyzeRelationships(relationIds, current, turnId);
     } catch (error) {

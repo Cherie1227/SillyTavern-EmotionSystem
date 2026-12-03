@@ -101,7 +101,8 @@ function combine(emotion, desire, options) {
         || all.filter(actor => actor.characterKind === 'npc' && !allowed.has(actor.characterId)).length > options.maxNewNpcs) {
         throw new Error('情绪和欲望合并后的角色人数超过本楼设定上限，本楼尚未结算。');
     }
-    return verifyAppraisalEvidence({ ...emotion, characters: all }, options);
+    return verifyAppraisalEvidence({ ...emotion, characters: all,
+        evidenceDiagnostics: [...(emotion.evidenceDiagnostics || []), ...(desire.evidenceDiagnostics || [])] }, options);
 }
 
 export async function judgeAffectModules({ input, options, modules, separate, savedEmotions, request }) {

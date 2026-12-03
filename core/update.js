@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, EMOTION_BANDS, EMOTION_BY_ID } from './constants.js';
-import { clamp, clone, createCharacterState, createEmotionState, ensureChatState, refreshEmotionSummary, round } from './state.js';
+import { clamp, clone, createCharacterState, createEmotionState, ensureChatState, refreshEmotionSummary, round, stableHash } from './state.js';
 import { applyMotivationUpdates } from './motivation.js';
 import { applyDesireUpdates, decayDesireState } from './desire.js';
 import { EVIDENCE_CONTRACT, normalizeEmotionUpdate, normalizeImmediateEmotion, normalizeReleaseUpdate } from './schema.js';
@@ -236,17 +236,57 @@ function applyEmotionUpdates(character, update, minutes, sceneTransition, newEve
     character.processedEmotionEvidence = [...processed].slice(-600);
 }
 
-// All effects of one verified fact settle together. A later delivery of the same
-// fact must not restore an immediate peak, reopen a decision, or reapply a load.
-function freshCharacterFacts(update, processedFactIds) {
-    if (!update) return null;
-    const prior = new Set(processedFactIds);
+const evidenceRows = ['emotionUpdates', 'immediateEmotionUpdates', 'releaseUpdates', 'desireUpdates', 'driveUpdates', 'motivationUpdates'];
+
+function settledFactId(fact) {
+    const passage = value => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ') : '';
+    const anchor = passage(fact.anchorQuote);
+    if (!anchor) return fact.evidenceId;
+    const reaction = passage(fact.reactionQuote);
+    const proof = JSON.stringify([anchor, reaction === anchor ? '' : reaction]);
+    return `proof:${proof.length}:${stableHash(proof)}:${stableHash([...proof].reverse().join(''))}`;
+}
+
+// Reply IDs link facts to proposals only inside one reply. The journal settles
+// every effect of the same verified passage under a stable evidence identity.
+export function resolveAffectEvidence(appraisal) {
+    if (appraisal.contractVersion !== EVIDENCE_CONTRACT) return appraisal;
+    return { ...appraisal, characters: (appraisal.characters || []).map(update => {
+        const aliases = new Map((update.facts || []).map(fact => [fact.evidenceId, settledFactId(fact)]));
+        const remap = id => aliases.get(id) || id;
+        const facts = new Map((update.facts || []).map(fact => {
+            const evidenceId = remap(fact.evidenceId);
+            return [evidenceId, { ...fact, evidenceId }];
+        }));
+        const result = { ...update, facts: [...facts.values()], stateEvidenceId: remap(update.stateEvidenceId) };
+        for (const key of evidenceRows) {
+            result[key] = (update[key] || []).map(row => ({ ...row, evidenceId: remap(row.evidenceId) }));
+        }
+        return result;
+    }) };
+}
+
+// Older saves retained provider labels. Match those labels only through actual
+// settled receipts so a common alias such as f1 cannot block a new occurrence.
+export function settledAffectEvidence(character, eventLog) {
+    const ids = new Set(character?.processedFactIds || []);
+    if (!ids.size) return ids;
+    for (const event of eventLog) {
+        if (event?.characterId !== character.characterId || !Array.isArray(event.facts)) continue;
+        for (const fact of event.facts) {
+            if (fact && ids.has(fact.evidenceId)) ids.add(settledFactId(fact));
+        }
+    }
+    return ids;
+}
+
+function freshCharacterFacts(update, prior) {
     const facts = update.facts.filter((fact) => !prior.has(fact.evidenceId));
     if (!facts.length) return null;
     if (facts.length === update.facts.length) return update;
     const fresh = new Set(facts.map((fact) => fact.evidenceId));
     const result = { ...update, facts };
-    for (const key of ['emotionUpdates', 'immediateEmotionUpdates', 'releaseUpdates', 'desireUpdates', 'driveUpdates', 'motivationUpdates']) {
+    for (const key of evidenceRows) {
         result[key] = update[key].filter((entry) => fresh.has(entry.evidenceId));
     }
     if (!fresh.has(update.stateEvidenceId)) {
@@ -280,7 +320,8 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
     next.snapshots.push({ turnId, createdAt: settings.appliedAt, characters: clone(next.characters) });
     next.snapshots = next.snapshots.slice(-settings.maxSnapshots);
 
-    const updatesById = new Map((appraisal.characters || []).map((entry) => [entry.characterId, entry]));
+    const settledReport = resolveAffectEvidence(appraisal);
+    const updatesById = new Map((settledReport.characters || []).map((entry) => [entry.characterId, entry]));
     const ids = new Set(updatesById.keys());
     if (minutes || appraisal.sceneTransition) {
         for (const character of Object.values(next.characters)) {
@@ -292,7 +333,9 @@ export function applyAppraisal(currentState, appraisal, options = {}) {
     for (const characterId of ids) {
         const proposed = updatesById.get(characterId);
         const existing = Object.hasOwn(next.characters, characterId) ? next.characters[characterId] : null;
-        const update = grounded ? freshCharacterFacts(proposed, existing?.processedFactIds || []) : proposed;
+        const update = grounded && proposed
+            ? freshCharacterFacts(proposed, settledAffectEvidence(existing, options.evidenceEvents || next.eventLog))
+            : proposed;
         if (!existing && !update) continue;
         const character = existing || createCharacterState(characterId, update.characterName, update.characterKind);
         const newEvent = Boolean(update) && !character.processedEvents.includes(update.eventId);

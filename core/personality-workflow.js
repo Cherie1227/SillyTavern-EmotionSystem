@@ -35,14 +35,7 @@ function previousProfile(model, positions, turnId, playerKey, names) {
 }
 
 function applyReport(character, report, source, positions) {
-    let previous = character.personality;
-    if (source.replaceObservation) {
-        previous = readPersonality(previous);
-        const retain = row => row.turnId !== source.turnId || (row.audience !== 'shared' && row.audienceKey && row.audienceKey !== source.playerKey);
-        previous.observations = previous.observations.filter(retain);
-        previous.notes = previous.notes.filter(retain);
-    }
-    character.personality = applyPersonality(previous, report, source);
+    character.personality = applyPersonality(character.personality, report, source);
     if (source.turnId) {
         const chronological = (a, b) => (positions.get(a.turnId) ?? -1) - (positions.get(b.turnId) ?? -1);
         character.personality.observations.sort(chronological);
@@ -53,7 +46,7 @@ function applyReport(character, report, source, positions) {
     }
 }
 
-export async function runPersonalityAnalysis(characterId, host, current, { observationTurnId = '' } = {}) {
+export async function runPersonalityAnalysis(characterId, host, current, { observationTurnId = '', refreshBaseline = false } = {}) {
     const entry = host.getEntry(characterId);
     const profileFields = personalityFields(entry);
     if (!profileFields) throw new Error('这名角色缺少可用的卡片设定，或尚未开启追踪。');
@@ -114,16 +107,18 @@ export async function runPersonalityAnalysis(characterId, host, current, { obser
     const previousCardKey = previous.cardKey;
     const sourceVersions = personalitySourceVersions(profileFields);
     const hasViewerBaseline = previous.cardKey && previous.playerKey === player.key || previous.cardViews.includes(cardKey);
-    if ((!observationTurnId || !hasViewerBaseline) && previousCardKey !== cardKey && !previous.cardViews.includes(cardKey)) {
-        const playerOnly = JSON.stringify(previous.sourceVersions) === JSON.stringify(sourceVersions);
+    const fillBaselineGaps = refreshBaseline && !observationTurnId;
+    const newCardView = previousCardKey !== cardKey && !previous.cardViews.includes(cardKey);
+    if (fillBaselineGaps || ((!observationTurnId || !hasViewerBaseline) && newCardView)) {
+        const playerOnly = !fillBaselineGaps && JSON.stringify(previous.sourceVersions) === JSON.stringify(sourceVersions);
         const isCatalogUpgrade = Boolean(previousCardKey && cardKey === `v2.1:${previousCardKey}`);
         result.baseline = await requestAndSave({ ...actor, cardKey, profileFields, playerOnly },
-            { cardKey, profileFields, sourceVersions, previousCardKey, isCatalogUpgrade }, true);
+            { cardKey, profileFields, sourceVersions, previousCardKey, isCatalogUpgrade, fillBaselineGaps }, true);
     }
     if (!stillCurrent()) return result;
     // Returning to a cached viewer only switches the active pointer. The card
     // and its personality evidence have already been extracted for both.
-    if (!observationTurnId && previous.cardViews.includes(cardKey) && (previous.playerKey !== player.key || previous.cardKey !== cardKey)) {
+    if (!result.baseline && !observationTurnId && previous.cardViews.includes(cardKey) && (previous.playerKey !== player.key || previous.cardKey !== cardKey)) {
         const state = host.getState();
         const model = state.characters[characterId].personality;
         model.playerKey = player.key;

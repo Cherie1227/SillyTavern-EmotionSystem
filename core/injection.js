@@ -1,8 +1,9 @@
 import { EMOTION_BY_ID } from './constants.js';
 import { getHabitRecords } from './personality.js';
-import { selectCurrentHabits } from './habit-injection.js';
+import { selectCurrentCommitments, selectCurrentHabits } from './habit-injection.js';
 import { getRelationshipView } from './relationship.js';
-import { currentRelationshipView, relationshipDecision } from './relationship-decision.js';
+import { currentRelationshipView, relationshipConditionSubject, relationshipDecision } from './relationship-decision.js';
+import { relationshipSubject } from './relationship-direction.js';
 import { getDriveId, getMotivationView } from './motivation.js';
 import { ensureChatState, round } from './state.js';
 
@@ -99,7 +100,8 @@ function relationshipViewForInjection(character, options) {
     if (!playerKey || !character.relationship?.profiles.some(p => p.playerKey === playerKey)) return null;
     const source = options.relationshipSources?.(character.characterId);
     const prior = options.relationshipLastSources?.(character.characterId);
-    return currentRelationshipView(getRelationshipView(character.relationship, playerKey, {currentTurnId:options.latestNarrativeTurnId}), source, character.characterId, playerKey, prior,
+    const currentTurnId = options.relationshipSceneTurnId ?? options.latestNarrativeTurnId;
+    return currentRelationshipView(getRelationshipView(character.relationship, playerKey, {currentTurnId}), source, character.characterId, playerKey, prior,
         { characterName: character.characterName, playerName: options.playerName, playerAliases: options.playerAliases });
 }
 
@@ -110,34 +112,42 @@ function relationshipEntries(character, scene, slots, options) {
     const playerNames = new Set([playerKey, options.playerName, '{{user}}', ...(options.playerAliases || [])].filter(Boolean));
     const playerPresent = options.playerPresent ?? [...scene.speakers].some(name => playerNames.has(name));
     const playerGoals = slots.filter(slot => playerNames.has(slot.item.target));
-    if (!playerPresent && !playerGoals.length) return { rows: [], diagnostics: [], view };
+    if (!playerPresent && !playerGoals.length) return { rows: [], diagnostics: [], view: { ...view, authorApplicableRules: [] } };
     // Away from the player, only rules for a specific player-directed desire
     // can matter. Unbound author style and opportunities belong to the pair.
     const applicable = playerPresent ? view : { ...view, rules:view.rules.filter(rule => rule.goalId || rule.targetGoal) };
-    const { entries, diagnostics } = relationshipDecision(applicable, character, playerPresent ? slots : playerGoals, options);
+    const { entries, diagnostics, applicableRules } = relationshipDecision(applicable, character, playerPresent ? slots : playerGoals, options);
     const focused = playerPresent || playerGoals.length > 0;
     const rows = entries.map(entry => ({ kind: 'author', type: entry.kind, action: entry.action, text: entry.text, goalId: entry.goalId, targetGoal: entry.targetGoal,
         due: entry.kind === '作者触发' ? 2 : 0, actionGuide: entry.kind === '作者触发',
         xml: `<${entry.kind}${attributes({ 对象: options.playerName || '玩家', 做法: entry.action, 相关所求: entry.targetGoal })}>${xmlValue(entry.text)}</${entry.kind}>` }));
-    const used = new Set(diagnostics.map(d => d.ruleId));
-    const rules = view.rules.filter(r => used.has(r.id));
-    const tests = rules.flatMap(r => [...(r.conditions || []), ...(r.exceptions || [])]).filter(Boolean);
-    const controlKeys = new Set(rules.flatMap(r => [r.opportunityKey, r.fulfillmentKey, r.drawKey, ...tests.filter(t => t.kind === 'fact').map(t => t.key)]));
+    const tests = applicableRules.flatMap(rule => rule.conditions).filter(Boolean);
+    const controlKeys = new Set([...applicableRules.flatMap(rule => [rule.opportunityKey, rule.fulfillmentKey, rule.drawKey]),
+        ...applicableRules.flatMap(rule => [...rule.conditions, ...rule.exceptions]).filter(t => t?.kind === 'fact').map(t => t.key)]);
+    const matchesSource = (row, source) => !source || [row.source, row.owner, row.sourceId, row.authority, row.binding].includes(source);
+    const currentScene = options.relationshipSceneTurnId ?? scene.latestTurnId;
     function add(type, label, scope, value) {
         const xml = `<${type}${attributes({ 对象: options.playerName || '玩家', 项目: label, 范围: scope })}>${xmlValue(value)}</${type}>`;
         if (!rows.some(r => r.xml === xml)) rows.push({ kind: 'relationship', type, label, scope, value, xml });
     }
+    const directionContext = { actorNames: [character.characterId, character.characterName], playerNames: [...playerNames] };
     for (const item of view.fields) {
-        const usedHere = tests.some(t => t.kind === 'field' && (t.key === item.field || t.key === item.binding) && (t.scope || '') === item.scope);
-        if (!usedHere && (!(focused && !item.scope) && !(scene.turnId && scene.turnId === item.turnId))) continue;
+        if (relationshipSubject(item) !== 'actor' || item.initialDefault) continue;
+        if (item.field === 'romance' && item.awareness !== 'aware') continue;
+        const usedHere = tests.some(t => t.kind === 'field' && relationshipConditionSubject(t, directionContext) === relationshipSubject(item)
+            && (t.key === item.field || t.key === item.binding) && (t.scope || '') === item.scope
+            && matchesSource(item, t.source));
+        if (!usedHere && (!(focused && !item.scope) && !(currentScene && currentScene === item.turnId))) continue;
         if (item.value == null || !item.stage || item.stage === '未知') continue;
         add('对玩家关系', item.label, item.scope, item.stage);
     }
     if (focused) {
         for (const item of view.stages) {
-            if (item.scope && !tests.some(t => t.kind === 'stage' && t.key === item.key && t.scope === item.scope)) continue;
+            if (item.scope && !tests.some(t => t.kind === 'stage' && (t.key === item.key || t.key === item.id) && t.scope === item.scope
+                && matchesSource(item, t.source))) continue;
             if (item.value === false || item.value === '' || item.value == null) continue;
-            add('关系阶段', item.label, item.scope, item.stageLabel || (item.value === true ? item.label : item.value));
+            add(item.stageKind === 'relationship' ? '关系阶段' : '作者玩法阶段', item.label, item.scope,
+                item.stageLabel || (item.value === true ? item.label : item.value));
         }
         for (const item of view.facts) {
             if (item.authority === 'external' || controlKeys.has(item.key) || item.scope || !item.label) continue;
@@ -145,7 +155,7 @@ function relationshipEntries(character, scene, slots, options) {
             if (typeof item.value === 'string' && item.value) add('关系身份', item.label, '', item.value);
         }
     }
-    return { rows, diagnostics, view: { ...view, authorEntries: entries } };
+    return { rows, diagnostics, view: { ...view, authorEntries: entries, authorApplicableRules: applicableRules } };
 }
 
 function intimacyElement(drive, contents = '') {
@@ -258,20 +268,27 @@ function characterBlock(character, maxEmotions, maxDesires, scene, options) {
     const canCheckHabits = canDecide || (context?.isUser && character.characterKind !== 'user' &&
         (context.directCharacterId === character.characterId ||
         (!scene.ambiguousNames.has(character.characterName) && context.text?.includes(character.characterName))));
-    let hasCurrentHabit = false;
+    let hasCurrentRoutine = false;
     if ((!scene.singleSpeaker || selectedSpeaker) && canCheckHabits && options.injectHabits !== false && context?.text) {
         const records = getHabitRecords(character.personality, options.playerKey, [options.playerName, ...(options.playerAliases || [])]);
-        const view = !canDecide && records.length ? relationshipViewForInjection(character, options) : relation.view;
+        const view = !canDecide ? relationshipViewForInjection(character, options) : relation.view;
         for (const habit of selectCurrentHabits(records, character, context, scene, view, options)) {
-            hasCurrentHabit = true;
+            hasCurrentRoutine = true;
             const target = habit.target || (habit.audience === 'user' ? options.playerName : '');
             const attrs = attributes({ 对象: target, 情境: habit.displayConditions[0] });
             entries.push({ kind: 'habit', habitId: habit.id, meaning: habit.meaning, target,
                 xml: `<习惯${attrs}>${xmlValue(habit.meaning)}</习惯>` });
         }
+        for (const commitment of selectCurrentCommitments(view?.commitments || [], character, context, options)) {
+            hasCurrentRoutine = true;
+            const attrs = attributes({ 对象: options.playerName, 期限: commitment.due });
+            const content = [commitment.action, commitment.result].filter(Boolean).join('。');
+            entries.push({ kind: 'commitment', commitmentId: commitment.id, action: commitment.action,
+                result: commitment.result, xml: `<承诺${attrs}>${xmlValue(content)}</承诺>` });
+        }
     }
     const peak = Math.max(0, ...emotions.map((row) => row.weight), ...slots.map((slot) => slot.weight));
-    return { character, allEmotions, entries, inFocus, selectedSpeaker, ambiguousName: scene.ambiguousNames.has(character.characterName), foreground: foreground || hasCurrentHabit, peak, relationshipDiagnostics: relation.diagnostics,
+    return { character, allEmotions, entries, inFocus, selectedSpeaker, ambiguousName: scene.ambiguousNames.has(character.characterName), foreground: foreground || hasCurrentRoutine, peak, relationshipDiagnostics: relation.diagnostics,
         due: Math.max(0, ...motives.map(entry => entry.due), ...applicable.map(row => row.due || 0)) };
 }
 
@@ -316,6 +333,8 @@ function characterPreview(block, emitted, mode, limits) {
             : (row.linked || []).map((drive) => driveMeta(character, drive, row))),
         ...(rows.some(row => row.kind === 'habit') ? { includedHabits: rows.filter(row => row.kind === 'habit')
             .map(({ habitId, meaning, target }) => ({ habitId, meaning, target })) } : {}),
+        ...(rows.some(row => row.kind === 'commitment') ? { includedCommitments: rows.filter(row => row.kind === 'commitment')
+            .map(({ commitmentId, action, result }) => ({ commitmentId, action, result })) } : {}),
         ...(rows.some(row => row.kind === 'relationship') ? { includedRelationship: rows.filter(row => row.kind === 'relationship')
             .map(({ type, label, scope, value }) => ({ type, label, scope, value })) } : {}),
         ...(block.relationshipDiagnostics?.length ? { relationshipDiagnostics: block.relationshipDiagnostics,

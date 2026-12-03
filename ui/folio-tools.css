@@ -152,8 +152,7 @@
     gap: .5em;
     justify-content: flex-start;
 }
-#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-inline-buttons, .emotion-system-buttons, .es-roster-actions) > button,
-#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.menu_button {
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-inline-buttons, .emotion-system-buttons, .es-roster-actions) > button:not(.menu_button) {
     width: fit-content;
     min-width: 0;
     max-width: 100%;
@@ -169,11 +168,14 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
-#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.is-primary {
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.menu_button {
+    flex: 0 0 auto;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.is-primary:not(.menu_button) {
     border-color: var(--es-accent);
     color: var(--es-accent);
 }
-#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.danger_button {color: var(--es-danger)}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.danger_button:not(.menu_button) {color: var(--es-danger)}
 #emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-form-grid, .emotion-system-profile-toolbar, .emotion-system-model-tools, .emotion-system-roster-tools, .es-io-filters, .es-wb-controls) {
     gap: var(--fn-field-gap);
     align-items: start;

@@ -1,38 +1,83 @@
-import { findLast } from '../core/array-search.js';
 import { getRelationshipView } from '../core/relationship.js';
-import { relationshipBounds, signedRelationship } from '../core/relationship-development.js';
+import { evaluateRelationshipCondition, relationshipDecision } from '../core/relationship-decision.js';
+import { observedRelationshipValue, relationshipBounds, signedRelationship } from '../core/relationship-development.js';
 import { readRelationshipBindings } from '../core/relationship-sources.js';
-import { byId, make, showChangeLink } from './elements.js';
+import { byId, make } from './elements.js';
 
 const el = (name) => byId('emotion-system-rel-' + name);
 const fieldNames = { liking: '好感', trust: '信任', care: '长期牵挂', romance: '恋慕', resentment: '长期怨恨', custom: '作者自定义' };
-const sources = { generic: '通用估算', external: '绑定读数', card: '角色卡', preset: '预设', profile: '角色档案', story: '正文', personality: '性格设定', description: '角色描述', scenario: '场景设定', mes_example: '卡片示例', conflict: '来源冲突' };
+const sources = { generic: '通用估算', external: '绑定读数', card: '角色卡', preset: '预设', profile: '角色档案', story: '正文', world: '世界书', manual: '手动资料', personality: '角色卡 · 性格设定', description: '角色卡 · 角色描述', scenario: '角色卡 · 场景设定', mes_example: '角色卡 · 对话示例', conflict: '来源冲突' };
 const routes = { absolute: '明确水平', relative: '明确变化', inferred: '事件估计', weak: '日常积累', daily: '日常积累', baseline: '初始建档', external: '绑定读数', author_delta: '作者增量' };
-const outcomes = { active:'条件成立', inactive:'条件未到', conflict:'条款冲突', unknown:'条件未知', available:'机会已开放', fulfilled:'已发生', blocked:'做法受限', unresolved:'条件未确定', 'awaiting-external':'等待作者结果', 'not-drawn':'本次未抽中', 'no-opportunity':'尚无机会' };
-const kinds = { gate: '行动条件', timing: '决策时机', style: '阶段表现', required: '约定行动', chance: '概率机会' };
-const fmt = (value, field) => {
+const fmt = (value, field, signedDelta = false) => {
     if (!Number.isFinite(value)) return '未知';
     const a = Math.abs(value), rounded = Math.round(a * 100) / 100;
     // A displayed score must remain on the same side of a stage boundary.
     const safe = Math.floor(rounded) > Math.floor(a) ? Math.floor(a * 100) / 100 : rounded;
     const [minimum] = relationshipBounds(field);
-    const prefix = value < 0 ? '−' : minimum < 0 ? '+' : '';
+    const prefix = value < 0 ? '−' : signedDelta || minimum < 0 ? '+' : '';
     return value === 0 ? '0' : prefix + (safe === 0 ? '<0.01' : String(safe));
 };
-const turn = (id) => id ? String(id).replace(/^m(\d+)-.*$/, '第 $1 楼') : '';
+const turn = (id) => {
+    const floor = /^m(\d+)-/.exec(id || '');
+    return floor ? '第 ' + floor[1] + ' 楼' : '';
+};
 const join = (items) => items.filter((v) => v !== null && v !== undefined && v !== '').join(' · ');
 const note = (value) => make('p', 'emotion-system-card-note', value);
 
-function coverStage(stages) {
-    const labels = new Set();
-    for (const row of stages) {
-        if (row.scope) continue;
-        const raw = row.stageLabel || row.value;
-        const label = typeof raw === 'string' ? raw.trim() : raw;
-        if (Number.isFinite(label)) labels.add('第 ' + label + ' 阶段');
-        else if (typeof label === 'string' && label && !/^(?:未知|未确认|未定|无|暂无|unknown|none)$/iu.test(label)) labels.add(label);
+function sourceLabel(source) {
+    if (typeof source !== 'string' || !source) return '';
+    if (source.startsWith('world:')) return sources.world;
+    if (source === 'preset:manual') return '手动关系规则';
+    if (source.startsWith('preset:')) return sources.preset;
+    return sources[source] || turn(source);
+}
+
+function relationshipName(value) {
+    if (typeof value !== 'string') return '';
+    const label = value.trim();
+    return /^(?:未知|未确认|待确认|未定|无|暂无|unknown|none)$/iu.test(label) ? '' : label;
+}
+
+function currentRelationship(view, stages) {
+    const identities = view.facts.filter(row => !row.scope && row.authority !== 'external'
+        && relationshipIdentity(row) && relationshipName(row.value));
+    if (new Set(identities.map(row => relationshipName(row.value))).size === 1) {
+        const row = identities.at(-1);
+        return { row, value: relationshipName(row.value), kind: 'identity' };
     }
-    return labels.size === 1 ? labels.values().next().value : '';
+    const available = new Map(stages.filter(row => !row.scope).flatMap(row => {
+        const label = row.stageLabel || row.value;
+        const value = Number.isFinite(label) ? '第 ' + label + ' 阶段' : relationshipName(label);
+        return value ? [[value, row]] : [];
+    }));
+    if (available.size === 1) {
+        const [value, row] = available.entries().next().value;
+        return { row, value, kind: 'stage' };
+    }
+    const inferred = view.relationshipContext;
+    const value = relationshipName(inferred?.value);
+    return value ? { row: inferred, value, kind: 'context' } : { value: '' };
+}
+
+function sourceLine(source, turnId, owner) {
+    return [...new Set([sourceLabel(source) || sourceLabel(owner), turn(turnId)].filter(Boolean))].join(' · ');
+}
+
+function setStageEvidenceExpanded(expanded) {
+    el('stage-toggle').setAttribute('aria-expanded', String(expanded));
+    el('stage-evidence').hidden = !expanded;
+}
+
+function renderCurrentRelationship({ value, kind, row }, samePair) {
+    el('current').hidden = !value;
+    el('stage').textContent = value;
+    const toggle = el('stage-toggle');
+    const proof = [...new Set([row?.quote, row?.basisQuote, ...(row?.activeSinceEvidence || []).map(item => item.quote)].filter(Boolean))];
+    const signature = JSON.stringify([value, kind, row?.turnId, row?.activeSinceTurnId, proof]);
+    if (!samePair || toggle.dataset.current !== signature || !proof.length) setStageEvidenceExpanded(false);
+    toggle.dataset.current = signature;
+    toggle.hidden = !proof.length;
+    el('stage-evidence').replaceChildren(...proof.map(quote => make('li', '', quote)));
 }
 
 function readingFloor(view) {
@@ -110,21 +155,27 @@ function displayedRange(row) {
 }
 
 function reading(row, range = displayedRange(row)) {
-    if (Number.isFinite(row.value)) return fmt(row.value, row.field);
-    if (Number.isFinite(row.rawValue)) return String(row.rawValue);
+    const level = observedRelationshipValue(row);
+    if (level !== null) return fmt(level, row.field);
+    const raw = observedRelationshipValue(row, true);
+    if (raw !== null) return String(raw);
     if (range) return range.text;
+    if (Number.isFinite(row.unanchoredChange)) return '累计变化 ' + fmt(row.unanchoredChange, row.field, true);
     if (row.field === 'resentment' && (row.trend || row.direction)) {
         return (row.trend || row.direction) > 0 ? '怨恨加深 · 分数未知' : '怨恨减弱 · 分数未知';
     }
     if (row.trend) return row.trend > 0 ? '趋升 · 分数未知' : '趋降 · 分数未知';
-    if (row.direction) return row.direction > 0 ? '偏正 · 分数未知' : '偏负 · 分数未知';
-    return '未知';
+    if (row.direction) {
+        if (row.evidenceSource === 'story') return row.direction > 0 ? '趋升 · 分数未知' : '趋降 · 分数未知';
+        return row.direction > 0 ? '偏正 · 分数未知' : '偏负 · 分数未知';
+    }
+    return row.initialDefault ? '—' : '未知';
 }
 
-function bar(row) {
+function bar(row, latest) {
     const [min, max] = relationshipBounds(row.field);
     const value = Math.max(min, Math.min(max, row.value));
-    const start = 100 * (Math.min(value, 0) - min) / (max - min);
+    const position = score => 100 * (Math.max(min, Math.min(max, score)) - min) / (max - min);
     const meter = make('span', 'es-rel-meter');
     meter.dataset.scale = min === 0 ? 'strength' : 'bipolar';
     meter.setAttribute('role', 'meter');
@@ -135,8 +186,22 @@ function bar(row) {
     const style = row.field === 'resentment' ? 'is-resentment' : value < 0 ? 'is-negative' : 'is-positive';
     const fill = make('i', style);
     fill.style.width = 100 * Math.abs(value) / (max - min) + '%';
-    fill.style.left = start + '%';
+    fill.style.left = position(Math.min(value, 0)) + '%';
     meter.append(fill);
+    const before = latest?.before, after = latest?.after;
+    if (Number.isFinite(before) && Number.isFinite(after) && before !== after && after === row.value) {
+        const delta = after - before;
+        const label = fmt(delta, row.field, true);
+        const sign = String(Math.sign(delta));
+        const transition = make('span', 'es-rel-meter-transition');
+        transition.dataset.sign = sign;
+        meter.style.setProperty('--es-rel-change-start', position(Math.min(before, after)) + '%');
+        meter.style.setProperty('--es-rel-change-width', Math.abs(position(after) - position(before)) + '%');
+        const chip = make('span', 'es-rel-meter-delta', label);
+        chip.dataset.sign = sign;
+        meter.append(transition, chip);
+        meter.setAttribute('aria-valuetext', reading(row) + '，变化 ' + label);
+    }
     return meter;
 }
 
@@ -146,74 +211,82 @@ function changeReading(change) {
     if (change.beforeRaw !== change.afterRaw && (Number.isFinite(change.beforeRaw) || Number.isFinite(change.afterRaw))) {
         return (change.beforeRaw ?? '未知') + ' → ' + (change.afterRaw ?? '未知') + '（作者原刻度）';
     }
+    if (Number.isFinite(change.unanchoredAfter) && change.unanchoredAfter !== change.unanchoredBefore) {
+        const before = Number.isFinite(change.unanchoredBefore) ? fmt(change.unanchoredBefore, change.field, true) + ' → ' : '';
+        return '累计变化 ' + before + fmt(change.unanchoredAfter, change.field, true);
+    }
     return change.direction > 0 ? '方向趋升' : change.direction < 0 ? '方向趋降' : '方向未定';
 }
 
 function fieldIdentity(row) {
-    return JSON.stringify([row.field, row.scope || '', row.binding || '']);
+    return JSON.stringify([row.field, row.scope || '', row.binding || '', row.subjectSide === 'user' ? 'user' : 'actor']);
 }
 
-function fieldCard(row, changes, open, cutoff) {
+function readingSubject(row) {
+    if (row.subjectSide === 'user') return 'user';
+    return row.field === 'custom' && !row.subjectSide ? 'author' : 'actor';
+}
+
+function fieldCard(row, changes, open, openHistory, exclusiveLabel) {
     const card = make('details', 'es-rel-field');
     const key = fieldIdentity(row);
+    const relevant = changes.filter(change => fieldIdentity(change) === key);
     card.dataset.field = row.field;
     card.dataset.identity = key;
+    card.dataset.subjectSide = readingSubject(row);
     card.open = open.has(key);
     const head = make('summary');
     const labels = make('span', 'es-rel-field-label');
     labels.append(make('strong', '', row.label || fieldNames[row.field]));
     if (row.scope) labels.append(make('small', '', row.scope));
     const range = displayedRange(row);
+    const level = observedRelationshipValue(row);
     const value = make('span', 'es-rel-value', reading(row, range));
-    if (Number.isFinite(row.value)) value.dataset.sign = String(Math.sign(row.value));
+    if (level !== null) value.dataset.sign = String(Math.sign(level));
+    if (value.textContent === '—') value.title = '尚无已判定读数';
     head.append(labels, value);
-    if (Number.isFinite(row.value)) {
-        head.append(bar(row));
+    if (card.dataset.subjectSide === 'author') {
+        head.append(make('span', 'es-rel-author-reading', exclusiveLabel));
+        card.classList.toggle('is-unknown', value.textContent === '未知');
+    } else if (level !== null) {
+        const latest = relevant.filter(change => change.before !== change.after).at(-1);
+        head.append(bar(row, latest));
     } else {
         const guide = make('span', 'es-rel-unscored');
         guide.setAttribute('aria-hidden', 'true');
         head.append(guide);
-        card.classList.add(value.textContent === '未知' ? 'is-unknown' : 'has-reading-text');
+        card.classList.add(['未知', '—'].includes(value.textContent) ? 'is-unknown' : 'has-reading-text');
     }
     const state = [];
-    if ((Number.isFinite(row.rawValue) || range?.raw) && !Number.isFinite(row.value)) state.push('作者原刻度');
-    else if (row.field === 'resentment' && (Number.isFinite(row.value) || range)) state.push('0 无怨恨 · 100 最强');
-    if (row.stage && row.stage !== '未知') state.push(row.stage);
+    if ((observedRelationshipValue(row, true) !== null || range?.raw) && level === null && card.dataset.subjectSide !== 'author') state.push('作者原刻度');
+    if (row.stage && row.stage !== '未知') state.push(row.field === 'resentment' && level === 0 ? '无怨恨' : row.stage);
     if (row.locked) state.push('作者锁定');
     if (row.pendingCount) state.push('日常线索 ' + row.pendingCount + ' / 3');
     card.append(head);
     const contents = make('div', 'es-rel-field-detail');
-    if (state.length) contents.append(note(join(state)));
-    const source = sources[row.owner] || sources[row.source] || row.source;
-    const provenance = [...new Set([source, row.binding, row.evidenceSource && (sources[row.evidenceSource] || row.evidenceSource), turn(row.turnId)].filter(Boolean))];
-    if (provenance.length) contents.append(note(join(provenance)));
-    if (Number.isFinite(row.openingValue) && row.openingValue !== row.baseline) contents.append(note('开场 ' + fmt(row.openingValue, row.field)));
-    else if (!Number.isFinite(row.openingValue) && Number.isFinite(row.openingRawValue)) contents.append(note('作者开场原值 ' + row.openingRawValue));
-    if (range) contents.append(note('来源原区间 ' + row.rangeMin + ' 至 ' + row.rangeMax));
-    if (cutoff && Number.isFinite(row.baseline)) contents.append(note('建档截至' + turn(cutoff)));
-    if (Number.isFinite(row.baseline)) contents.append(note('初始 ' + fmt(row.baseline, row.field) + ' → 当前 ' + reading(row)));
-    if (row.scale !== 'signed' && Number.isFinite(row.rawValue) && Number.isFinite(row.value)) contents.append(note('来源原值 ' + row.rawValue));
-    if (row.reason) contents.append(make('p', '', row.reason));
-    if (row.quote) contents.append(make('blockquote', '', row.quote));
-    if (row.pendingCount) contents.append(note('日常线索按独立机会累积，形成同向趋势后结算。'));
-    for (const e of row.pendingEvidence || []) {
+    if (state.length) contents.append(make('p', 'es-rel-interpretation', join(state)));
+    if (row.quote) contents.append(make('blockquote', 'es-rel-evidence', row.quote));
+    else if (row.reason) contents.append(note(row.reason));
+    const pending = (row.pendingEvidence || []).filter(item => item.quote && item.quote !== row.quote);
+    const history = make('details', 'es-rel-field-history');
+    history.open = openHistory.has(key);
+    history.append(make('summary', '', '变化记录'));
+    for (const e of pending) {
         const item = make('div', 'es-rel-change');
         item.append(make('small', '', join([turn(e.turnId), e.direction > 0 ? '上升线索' : '下降线索'])));
-        if (e.reason && e.reason !== row.reason) item.append(make('p', '', e.reason));
-        if (e.quote && e.quote !== row.quote) item.append(make('blockquote', '', e.quote));
-        contents.append(item);
+        item.append(make('blockquote', '', e.quote));
+        history.append(item);
     }
-    const relevant = changes.filter((c) => fieldIdentity(c) === key);
     for (const c of relevant.slice().reverse()) {
         const line = make('div', 'es-rel-change');
         line.dataset.eventKey = JSON.stringify([c.turnId, c.eventId]);
         line.tabIndex = -1;
-        line.append(make('strong', '', changeReading(c)), make('small', '', join([turn(c.turnId), routes[c.route] || c.route])));
-        if (Number.isFinite(c.speed) || Number.isFinite(c.novelty)) line.append(note(join([Number.isFinite(c.speed) ? '速度 ' + c.speed : '', Number.isFinite(c.novelty) ? '新意 ' + c.novelty : ''])));
-        if (c.reason && c.reason !== row.reason) line.append(make('p', '', c.reason));
+        line.append(make('strong', '', changeReading(c)), make('small', '', join([turn(c.turnId), routes[c.route]])));
         if (c.quote && c.quote !== row.quote) line.append(make('blockquote', '', c.quote));
-        contents.append(line);
+        history.append(line);
     }
+    if (relevant.length || pending.length) contents.append(history);
+    if (!contents.childElementCount) contents.append(note('暂无足以判断的依据。'));
     card.append(contents);
     return card;
 }
@@ -225,7 +298,8 @@ function contextItem(row, kind, open) {
     const meta = open ? [kind, turn(row.turnId)] : [kind, value, turn(row.turnId)];
     if (!open) box.append(make('strong', '', label));
     box.append(make('span', '', join(meta)));
-    if (row.source) box.append(note('出处 · ' + (sources[row.source] || row.source)));
+    const source = open ? sourceLabel(row.source) : row.source && '出处 · ' + (sources[row.source] || row.source);
+    if (source) box.append(note(source));
     if (row.scope || row.initiator || row.recipient) box.append(note(join([row.scope, row.initiator && '发起 ' + row.initiator, row.recipient && '接收 ' + row.recipient])));
     if (row.quote) box.append(make('blockquote', '', row.quote));
     if (!open) return box;
@@ -238,7 +312,120 @@ function contextItem(row, kind, open) {
     return entry;
 }
 
-function bindingEditor(binding = {}) {
+function controlIdentity(fact) {
+    return JSON.stringify([fact.id, fact.key, fact.scope, fact.source, fact.turnId, fact.eventId, fact.opportunityId, fact.value, fact.quote]);
+}
+
+function relationshipIdentity(fact) {
+    return [fact.key, fact.id].some(key => ['identity', 'relationship_identity', '关系身份', '双方身份', '身份'].includes(key));
+}
+
+function authorControlFacts(view, clause, people) {
+    const role = name => people.actors.includes(name) ? 'actor' : people.players.includes(name) ? 'user' : name;
+    const candidates = (key, facts = view.facts) => key ? facts.filter(row => row.key === key || row.id === key) : [];
+    const current = new Map(), historical = new Map();
+    const add = (target, row) => { if (row) target.set(controlIdentity(row), row); };
+    const unique = rows => rows.length === 1 ? rows[0] : null;
+    for (const test of [...(clause.conditions || []), ...(clause.exitConditions || []), ...(clause.exceptions || [])]) {
+        if (test?.kind !== 'fact') continue;
+        const source = test.source;
+        const matched = candidates(test.key).filter(row => (row.scope || '') === (test.scope || '')
+            && (!source || [row.source, row.owner, row.sourceId, row.authority, row.binding].includes(source))
+            && (row.authority !== 'external' || (row.subjectSide || 'actor') === (test.subjectSide || 'actor'))
+            && ['initiator', 'recipient'].every(key => !test[key] || role(test[key]) === role(row[key])));
+        add(current, unique(matched));
+    }
+    const opening = unique(candidates(clause.opportunityKey));
+    add(current, opening);
+    const opportunity = opening?.opportunityId || opening?.eventId;
+    const belongs = row => clause.once || Boolean(opportunity && row.opportunityId === opportunity);
+    const completion = candidates(clause.fulfillmentKey).filter(belongs);
+    add(current, unique(completion));
+    const previous = candidates(clause.fulfillmentKey, view.events).filter(row => row.record === 'fact' && belongs(row));
+    for (const row of previous) if (!current.has(controlIdentity(row))) add(historical, row);
+    if (opportunity) {
+        const draws = candidates(clause.drawKey).filter(row => row.authority === 'external' && row.opportunityId === opportunity);
+        add(current, unique(draws));
+    }
+    return { current: [...current.values()], evidence: [...current.values(), ...historical.values()] };
+}
+
+function currentAuthorRows(view, definitions, actor, profile, people) {
+    const active = new Map();
+    const stages = view.stages.flatMap(stage => {
+        const matches = definitions.filter(row => row.slot === (stage.key || stage.id)
+            && (row.scope || '') === (stage.scope || '') && row.value === stage.value
+            && (!stage.definitionId || row.id === stage.definitionId && row.source === stage.source));
+        const original = matches.length === 1 ? matches[0]
+            : stage.stageKind === 'author' && stage.authority === 'card' && stage.quote ? stage : null;
+        if (!original) return [];
+        active.set(original, stage);
+        return [original];
+    });
+    const context = { actorNames: people.actors, playerNames: people.players };
+    const rules = view.rules.filter(rule => {
+        const tests = rule.conditions.filter(test => test?.kind === 'stage');
+        if (tests.length) return tests.every(test => evaluateRelationshipCondition(test, view, context) === true);
+        return stages.some(stage => rule.source === stage.source && stage.sourcePassage?.includes(rule.quote));
+    });
+    if (!view.stages.length && !definitions.length) {
+        const options = { playerKey: profile.key, playerName: profile.name, playerAliases: profile.aliases };
+        const applied = relationshipDecision(view, actor, [], options).applicableRules;
+        rules.push(...view.rules.filter(rule => applied.some(row => row.id === rule.id && row.source === rule.source)));
+    }
+    return { rows: [...stages, ...rules], active };
+}
+
+function renderAuthorRules({ rows, active }, controls) {
+    const orderedSources = new Map();
+    const excerpts = rows.flatMap(row => {
+        const passage = row.sourcePassage || row.quote;
+        if (!passage) return [];
+        if (!orderedSources.has(row.source)) orderedSources.set(row.source, orderedSources.size);
+        return [{ source: row.source, offset: row.sourceOffset ?? Number.MAX_SAFE_INTEGER, passage }];
+    }).sort((left, right) => orderedSources.get(left.source) - orderedSources.get(right.source) || left.offset - right.offset);
+    const seen = new Set();
+    const passages = excerpts.filter(row => {
+        const identity = JSON.stringify([row.source, row.passage]);
+        if (seen.has(identity) || excerpts.some(other => other !== row && other.source === row.source
+            && other.passage.length > row.passage.length && other.passage.includes(row.passage))) return false;
+        seen.add(identity);
+        return true;
+    });
+    const panel = el('rules'), list = el('rule-list');
+    panel.hidden = !passages.length;
+    if (!passages.length) { list.replaceChildren(); return; }
+
+    const entry = make('div', 'es-rel-context-item');
+    entry.append(...passages.map(row => make('blockquote', 'es-rel-author-source', row.passage)));
+    const proofRows = rows.flatMap(row => active.get(row)?.activeSinceEvidence ?? controls.get(row)?.evidence ?? []);
+    const activation = new Set([...active.values()].map(stage => stage.activeSinceTurnId || ''));
+    const floor = activation.size === 1 ? activation.values().next().value : '';
+    const when = /^m\d+-s\d+-/u.test(floor) ? turn(floor) : '';
+    const basis = make('div', 'es-rel-author-basis');
+    const heading = make('div', 'es-rel-author-basis-heading');
+    const evidence = make('ol', 'es-rel-stage-evidence');
+    heading.append(make('strong', '', '判定依据'));
+    if (when) heading.append(make('small', 'es-rel-floor', '生效于 ' + when));
+    basis.append(heading);
+    const proofs = new Set();
+    for (const row of proofRows) {
+        const quotes = [...new Set([row.quote, row.currentQuote].filter(quote => quote
+            && !passages.some(original => original.passage.includes(quote))))]
+            .filter(quote => quote === row.quote || !row.quote?.includes(quote))
+            .filter(quote => {
+                if (proofs.has(quote)) return false;
+                proofs.add(quote);
+                return true;
+            });
+        evidence.append(...quotes.map(quote => make('li', '', quote)));
+    }
+    if (proofs.size) basis.append(evidence);
+    if (when || proofs.size) entry.append(basis);
+    list.replaceChildren(entry);
+}
+
+function bindingEditor(binding = {}, actorName, playerName) {
     const row = make('fieldset', 'es-rel-binding');
     row.append(make('legend', '', '读取来源'));
     const controls = {};
@@ -260,6 +447,7 @@ function bindingEditor(binding = {}) {
     const tag = add('tag', '状态栏标签名', null, binding.tag);
     const label = add('label', '状态栏字段名', null, binding.label);
     const field = add('field', '关系分项', { '': '仅作为决策条件', liking:'好感', trust:'信任', care:'长期牵挂', romance:'恋慕', resentment:'长期怨恨' }, binding.field);
+    const subject = add('subjectSide', '读数方向', { actor: actorName + ' → ' + playerName, user: playerName + ' → ' + actorName }, binding.subjectSide || 'actor');
     const scale = add('scale', '来源刻度', {}, '');
     function showScales(previous) {
         const bipolar = field.value === 'trust' || field.value === 'liking';
@@ -295,7 +483,7 @@ function bindingEditor(binding = {}) {
         }
         name.parentElement.hidden = kind.value === 'status';
         tag.parentElement.hidden = label.parentElement.hidden = kind.value !== 'status';
-        scale.parentElement.hidden = scope.parentElement.hidden = !field.value;
+        scale.parentElement.hidden = scope.parentElement.hidden = subject.parentElement.hidden = !field.value;
     }
     kind.addEventListener('change', show);
     field.addEventListener('change', () => { showScales(scale.value); show(); });
@@ -391,57 +579,81 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const same = key === pair;
         pair = key;
         if (!same) {
-            el('unknown').checked = true;
+            el('unknown').checked = false;
             el('rules').open = false;
         }
         const profile = player();
         showPortraits(item, profile, list);
-        el('target').textContent = actor ? item.characterName + ' → ' + (profile.name || '当前人设') : '';
+        const playerName = profile.name || '当前人设';
+        const readingDirection = actor ? item.characterName + ' → ' + playerName : '';
+        const reverseDirection = actor ? playerName + ' → ' + item.characterName : '';
         el('body').hidden = !actor;
         el('analyze').disabled = !actor || !onRelationshipAnalyze || pending.has(key);
-        el('analyze').textContent = pending.has(key) ? '分析中…' : '分析关系';
+        el('analyze-label').textContent = pending.has(key) ? '分析中…' : '分析关系';
         const status = el('status');
         status.classList.toggle('is-error', Boolean(notices.get(key)?.error));
         status.textContent = actor ? notices.get(key)?.text || '' : '当前聊天没有角色。可在角色管理页同步来源。';
         if (!actor) {
-            showLabel(el('stage'), '');
+            el('current').hidden = true;
             showLabel(el('floor'), '');
-            showChangeLink(byId('es-rel-latest'), '');
             return;
         }
         const view = getRelationshipView(getChatState().characters[actor]?.relationship, player().key);
-        showLabel(el('stage'), coverStage(view.stages));
+        const relationshipStages = view.stages.filter(row => row.stageKind === 'relationship');
+        const current = currentRelationship(view, relationshipStages);
+        renderCurrentRelationship(current, same);
         showLabel(el('floor'), readingFloor(view));
         const fields = el('fields');
-        const open = new Set(same ? [...fields.querySelectorAll('details[open]')].map((n) => n.dataset.identity) : []);
+        const open = new Set(same ? [...fields.querySelectorAll('.es-rel-field[open]')].map(n => n.dataset.identity) : []);
+        const openHistory = new Set(same ? [...fields.querySelectorAll('.es-rel-field-history[open]')]
+            .map(n => n.closest('.es-rel-field').dataset.identity) : []);
         const focus = same && fields.contains(document.activeElement) ? document.activeElement.closest('details')?.dataset.identity : '';
-        const shown = view.fields.filter((r) => (Number.isFinite(r.rangeMin) && Number.isFinite(r.rangeMax)) || el('unknown').checked || Number.isFinite(r.value) || Number.isFinite(r.rawValue) || r.direction || r.trend || r.pendingCount || r.quote || r.locked);
-        const nodes = shown.map((r) => fieldCard(r, view.changes, open, view.cutoffTurnId));
-        fields.replaceChildren(...(nodes.length ? nodes : [note('还没有可显示的关系依据。可分析当前资料，或勾选「显示未知项」查看各分项。')]));
-        const shownCards = new Map(nodes.map((node) => [node.dataset.identity, node]));
-        const latest = findLast(view.changes, change => shownCards.has(fieldIdentity(change)));
-        const card = latest && shownCards.get(fieldIdentity(latest));
-        showChangeLink(byId('es-rel-latest'), card && [latest.label, latest.scope, changeReading(latest)].filter(Boolean).join(' · '),
-            latest?.turnId, () => card, latest && JSON.stringify([latest.turnId, latest.eventId]));
+        const shown = el('unknown').checked ? view.fields : view.fields.filter(row => Number.isFinite(row.value)
+            || Number.isFinite(row.rawValue) || Number.isFinite(row.unanchoredChange)
+            || displayedRange(row) || row.direction || row.trend || row.pendingCount || row.quote);
+        const exclusiveLabel = (item.characterName || '该角色') + '专属';
+        const nodes = shown.map(row => fieldCard(row, view.changes, open, openHistory, exclusiveLabel));
+        const primary = nodes.filter(node => node.dataset.subjectSide === 'actor');
+        const reverse = nodes.filter(node => node.dataset.subjectSide === 'user');
+        const authored = nodes.filter(node => node.dataset.subjectSide === 'author');
+        showLabel(el('target'), primary.length ? readingDirection : '');
+        fields.replaceChildren(...(nodes.length ? primary : [note('暂无可用读数。')]));
+        if (reverse.length) {
+            const group = make('section', 'es-rel-direction-group');
+            group.setAttribute('aria-label', reverseDirection);
+            group.append(make('h5', 'es-rel-reading-direction es-rel-direction-heading', reverseDirection), ...reverse);
+            fields.append(group);
+        }
+        if (authored.length) {
+            const group = make('section', 'es-rel-direction-group');
+            group.setAttribute('aria-label', exclusiveLabel);
+            group.append(...authored);
+            fields.append(group);
+        }
         if (focus) nodes.find((n) => n.dataset.identity === focus)?.querySelector('summary')?.focus({ preventScroll: true });
         const context = el('context-list');
         const expanded = new Set(same ? [...context.querySelectorAll('details[open]')].map(node => node.dataset.contextKey) : []);
         const stageSources = new Set(view.stages.map(row => JSON.stringify([row.id, row.scope, row.source, row.turnId, row.value, row.quote])));
-        const facts = view.facts.filter(row => !stageSources.has(JSON.stringify([row.id, row.scope, row.source, row.turnId, row.value, row.quote])));
-        const entries = [...facts.map(row => contextItem(row, '关系事实', expanded)), ...view.stages.map(row => contextItem(row, '卡片阶段', expanded))];
-        context.replaceChildren(...(entries.length ? entries : [note('当前没有已确认的关系背景。')]));
         const definitions = view.stageDefinitions || [];
-        el('rules').hidden = !(view.rules.length || definitions.length);
-        const current = diagnostics(actor);
-        el('rule-list').replaceChildren(...definitions.map((r) => contextItem(r, '作者阶段定义')), ...view.rules.map((r) => {
-            const active = current.find((d) => d.ruleId === r.id && d.source === r.source);
-            const label = join([kinds[r.kind] || '作者规则', active && '当前决策预览 · ' + (outcomes[active.status] || active.status)]);
-            return contextItem({ ...r, label:r.text || r.action || r.id }, label);
-        }));
+        const people = { actors: [actor, item.characterName, 'actor'].filter(Boolean),
+            players: [profile.key, profile.name, ...(profile.aliases || []), '{{user}}', 'user'].filter(Boolean) };
+        const controls = new Map([...definitions, ...view.rules].map(clause => [clause, authorControlFacts(view, clause, people)]));
+        const controlKeys = new Set([...controls.values()].flatMap(control => control.current.map(controlIdentity)));
+        const facts = view.facts.filter(row => relationshipIdentity(row) || (!controlKeys.has(controlIdentity(row))
+            && !stageSources.has(JSON.stringify([row.id, row.scope, row.source, row.turnId, row.value, row.quote]))));
+        const entries = [...facts.filter(row => !(current.kind === 'identity' && !row.scope && relationshipIdentity(row)
+            && relationshipName(row.value) === current.value)).map(row => contextItem(row, '关系事实', expanded)),
+            ...relationshipStages.filter(row => row !== current.row && relationshipName(row.stageLabel || row.value) !== current.value)
+                .map(row => contextItem(row, '当前关系阶段', expanded))];
+        el('context').hidden = !entries.length;
+        context.replaceChildren(...entries);
+        renderAuthorRules(currentAuthorRows(view, definitions, item, profile, people), controls);
     }
 
     function addBinding(binding) {
-        const editor = bindingEditor(binding);
+        const id = el('bind-character').value || actor;
+        const name = roster().find(entry => entry.characterId === id)?.characterName || '当前角色';
+        const editor = bindingEditor(binding, name, player().name || '当前人设');
         editors.push(editor);
         el('bindings').append(editor.node);
         return editor.node;
@@ -549,6 +761,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         byId('emotion-system-personality-character')?.addEventListener('change', renderPersonaStyles);
         byId('emotion-system-personality-lenses')?.addEventListener('click', renderPersonaStyles);
         el('character')?.addEventListener('change', (e) => { selectCharacter(e.target.value); render(e.target.value); });
+        el('stage-toggle')?.addEventListener('click', e => setStageEvidenceExpanded(e.currentTarget.getAttribute('aria-expanded') === 'false'));
         el('unknown')?.addEventListener('change', () => render());
         el('analyze')?.addEventListener('click', analyze);
         el('io')?.addEventListener('click', () => openIo(actor));
