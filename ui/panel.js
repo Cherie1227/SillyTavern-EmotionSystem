@@ -218,15 +218,30 @@ export function createEmotionPanelController({
 
     function renderNotebookCharacter(model, state = getChatState()) {
         const host = getHostContext();
-        const selected = (model || buildPanelModel(state, selectedCharacterId, {showAll:true})).selected;
+        const panelModel = model || buildPanelModel(state, selectedCharacterId, {showAll:true});
+        const selected = panelModel.selected;
+        const choices = headerCharacters(panelModel);
         const picker = {personality: 'emotion-system-personality-character', relationship: 'emotion-system-rel-character'}[currentTab];
         const choice = picker && byId(picker)?.selectedOptions?.[0];
-        const name = choice?.textContent || selected?.characterName || '';
-        notebook.identity(root(), choice ? {characterName:name,characterId:choice.value} : selected, host);
+        const id = choice?.value || selectedCharacterId;
+        const character = choices.find(item => item.characterId === id) || selected || choices[0];
+        const name = character?.characterName || '';
+        notebook.identity(root(), character, host);
+        const trigger = byId('es-notebook-character');
+        if (trigger) {
+            trigger.disabled = choices.length < 2;
+            trigger.setAttribute('aria-label', trigger.disabled ? (name || '当前没有角色') : name + '，切换角色');
+        }
         emotionPage.render(selected || null, {
             state, chat:host?.chat || [], headerActorName:name,
             playerName:getPersonalityPlayer?.()?.name || '', preprocessRules:getSettings()?.judgePreprocessRules || [],
         });
+    }
+
+    function headerCharacters(model) {
+        return ['panel', 'desire'].includes(currentTab)
+            ? model.characters
+            : (getRoster?.()?.characters || model.characters).filter(item => item.characterKind !== 'user');
     }
 
     function renderEvents(events) {
@@ -275,7 +290,7 @@ export function createEmotionPanelController({
         if (!summary) return;
         const state = getChatState();
         const model = buildPanelModel(state, selectedCharacterId, { showAll: true });
-        if (currentTab !== 'relationship' || !selectedCharacterId) selectedCharacterId = model.selectedCharacterId;
+        if (['panel', 'desire'].includes(currentTab) || !selectedCharacterId) selectedCharacterId = model.selectedCharacterId;
         const emotionPicker = byId('emotion-system-character-tabs');
         if (emotionPicker) {
             emotionPicker.replaceChildren(...model.characters.map((character) => {
@@ -317,12 +332,6 @@ export function createEmotionPanelController({
             return;
         }
         const selected = model.selected;
-        text('emotion-system-character-name', selected.characterName);
-        text('emotion-system-character-kind', `${characterSourceLabel(selected)} · ${characterKindLabel(selected.characterKind)}`);
-        const profileSection = byId('emotion-system-character-profile-section');
-        if (profileSection) profileSection.hidden = false;
-        text('emotion-system-character-profile', selected.profile || '尚未补充人物档案；判定时只使用正文与已激活世界书资料。');
-
         const padList = byId('emotion-system-pad-list');
         padList?.replaceChildren();
         for (const axis of selected.pad) {
@@ -1207,6 +1216,16 @@ export function createEmotionPanelController({
         emotionPage.bind();
         personality.bind();
         relationship.bind();
+        byId('es-notebook-character')?.addEventListener('click', (event) => {
+            const model = buildPanelModel(getChatState(), selectedCharacterId);
+            const picker = {personality: 'emotion-system-personality-character', relationship: 'emotion-system-rel-character'}[currentTab];
+            const id = (picker && byId(picker)?.value) || selectedCharacterId || model.selectedCharacterId;
+            relationship.openCharacterPicker(headerCharacters(model), id, next => {
+                if (next !== selectedCharacterId) bottle.close(false);
+                selectedCharacterId = next;
+                render();
+            }, event.currentTarget);
+        });
         desirePage.bind();
         io.bind();
         worldbook.bind();

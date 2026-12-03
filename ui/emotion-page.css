@@ -7,7 +7,7 @@
 }
 
 .es-aff-board { display: grid; gap: 1rem; }
-.es-aff-toolbar, .es-aff-filter-line, .es-aff-section-head, .es-aff-source {
+.es-aff-toolbar, .es-aff-filter-line, .es-aff-section-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -121,7 +121,7 @@
 .es-aff-card[open] .es-aff-preview { display: none; }
 .es-aff-card-body { display: grid; gap: .65rem; border-top: 1px solid var(--aff-line); padding: .8rem .95rem; font-size: calc(.84 * var(--es-type-size, 14px)); line-height: 1.6; }
 .es-aff-card-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.es-aff-card-meta, .es-aff-cause small, .es-aff-source span { color: var(--es-muted); font-size: calc(.73 * var(--es-type-size, 14px)); }
+.es-aff-card-meta, .es-aff-cause small { color: var(--es-muted); font-size: calc(.73 * var(--es-type-size, 14px)); }
 .es-aff-cause + .es-aff-cause { border-top: 1px solid var(--aff-line); padding-top: .65rem; }
 .es-aff-cause small { display: block; margin-top: .28rem; }
 #emotion-system-panel-page .es-aff-aux > summary {
@@ -131,7 +131,6 @@
 .es-aff-metrics { gap: 1.25rem; }
 .es-aff-metrics > section { min-width: 0; }
 .es-aff-metrics .emotion-system-card-heading { margin-bottom: .75rem; }
-.es-aff-source { justify-content: flex-start; }
 @container emotion-view (min-width: 570px) {
     .es-aff-list { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
@@ -172,9 +171,8 @@
 .es-notes-plot{display:block;margin:.55em 0 0;width:100%;height:76px;overflow:visible}.es-notes-plot .plot-grid{stroke:var(--es-line);stroke-width:.5}.es-notes-plot polyline{vector-effect:non-scaling-stroke}.es-notes-plot .plot-long{stroke:var(--es-muted);stroke-dasharray:3 3;stroke-width:1.2}.es-notes-plot .plot-instant{stroke:var(--aff-ink);stroke-width:2.5}.es-notes-plot .point-long{fill:var(--es-muted)}.es-notes-plot .point-instant{fill:var(--aff-ink)}
 .es-notes-plot-key{display:flex;flex-wrap:wrap;gap:.8em;line-height:1.6}
 .es-notes-plot-key span::before{content:'';display:inline-block;width:1em;border-top:2px solid var(--aff-ink);margin:0 .3em .2em 0}.es-notes-plot-key span+span::before{border-top:1px dashed var(--es-muted)}
-.es-notes-deck-source{border-top:1px dotted var(--es-line);margin-top:.55em;padding-top:.35em}.es-notes-deck-source summary,.es-notes-pulse-ledger summary{cursor:pointer;line-height:1.6}
-.es-notes-deck-source blockquote,.es-notes-pulse-proof blockquote{margin:.5em 0;padding:.12em .72em;border-inline-start:2px solid var(--es-accent);line-height:1.6;color:var(--es-text)}
-.es-notes-deck-source p,.es-notes-pulse-proof small,.es-notes-pulse-origin{color:var(--es-muted);font-size:.86em;line-height:1.65}
-.es-notes-pulse-ledger{border-block:1px dotted var(--es-line);padding:.5em 0}.es-notes-pulse-ledger summary span{float:right;color:var(--es-muted);font-size:.84em}.es-notes-pulse-dialog{max-width:min(90vw,28rem);padding:1.25em;background:var(--es-panel);color:var(--es-text);border:1px solid var(--es-line);font:inherit}
-#emotion-system-floating-panel .es-notes-heart{appearance:none;border:0;box-shadow:none;background:transparent;color:var(--es-accent);font:inherit;display:inline-flex;align-items:center;gap:.3em;min-height:28px;cursor:pointer;padding:0 .18em}#emotion-system-floating-panel .es-notes-heart[hidden]{display:none}
+.es-notes-deck-source{border-top:1px dotted var(--es-line);margin-top:.55em;padding-top:.35em}.es-notes-deck-source summary{cursor:pointer;line-height:1.6}
+.es-notes-deck-source blockquote{margin:.5em 0;padding:.12em .72em;border-inline-start:2px solid var(--es-accent);line-height:1.6;color:var(--es-text)}
+.es-notes-deck-source p{color:var(--es-muted);font-size:.86em;line-height:1.65}
+#emotion-system-floating-panel .es-notes-heart{color:var(--es-accent);display:inline-flex;align-items:center;gap:.3em;padding:0 .18em}#emotion-system-floating-panel .es-notes-heart[hidden]{display:none}
 @media(prefers-reduced-motion:no-preference){#emotion-system-floating-panel:not([data-tide-still]) .es-notes-heart-symbol{display:inline-block;animation:es-notes-pulse var(--es-pulse-period,1s) infinite}@keyframes es-notes-pulse{0%,43%,100%{transform:scale(1)}17%{transform:scale(1.13)}}}

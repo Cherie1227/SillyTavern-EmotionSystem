@@ -23,17 +23,17 @@
             </details>
         <button id="emotion-system-panel-close" class="emotion-system-icon-button" type="button" aria-label="关闭角色状态面板" title="关闭">×</button>
     </header>
-    <div class="fn-identity"><img id="es-notebook-portrait" alt="" hidden><strong id="es-notebook-actor"></strong><span id="es-notebook-heart"></span><span id="es-notebook-floor"></span></div>
+    <div class="fn-identity">
+        <button id="es-notebook-character" type="button" aria-haspopup="dialog" aria-controls="emotion-system-rel-picker" disabled>
+            <img id="es-notebook-portrait" alt="" hidden><strong id="es-notebook-actor"></strong>
+        </button>
+        <span id="es-notebook-heart" hidden></span><span id="es-notebook-floor"></span>
+    </div>
     <div class="emotion-system-floating-body">
         <section id="es-notebook-index" class="emotion-system-page fn-index" data-emotion-page="home" aria-label="角色状态目录">
             <div class="fn-mast">
                 <h3 lang="en"><span aria-hidden="true">[</span>Field<br><i>Notes.</i><span aria-hidden="true">]</span></h3>
                 <p>角色状态目录<small lang="en">Character index</small></p>
-                <nav class="fn-home-tools" aria-label="管理与配置">
-                    <button type="button" data-notebook-open="settings">API 与流程</button>
-                    <button type="button" data-notebook-open="characters">角色管理</button>
-                    <button type="button" data-notebook-open="injection">收发与注入</button>
-                </nav>
             </div>
             <nav class="fn-specimens" aria-label="角色状态章节">
                 <svg class="fn-paths" viewBox="0 0 340 420" preserveAspectRatio="none" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width=".7"><path stroke-dasharray="2 5" d="M0 27Q73 25 107 56T236 74Q272 7 340 23M224 22v77h88v156h-30v150"/><path d="M102 0q50 79 10 148t37 93q99 20 70 69t42 94"/><path stroke-dasharray="2 3" d="M105 4v62H37v136h73v79"/></g><g fill="currentColor"><circle cx="37" cy="202" r="2"/><circle cx="237" cy="74" r="3"/><circle cx="282" cy="409" r="2"/></g></svg>
@@ -58,6 +58,10 @@
                 <span><strong>收发与注入</strong><small>世界书、分析记录与正文提示</small></span><i aria-hidden="true">↗</i>
             </button>
         </section>
+        <dialog id="emotion-system-rel-picker" class="es-rel-picker" aria-labelledby="emotion-system-rel-choice-title">
+            <div class="es-rel-title"><h4 id="emotion-system-rel-choice-title">选择角色</h4><button type="button" id="emotion-system-rel-dismiss" aria-label="关闭角色选择">×</button></div>
+            <div id="emotion-system-rel-choices"></div>
+        </dialog>
         <dialog id="es-tide-bottle-sheet" class="es-bottle-sheet" aria-labelledby="es-tide-bottle-title">
             <header class="es-bottle-sheet-head">
                 <div><h3 id="es-tide-bottle-title">最近变化</h3></div>
@@ -136,11 +140,6 @@
                     <summary>最近变化与判定原因</summary>
                     <div id="emotion-system-event-list" class="emotion-system-event-list"></div>
                 </details>
-                <details id="emotion-system-character-profile-section" class="es-aff-aux emotion-system-card emotion-system-profile-section">
-                    <summary>人物档案与来源</summary>
-                    <div class="es-aff-source"><strong id="emotion-system-character-name"></strong><span id="emotion-system-character-kind"></span></div>
-                    <pre id="emotion-system-character-profile" class="emotion-system-profile"></pre>
-                </details>
             </div>
         </section>
 
@@ -161,10 +160,6 @@
                     </svg>
                     <div class="es-rel-person" id="emotion-system-rel-persona"><span class="es-rel-portrait"></span><strong></strong><small>当前人设</small></div>
                 </div>
-                <dialog id="emotion-system-rel-picker" class="es-rel-picker" aria-labelledby="emotion-system-rel-choice-title">
-                    <div class="es-rel-title"><h4 id="emotion-system-rel-choice-title">选择角色</h4><button type="button" id="emotion-system-rel-dismiss" aria-label="关闭角色选择">×</button></div>
-                    <div id="emotion-system-rel-choices"></div>
-                </dialog>
             </div>
             <p id="emotion-system-rel-status" class="emotion-system-api-status" role="status"></p>
             <div id="emotion-system-rel-body" class="es-rel-body" hidden>
@@ -540,5 +535,5 @@
             <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" data-fn-tabgroup="tools" role="tab" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span>收发与注入</span></button>
         </div>
     </div>
-    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.7</span></footer>
+    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.8</span></footer>
 </div>

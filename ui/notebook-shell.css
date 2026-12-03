@@ -44,7 +44,7 @@
 }
 #emotion-system-floating-panel.fn-notebook .emotion-system-floating-header {
     display:flex; align-items:center; gap:clamp(4px,1.6cqi,12px); flex:none; min-height:45px; height:auto;
-    margin:7px var(--es-gutter) 0; padding:0; border:0; border-top:2px solid var(--es-heading);
+    margin:7px var(--es-gutter) 0; padding:0; border:0;
     border-bottom:1px dotted var(--es-line); z-index:6; overflow:visible; isolation:auto;
 }
 #emotion-system-floating-panel.fn-notebook .emotion-system-floating-header::before,
@@ -52,7 +52,7 @@
 #emotion-system-floating-panel.fn-notebook .emotion-system-floating-header > h2 {
     margin:0 auto 0 0; padding:0; font:650 1.04em/1.3 var(--fn-serif); letter-spacing:.07em; flex:1 1 auto;
 }
-#emotion-system-floating-panel.fn-notebook :is(.emotion-system-floating-header button,.es-type-picker > summary,.fn-chapter button,.fn-home-tools button,.fn-tools button,.fn-specimen,.es-statusbar button) {
+#emotion-system-floating-panel.fn-notebook :is(.emotion-system-floating-header button,.es-type-picker > summary,.fn-chapter button,.fn-tools button,.fn-specimen,.es-statusbar button) {
     appearance:none; min-width:0; height:auto; width:auto; padding:4px; border:0; border-radius:0;
     background:none; box-shadow:none; color:inherit; font-family:inherit; cursor:pointer; text-shadow:none; touch-action:manipulation;
 }
@@ -67,6 +67,18 @@
 #emotion-system-floating-panel.fn-notebook .es-type-picker button[aria-pressed=true] {color:var(--es-accent);border-color:var(--es-accent)}
 #emotion-system-floating-panel.fn-notebook .fn-reading-toggles {display:flex;gap:8px}
 #emotion-system-floating-panel.fn-notebook .fn-identity {display:flex;align-items:center;gap:7px;margin-inline:var(--es-gutter);min-height:33px;flex:none;font-size:.86em}
+#emotion-system-floating-panel.fn-notebook #es-notebook-character {
+    appearance:none; display:inline-flex; align-items:center; gap:.45em; width:auto; min-width:0; min-height:38px;
+    padding:0 .25em 0 0; border:0; border-radius:0; background:transparent; box-shadow:none;
+    color:inherit; font:inherit; text-shadow:none; touch-action:manipulation;
+}
+#emotion-system-floating-panel.fn-notebook #es-notebook-character:not(:disabled) { cursor:pointer; }
+#emotion-system-floating-panel.fn-notebook #es-notebook-character:not(:disabled)::after {
+    content:""; flex:none; width:5px; height:5px; border-right:1px solid; border-bottom:1px solid;
+    transform:rotate(45deg); margin-inline-start:.12em; color:var(--es-accent);
+}
+#emotion-system-floating-panel.fn-notebook #es-notebook-character:focus-visible { outline:2px solid var(--es-accent); }
+#emotion-system-floating-panel.fn-notebook #es-notebook-character:disabled { opacity:1; }
 #emotion-system-floating-panel.fn-notebook .fn-identity strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #es-notebook-portrait {width:23px;height:23px;object-fit:cover;border-radius:50%;filter:grayscale(1)}
 #es-notebook-floor {margin-inline-start:auto;color:var(--es-muted);white-space:nowrap;font:.85em var(--fn-mono)}
@@ -80,8 +92,8 @@
     display: grid;
     flex: none;
     grid-template-columns: minmax(0, 1fr) max-content;
-    grid-template-areas: "title tools" "caption tools";
-    align-items: start;
+    grid-template-areas: "title caption";
+    align-items: end;
     gap: 1em clamp(12px, 4cqi, 36px);
     padding: clamp(20px, 5cqi, 36px) 0 clamp(14px, 3.5cqi, 26px);
 }
@@ -113,37 +125,6 @@
     font: italic .82em/1.3 var(--fn-display-serif);
     color: var(--es-muted);
     letter-spacing: .01em;
-}
-.fn-home-tools {
-    grid-area: tools;
-    display: grid;
-    align-content: start;
-    gap: .36em;
-    margin-block-start: .3em;
-}
-#emotion-system-floating-panel.fn-notebook .fn-home-tools button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: .8em;
-    min-height: max(29px, 2em);
-    padding: .22em .8em;
-    border: 1px solid var(--fn-rule);
-    border-radius: 2em;
-    color: var(--es-heading);
-    font: 500 .85em/1.35 var(--fn-sans);
-}
-.fn-home-tools button::after {
-    content: "";
-    height: 4px;
-    width: 4px;
-    border-radius: 50%;
-    background: currentColor;
-}
-#emotion-system-floating-panel.fn-notebook .fn-home-tools button:is(:hover, :focus-visible, :active) {
-    color: var(--es-bg);
-    background: var(--es-accent);
-    border-color: var(--es-accent);
 }
 #emotion-system-floating-panel.fn-notebook .fn-specimens {
     position: relative;
@@ -321,8 +302,35 @@
   /* The shared mobile layout sizes the panel against the viewport. */
   #emotion-system-floating-panel.fn-notebook {width:auto;--es-gutter:clamp(17px,5vw,29px)}
 }
-@container es-shell (max-width: 330px) {
-  #emotion-system-floating-panel.fn-notebook .fn-mast {grid-template-areas:"title tools" "caption caption";}
+@media (max-width: 640px) {
+    #emotion-system-floating-panel.fn-notebook[data-fn-page="home"] .fn-index {
+        display: grid;
+        box-sizing: border-box;
+        height: 100%;
+        grid-template-rows: auto minmax(12em, 1fr);
+        padding-block-end: .65em;
+    }
+    #emotion-system-floating-panel.fn-notebook .fn-mast { padding-block: .75em .85em; }
+    #emotion-system-floating-panel.fn-notebook .fn-index .fn-specimens {
+        grid-template-columns: minmax(0,.93fr) minmax(0,1.07fr);
+        grid-template-rows: repeat(2,minmax(min-content,1fr));
+        gap: .85em 9%;
+        padding-block: .3em .2em;
+        min-height: 0;
+    }
+    #emotion-system-floating-panel.fn-notebook .fn-specimens .fn-specimen {
+        box-sizing: border-box;
+        align-self: stretch;
+        min-height: 0;
+        height: auto;
+        width: 100%;
+        margin: 0;
+    }
+    #emotion-system-floating-panel.fn-notebook .fn-index .fn-specimen:is([data-notebook-open="relationship"],[data-notebook-open="personality"]) {
+        padding-block-start: clamp(.6em, 2dvh, 1.45em);
+    }
+    #emotion-system-floating-panel.fn-notebook .fn-index .fn-plate { flex: 1; aspect-ratio: auto; width: 100%; min-height: 4em; }
+    #emotion-system-floating-panel.fn-notebook .fn-index .fn-caption { flex: none; padding-block-start: .25em; }
 }
 @media(max-height:600px) {#emotion-system-floating-panel.fn-notebook .fn-chapter {padding-bottom:3px}#emotion-system-floating-panel.fn-notebook .fn-chapter h3{font-size:1.45em}}
 
