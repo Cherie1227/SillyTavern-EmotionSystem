@@ -15,12 +15,37 @@ const fmt = (value, field) => {
     const a = Math.abs(value), rounded = Math.round(a * 100) / 100;
     // A displayed score must remain on the same side of a stage boundary.
     const safe = Math.floor(rounded) > Math.floor(a) ? Math.floor(a * 100) / 100 : rounded;
-    const prefix = value < 0 ? '−' : field === 'resentment' ? '' : '+';
+    const [minimum] = relationshipBounds(field);
+    const prefix = value < 0 ? '−' : minimum < 0 ? '+' : '';
     return value === 0 ? '0' : prefix + (safe === 0 ? '<0.01' : String(safe));
 };
 const turn = (id) => id ? String(id).replace(/^m(\d+)-.*$/, '第 $1 楼') : '';
 const join = (items) => items.filter((v) => v !== null && v !== undefined && v !== '').join(' · ');
 const note = (value) => make('p', 'emotion-system-card-note', value);
+
+function coverStage(stages) {
+    const labels = new Set();
+    for (const row of stages) {
+        if (row.scope) continue;
+        const raw = row.stageLabel || row.value;
+        const label = typeof raw === 'string' ? raw.trim() : raw;
+        if (Number.isFinite(label)) labels.add('第 ' + label + ' 阶段');
+        else if (typeof label === 'string' && label && !/^(?:未知|未确认|未定|无|暂无|unknown|none)$/iu.test(label)) labels.add(label);
+    }
+    return labels.size === 1 ? labels.values().next().value : '';
+}
+
+function readingFloor(view) {
+    const turns = [view.cutoffTurnId, ...view.processedTurns,
+        ...[...view.fields, ...view.facts, ...view.stages].map(row => row.turnId)];
+    const latest = turns.reduce((max, id) => Math.max(max, Number(/^m(\d+)-s/.exec(id || '')?.[1] ?? -1)), -1);
+    return latest < 0 ? '' : '第 ' + latest + ' 楼';
+}
+
+function showLabel(node, text) {
+    node.textContent = text;
+    node.hidden = !text;
+}
 
 function option(value, label) {
     const node = make('option', '', label);
@@ -148,7 +173,7 @@ function fieldCard(row, changes, open, cutoff) {
         const guide = make('span', 'es-rel-unscored');
         guide.setAttribute('aria-hidden', 'true');
         head.append(guide);
-        if (value.textContent !== '未知') card.classList.add('has-reading-text');
+        card.classList.add(value.textContent === '未知' ? 'is-unknown' : 'has-reading-text');
     }
     const state = [];
     if ((Number.isFinite(row.rawValue) || range?.raw) && !Number.isFinite(row.value)) state.push('作者原刻度');
@@ -156,9 +181,9 @@ function fieldCard(row, changes, open, cutoff) {
     if (row.stage && row.stage !== '未知') state.push(row.stage);
     if (row.locked) state.push('作者锁定');
     if (row.pendingCount) state.push('日常线索 ' + row.pendingCount + ' / 3');
-    if (state.length) head.append(make('small', 'es-rel-caption', join(state)));
     card.append(head);
     const contents = make('div', 'es-rel-field-detail');
+    if (state.length) contents.append(note(join(state)));
     const source = sources[row.owner] || sources[row.source] || row.source;
     const provenance = [...new Set([source, row.binding, row.evidenceSource && (sources[row.evidenceSource] || row.evidenceSource), turn(row.turnId)].filter(Boolean))];
     if (provenance.length) contents.append(note(join(provenance)));
@@ -193,14 +218,24 @@ function fieldCard(row, changes, open, cutoff) {
     return card;
 }
 
-function contextItem(row, kind) {
-    const box = make('div', 'es-rel-context-item');
+function contextItem(row, kind, open) {
     const value = row.value === true ? '已成立' : row.value === false ? '已失效' : row.value;
-    box.append(make('strong', '', row.label || row.key || row.text), make('span', '', join([kind, value, turn(row.turnId)])));
+    const label = row.label || row.key || row.text;
+    const box = make('div', 'es-rel-context-item');
+    const meta = open ? [kind, turn(row.turnId)] : [kind, value, turn(row.turnId)];
+    if (!open) box.append(make('strong', '', label));
+    box.append(make('span', '', join(meta)));
     if (row.source) box.append(note('出处 · ' + (sources[row.source] || row.source)));
     if (row.scope || row.initiator || row.recipient) box.append(note(join([row.scope, row.initiator && '发起 ' + row.initiator, row.recipient && '接收 ' + row.recipient])));
     if (row.quote) box.append(make('blockquote', '', row.quote));
-    return box;
+    if (!open) return box;
+    const entry = make('details', 'es-rel-context-entry');
+    entry.dataset.contextKey = JSON.stringify([kind, row.id, row.scope, row.source]);
+    entry.open = open.has(entry.dataset.contextKey);
+    const head = make('summary');
+    head.append(make('strong', '', label), make('small', '', value === label ? '' : value));
+    entry.append(head, box);
+    return entry;
 }
 
 function bindingEditor(binding = {}) {
@@ -356,7 +391,7 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const same = key === pair;
         pair = key;
         if (!same) {
-            el('unknown').checked = false;
+            el('unknown').checked = true;
             el('rules').open = false;
         }
         const profile = player();
@@ -369,10 +404,14 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         status.classList.toggle('is-error', Boolean(notices.get(key)?.error));
         status.textContent = actor ? notices.get(key)?.text || '' : '当前聊天没有角色。可在角色管理页同步来源。';
         if (!actor) {
+            showLabel(el('stage'), '');
+            showLabel(el('floor'), '');
             showChangeLink(byId('es-rel-latest'), '');
             return;
         }
         const view = getRelationshipView(getChatState().characters[actor]?.relationship, player().key);
+        showLabel(el('stage'), coverStage(view.stages));
+        showLabel(el('floor'), readingFloor(view));
         const fields = el('fields');
         const open = new Set(same ? [...fields.querySelectorAll('details[open]')].map((n) => n.dataset.identity) : []);
         const focus = same && fields.contains(document.activeElement) ? document.activeElement.closest('details')?.dataset.identity : '';
@@ -385,9 +424,12 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         showChangeLink(byId('es-rel-latest'), card && [latest.label, latest.scope, changeReading(latest)].filter(Boolean).join(' · '),
             latest?.turnId, () => card, latest && JSON.stringify([latest.turnId, latest.eventId]));
         if (focus) nodes.find((n) => n.dataset.identity === focus)?.querySelector('summary')?.focus({ preventScroll: true });
-        const facts = [...view.facts.map((r) => contextItem(r, '关系事实')), ...view.stages.map((r) => contextItem(r, '卡片阶段'))];
-        el('context').hidden = !facts.length;
-        el('context-list').replaceChildren(...facts);
+        const context = el('context-list');
+        const expanded = new Set(same ? [...context.querySelectorAll('details[open]')].map(node => node.dataset.contextKey) : []);
+        const stageSources = new Set(view.stages.map(row => JSON.stringify([row.id, row.scope, row.source, row.turnId, row.value, row.quote])));
+        const facts = view.facts.filter(row => !stageSources.has(JSON.stringify([row.id, row.scope, row.source, row.turnId, row.value, row.quote])));
+        const entries = [...facts.map(row => contextItem(row, '关系事实', expanded)), ...view.stages.map(row => contextItem(row, '卡片阶段', expanded))];
+        context.replaceChildren(...(entries.length ? entries : [note('当前没有已确认的关系背景。')]));
         const definitions = view.stageDefinitions || [];
         el('rules').hidden = !(view.rules.length || definitions.length);
         const current = diagnostics(actor);
@@ -491,9 +533,6 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
 
     function bind() {
         const dialog = el('picker');
-        const fields = el('fields')?.closest('section');
-        const latest = byId('es-rel-latest');
-        if (fields && latest) fields.after(latest);
         el('choose')?.addEventListener('click', (event) => {
             openCharacterPicker(roster(), actor, id => {
                 const picker = el('character');

@@ -46,23 +46,41 @@
 
 /* The current signal and its dial share a spread; goal details open like index entries. */
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-impulse-card {
-    margin: 0; padding: .5em 0 .8em; border: 0; border-top: 1px solid var(--es-heading);
+    margin: 0; padding: .1em 0 .25em; border: 0;
     border-radius: 0; background: transparent;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-impulse-card .es-wants-heading {
-    padding: .3em 0; border: 0;
+    justify-content: start; gap: .7em; padding: .3em 0; border: 0;
+}
+#emotion-system-desire-page .es-wants-impulse-code {
+    color: var(--es-muted); letter-spacing: .12em;
+    --fn-text-face: var(--fn-mono); --fn-text-size: var(--fn-caption);
 }
 #emotion-system-desire-page #emotion-system-impulse-card .es-wants-heading h4 { --fn-text-size: var(--fn-control); color: var(--es-accent); }
 #emotion-system-desire-page #emotion-system-impulse-card .es-wants-heading h4::before {
     content: ''; display: inline-block; width: .9em; margin-inline-end: .45em; border-bottom: 2px solid currentColor; vertical-align: middle;
 }
-#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-impulse-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-impulse-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; margin-top: 0; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-signal {
+    border-block-end: 1px solid var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-signal .es-wants-item {
+    border-block-end: 0;
+}
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-impulse-list .es-wants-item-head {
-    grid-template-columns: minmax(0,1fr) minmax(72px,31%); align-items: center; column-gap: 1em; padding: .22em 0 .6em;
+    grid-template-columns: minmax(0,1fr) minmax(72px,31%); align-items: center; column-gap: .7em;
+    min-height: 4.5em; padding: .15em 0 .35em;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-impulse-list .es-wants-item-lead strong {
-    --fn-text-size: calc(var(--es-type-size) * 1.58); line-height: 1.35;
+    --fn-text-size: calc(var(--es-type-size) * 1.68); line-height: 1.28;
 }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-signal > .es-wants-link {
+    display: flex; align-items: center; justify-content: space-between; gap: .5em;
+    width: 100%; min-height: 40px; padding: .25em 0; border: 0; border-block-start: 1px dashed var(--es-line);
+    border-radius: 0; background: transparent; text-align: start; color: var(--es-accent);
+}
+#emotion-system-desire-page .es-wants-signal > .es-wants-link::after { content: '↘'; font-family: var(--fn-mono); }
+#emotion-system-desire-page .es-wants-no-impulse { padding-block: .6em .75em; }
 #emotion-system-desire-page .es-impulse-reason {
     display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     --fn-text-size: var(--fn-control); color: var(--es-muted); line-height: 1.55;
@@ -77,10 +95,10 @@
 #emotion-system-desire-page .es-wants-dial small { --fn-text-face: var(--fn-mono); --fn-text-size: var(--fn-caption); }
 #emotion-system-desire-page .es-dial-tick { stroke: var(--es-muted); stroke-width: .8; }
 #emotion-system-desire-page .es-wants-dial::after {content:none}
-#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-group { padding: 0; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-group { padding: 0; gap: 0; }
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-group .es-wants-item-head {
     display: grid; grid-template-columns: minmax(0, 1fr) auto .75em; align-items: center;
-    gap: .2em .65em; padding: .65em 0; min-height: 3.5em;
+    gap: .2em .65em; padding: .45em 0; min-height: 3.5em;
 }
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-group .es-wants-item-head:has(.es-goal-direction) {
     grid-template-columns: 2em minmax(0,1fr) auto .75em;
@@ -119,6 +137,27 @@
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page > .es-state-heading {
     padding: .2em 0 .5em; gap: 0; flex: 0 0 auto;
 }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions {
+    display: grid; grid-template-columns: minmax(0,1fr) max-content; align-items: center;
+    width: min(100%, 31em); gap: .45em; padding-block-end: .18em; border-block-end: 1px dotted var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions :is(select, button) {
+    min-height: max(40px, 2.6em); border: 0; border-radius: 2px; background-color: transparent; box-shadow: none;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions select {
+    appearance: none; width: 100%; max-width: none; padding-inline: .2em 1.35em;
+    color: var(--es-text); text-overflow: ellipsis;
+    background-image: linear-gradient(45deg, transparent 50%, var(--es-accent) 50%),
+        linear-gradient(135deg, var(--es-accent) 50%, transparent 50%);
+    background-position: right .53em center, right .28em center; background-size: .26em .26em; background-repeat: no-repeat;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions select:disabled { background-image: none; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions .is-primary {
+    display: inline-flex; align-items: center; gap: .55em; padding-inline: .45em; color: var(--es-accent); font-weight: 650;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-state-actions .is-primary::after {
+    content: ''; width: .34em; height: .34em; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg);
+}
 #emotion-system-desire-page > .es-state-heading > div:first-child {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
@@ -130,3 +169,26 @@
 #emotion-system-floating-panel.fn-notebook #emotion-system-impulse-list .es-wants-reading.es-wants-dial b {color:var(--es-accent)}
 
 #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page { row-gap: 1.05em; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-desire-content { gap: .75em; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-goals {
+    position: relative; padding-block: .15em 0;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-goals .es-wants-heading {
+    min-height: 40px; padding-block: .15em .5em; padding-inline-end: 5em;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-goal-filters {
+    margin: 0; border: 0;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-goal-filters[open] {
+    padding-block: .25em; border-block-end: 1px dotted var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-goal-filters > summary {
+    position: absolute; inset-block-start: 0; inset-inline-end: 0;
+    min-height: 40px; padding-inline: .25em .1em; color: var(--es-accent);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-goal-filters > summary span {
+    display: block; margin: 0; width: 5px; height: 5px; overflow: hidden; font-size: 0;
+    border-radius: 50%; background: currentColor; color: var(--es-accent);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-goal-filters > summary span:empty { display: none; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-help { margin-block: .3em 0; }
