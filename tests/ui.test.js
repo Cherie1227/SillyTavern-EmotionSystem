@@ -69,7 +69,7 @@ test('模型拉取、搜索选择和最近楼层日志下载均已接线', () =>
 });
 
 test('面板支持打开关闭、拖动和明确时间标签', () => {
-    assert.match(renderer, /function open\(\)/);
+    assert.match(renderer, /function open\(/);
     assert.match(renderer, /function close\(\)/);
     assert.match(renderer, /setPointerCapture/);
     assert.match(renderer, /现实结算：/);
