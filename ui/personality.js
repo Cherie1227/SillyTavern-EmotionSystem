@@ -212,10 +212,15 @@ function habitDetails(habit, open, player) {
     item.dataset.habitStatus = habit.status;
     item.open = open.has(habit.id);
     const title = make('summary');
-    title.append(make('strong', '', habit.meaning || habit.reactions?.join('、') || '习惯记录'),
-        make('small', '', habitStatuses[habit.status] || '历史记录'));
     const floor = floorName(habit.turnId);
-    if (floor) title.prepend(make('small', 'es-habit-floor', floor.replace('#','第 ') + ' 楼'));
+    const location = make('small','es-habit-floor', sourceNames[habit.source] || habitStatuses[habit.status] || '习惯记录');
+    if (floor) location.replaceChildren('第 ', make('i','',floor.slice(1)), ' 楼');
+    if (habitStatuses[habit.status] && location.textContent !== habitStatuses[habit.status]) {
+        location.append(document.createTextNode(' · ' + habitStatuses[habit.status]));
+    }
+    const action = make('small','es-habit-action');
+    action.append(make('span', 'es-fold-closed', '展开便签'), make('span', 'es-fold-open', '收起便签'));
+    title.append(location, make('strong', '', habit.meaning || habit.reactions?.join('、') || '习惯记录'), action);
     item.append(title);
     const body = make('div', 'es-persona-habit-detail');
     const add = (label, value) => {
@@ -251,9 +256,7 @@ function habitDetails(habit, open, player) {
     const source = sourceNames[habit.source] || ({ story: '剧情正文', card: '角色卡' })[habit.source] || habit.source;
     add('依据', [source, floorName(habit.turnId), habit.evidenceCount ? habit.evidenceCount + ' 条证据' : ''].filter(Boolean).join(' · '));
     if (habit.quote) {
-        const evidence = make('details', 'es-persona-note-source');
-        evidence.append(make('summary', '', '查看原文'), make('blockquote', '', habit.quote));
-        body.append(evidence);
+        body.append(make('blockquote', '', habit.quote));
     }
     const last = habit.lastOpportunity;
     if (last?.quote) {
@@ -334,7 +337,7 @@ function commitmentClues(state, characterId, player) {
             const supported = [fact.anchorQuote, fact.reactionQuote].filter(quote => typeof quote === 'string' && quote.trim());
             if (!supported.length) continue;
             const id = JSON.stringify([log.turnId, log.eventId, change.desireId]);
-            if (!clues.has(id)) clues.set(id, { id, turnId: log.turnId, title: change.label || goal.label, quotes: new Set() });
+            if (!clues.has(id)) clues.set(id, { id, goalId: change.desireId, turnId: log.turnId, title: change.label || goal.label, quotes: new Set() });
             const quotes = clues.get(id).quotes;
             for (const quote of supported) quotes.add(quote);
         }
@@ -351,42 +354,50 @@ function renderCommitments(state, characterId, player, sameSelection) {
             make('p', 'es-record-explanation', '有承诺原句时可在这里按楼层查阅。'));
         return;
     }
-    const open = new Set(sameSelection ? [...list.querySelectorAll('[data-commitment-clue][open]')].map(e => e.dataset.commitmentClue) : []);
-    const heading = make('div', 'es-record-group-heading');
-    heading.append(make('h5', '', '与目标有关的承诺线索'), make('small', '', clues.length + ' 条'));
-    const explanation = make('p', 'es-record-explanation',
-        '这些正文记录来自与' + (player.name || '你') + '有关的目标。承诺双方及履行状态尚未单独记录。');
-    const turns = [...new Set(clues.map(clue => clue.turnId))];
-    const previous = sameSelection ? list.querySelector('[data-pledge-turn][aria-pressed="true"]')?.dataset.pledgeTurn : '';
-    const turnId = turns.includes(previous) ? previous : turns[0];
-    const floors = make('nav', 'es-note-tabs es-pledge-floors');
-    floors.setAttribute('aria-label','承诺记录楼层');
-    const records = clues.map(clue => {
-        const item = make('details', 'es-record-pledge');
-        item.dataset.commitmentClue = clue.id;
-        item.dataset.pledgeRecordTurn = clue.turnId;
-        item.open = open.has(clue.id);
-        const summary = make('summary');
-        summary.append(make('strong', '', clue.title || '目标记录'), make('small', '', floorName(clue.turnId)));
-        item.append(summary, ...[...clue.quotes].map(quote => make('blockquote', '', quote)));
-        return item;
-    });
-    function selectFloor(id) {
-        for (const record of records) record.hidden = record.dataset.pledgeRecordTurn !== id;
-        for (const choice of floors.children) choice.setAttribute('aria-pressed', String(choice.dataset.pledgeTurn === id));
+    const previous = new Map(sameSelection ? [...list.querySelectorAll('[data-pledge-goal]')].map(book =>
+        [book.dataset.pledgeGoal, { open: book.open, turn: book.querySelector('[aria-pressed="true"]')?.dataset.pledgeTurn }]) : []);
+    const goals = new Map();
+    for (const clue of clues) {
+        if (!goals.has(clue.goalId)) goals.set(clue.goalId, []);
+        goals.get(clue.goalId).push(clue);
     }
-    if (turns.length > 1) {
-        for (const id of turns) {
-            const number = floorName(id);
-            const choice = make('button','', number ? number.slice(1) + ' 楼' : '历史记录');
-            choice.type = 'button';
-            choice.dataset.pledgeTurn = id;
-            choice.onclick = () => selectFloor(id);
-            floors.append(choice);
+    const books = [];
+    for (const [goalId, entries] of goals) {
+        const book = make('details', 'es-pledge-book');
+        book.dataset.pledgeGoal = goalId;
+        book.open = previous.get(goalId)?.open ?? books.length === 0;
+        const turns = [...new Set(entries.map(entry => entry.turnId))];
+        const head = make('summary');
+        head.append(make('small', '', '与' + (player.name || '你') + '有关的目标'),
+            make('strong','',entries[0].title || '承诺线索'),
+            make('small','',turns.length + ' 个楼层 · ' + entries.length + ' 条正文记录'));
+        const nav = make('nav','es-pledge-floors');
+        nav.setAttribute('aria-label','承诺记录楼层');
+        const page = make('div', 'es-pledge-page');
+        page.setAttribute('aria-live', 'polite');
+        function select(turn) {
+            for (const tab of nav.children) tab.setAttribute('aria-pressed', String(tab.dataset.pledgeTurn === turn));
+            const records = entries.filter(entry => entry.turnId === turn).map(entry => {
+                const record = make('div','es-pledge-record');
+                record.dataset.commitmentClue = entry.id;
+                record.append(make('small','','正文原句'), ...[...entry.quotes].map(q => make('blockquote','',q)));
+                return record;
+            });
+            page.replaceChildren(...records);
         }
-        selectFloor(turnId);
+        for (const turn of turns) {
+            const floor = floorName(turn);
+            const tab = make('button','',floor ? '第 ' + floor.slice(1) + ' 楼' : '历史记录');
+            tab.type = 'button';
+            tab.dataset.pledgeTurn = turn;
+            tab.onclick = () => select(turn);
+            nav.append(tab);
+        }
+        select(turns.includes(previous.get(goalId)?.turn) ? previous.get(goalId).turn : turns[0]);
+        book.append(head, nav, page);
+        books.push(book);
     }
-    list.replaceChildren(heading, explanation, ...(turns.length > 1 ? [floors] : []), ...records);
+    list.replaceChildren(...books, make('p','es-record-explanation','按关联目标整理正文原句。履行状态尚未记录。'));
 }
 
 function chartRow(domain, selected, choose, otherValue, otherLabel, comparisonHint) {
@@ -395,7 +406,7 @@ function chartRow(domain, selected, choose, otherValue, otherLabel, comparisonHi
     row.dataset.domain = domain.id;
     if (comparisonHint) row.title = comparisonHint;
     row.setAttribute('aria-pressed', String(selected));
-    row.setAttribute('aria-controls', 'emotion-system-personality-facets');
+    row.setAttribute('aria-controls', 'emotion-system-personality-fold');
     row.setAttribute('aria-label', `${domain.label}，初始${score(domain.baseline)}，当前${score(domain.current)}，${domain.known}/${domain.total} 项侧面有依据`);
     const name = make('span', 'es-persona-axis-name');
     name.append(make('b', '', domain.id), make('span', '', domain.label));
@@ -455,6 +466,7 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         }));
         picker.disabled = !character;
         el('body').hidden = !character;
+        el('page').querySelector('nav[aria-label="人格分区"]').hidden = !character;
         const button = el('analyze');
         if (!character) {
             index?.reset();
@@ -538,8 +550,12 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
             domainId = id;
             foldOpen = true;
             render();
+            const fold = el('fold');
+            fold.classList.remove('es-turned');
+            void fold.offsetWidth;
+            fold.classList.add('es-turned');
             el('domain-title').focus({preventScroll:true});
-            el('fold').scrollIntoView({block:'nearest'});
+            fold.scrollIntoView({block:'center'});
         }, comparisonValue(domain.id), otherLabel, other && comparisonValue(domain.id) === null
             ? '两侧可计算的侧面不同，点开可逐项对照。' : '')));
         for (const axis of chart.children) axis.setAttribute('aria-expanded', axis.getAttribute('aria-pressed'));
@@ -547,7 +563,9 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         const facets = el('facets');
         const open = new Set(sameRecords ? [...facets.querySelectorAll('[data-facet-id][open]')].map(node => node.dataset.facetId) : []);
         const details = facet => facetDetails(facet, open.has(facet.id), otherFacets.get(facet.id), lens === 'user' ? userLabel : '对外', otherLabel, player);
-        el('domain-title').textContent = active.label + ' · 人格侧面';
+        el('fold').dataset.domain = active.id;
+        el('fold').querySelector('.es-atlas-seal').textContent = active.id;
+        el('domain-title').textContent = active.label;
         el('back').hidden = false;
         facets.replaceChildren(...(foldOpen ? view.facets.filter(facet => facet.domain === domainId).map(details) : []));
         const traceButton = el('trace');
@@ -648,12 +666,12 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
         sheet = key;
         const body = el('body');
         if (!body) return;
-        body.querySelectorAll('[data-persona-leaf]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.personaLeaf === key)));
+        el('page').querySelectorAll('[data-persona-leaf]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.personaLeaf === key)));
         body.querySelectorAll('[data-persona-sheet]').forEach(area => { area.hidden = area.dataset.personaSheet !== key; });
     }
 
     function bind() {
-        el('body')?.querySelectorAll('[data-persona-leaf]').forEach(btn => btn.addEventListener('click', () => {
+        el('page')?.querySelectorAll('[data-persona-leaf]').forEach(btn => btn.addEventListener('click', () => {
             selectSheet(btn.dataset.personaLeaf);
             render();
         }));
@@ -677,6 +695,12 @@ export function createPersonalityPage({ getChatState, getRoster, getPersonalityP
             const button = el('chart')?.querySelector('[data-domain="' + domainId + '"]');
             button?.focus({ preventScroll: true });
             button?.scrollIntoView({ block: 'nearest' });
+        });
+        el('fold')?.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            event.preventDefault();
+            el('back').click();
         });
         el('analyze')?.addEventListener('click', analyze);
     }

@@ -85,6 +85,10 @@ function goalCard(goal, prefs) {
             goal.target, ...goal.domainLabels], active ? '当前迫切' : '执着',
         active ? goal.urgency : goal.strength, 'is-goal is-' + goal.status, prefs);
     item.dataset.direction = goal.direction || '';
+    if (goal.directionLabel) {
+        const direction = make('span', 'es-goal-direction', goal.directionLabel);
+        item.querySelector('summary').prepend(direction);
+    }
     const tags = make('div', 'es-wants-tags');
     for (const label of [goal.polarityLabel, goal.directionLabel, goal.horizonLabel,
         goal.urgencyCue === 'fading' && goal.urgency > 0 && '迫切度回落中']) {
@@ -124,6 +128,16 @@ function impulseDial(value) {
         if (kind === 'level') path.setAttribute('stroke-dasharray', Math.min(100, Math.max(0, value)) + ' 100');
         svg.append(path);
     }
+    for (let index = 0; index <= 6; index++) {
+        const angle = Math.PI * index / 6;
+        const tick = document.createElementNS(svg.namespaceURI, 'line');
+        tick.setAttribute('x1', String(54 - 43 * Math.cos(angle)));
+        tick.setAttribute('y1', String(55 - 43 * Math.sin(angle)));
+        tick.setAttribute('x2', String(54 - 38 * Math.cos(angle)));
+        tick.setAttribute('y2', String(55 - 38 * Math.sin(angle)));
+        tick.setAttribute('class', 'es-dial-tick');
+        svg.append(tick);
+    }
     return svg;
 }
 
@@ -142,6 +156,9 @@ function driveCard(drive, prefs, goToGoal) {
         const reading = item.querySelector('.es-wants-reading');
         reading.classList.add('es-wants-dial');
         reading.prepend(impulseDial(view.impulse));
+        reading.querySelector('small').textContent = '/ 100';
+        reading.setAttribute('aria-label', '冲动强度 ' + round(view.impulse) + ' / 100');
+        if (drive.cause) item.querySelector('.es-wants-item-lead').append(make('span', 'es-impulse-reason', drive.cause));
     }
     if (!isAttraction && view.rule !== 'inactive') {
         const impulseLabel = isLibido && drive.goalRef ? '关联目标的综合冲动' : '冲动';
@@ -290,6 +307,16 @@ export function createDesirePage({ getFloorKey } = {}) {
         const change = lastEvent?.desireChanges.find((c) => c.before !== c.after);
         showChangeLink(byId('es-wants-latest'), change && `${change.label} · ${change.fieldLabel}　${change.before} → ${change.after}`,
             lastEvent?.turnId, () => node('desire-history'), lastEvent?.eventId || lastEvent?.turnId);
+        const toolbar = node('desire-page').querySelector('.es-state-heading');
+        if (selected) {
+            const sleeve = node('libido-card');
+            if (sleeve.nextElementSibling !== toolbar) sleeve.after(toolbar);
+        } else {
+            const empty = node('desire-empty');
+            if (empty.previousElementSibling !== toolbar) empty.before(toolbar);
+        }
+        node('impulse-card').hidden = !selected?.impulses?.length;
+        node('desire-history').hidden = !selected;
         if (!selected) {
             text('emotion-system-desire-overview', '');
             return;
@@ -298,7 +325,6 @@ export function createDesirePage({ getFloorKey } = {}) {
         const archived = desires.filter((goal) => ['satisfied', 'abandoned'].includes(goal.status)).length;
         text('emotion-system-desire-overview', `${selected.characterName} · ${impulses.length} 项即时欲求 · ${desires.length - archived} 项持续中的目标`);
         text('emotion-system-impulse-count', impulses.length + ' 项');
-        node('impulse-card').hidden = !impulses.length;
         node('impulse-list').replaceChildren(...impulses.map((drive) => driveCard(drive, prefs, goToGoal)));
 
         const status = node('desire-filter');
@@ -388,6 +414,8 @@ export function createDesirePage({ getFloorKey } = {}) {
     function bind() {
         const page = node('desire-page');
         if (!page) return;
+        page.prepend(node('impulse-card'));
+        page.append(byId('es-wants-latest'), node('desire-history'));
         const legend = node('desire-legend');
         for (const [label, explanation] of Object.entries(explanatoryText)) {
             legend.append(make('dt', '', label), make('dd', '', explanation));

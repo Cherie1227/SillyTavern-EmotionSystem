@@ -69,7 +69,7 @@ function bindPanelTypography(panel) {
     const key = 'emotion-system:tide:typography';
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch { /* Local preferences are optional. */ }
-    let family = buttons.some(b => b.dataset.tideFont === saved.family) ? saved.family : 'sans';
+    let family = buttons.some(b => b.dataset.tideFont === saved.family) ? saved.family : 'editorial';
     const savedSize = Number(saved.size);
     slider.value = Number.isInteger(savedSize) && savedSize >= 12 && savedSize <= 20 ? String(savedSize) : '14';
     custom.value = typeof saved.custom === 'string' ? saved.custom.slice(0, 80) : '';
@@ -93,7 +93,7 @@ function bindPanelTypography(panel) {
     slider.addEventListener('input', () => apply(true));
     custom.addEventListener('input', () => apply(true));
     picker.querySelector('.es-type-reset').addEventListener('click', () => {
-        family = 'sans'; slider.value = '14'; custom.value = ''; apply(true);
+        family = 'editorial'; slider.value = '14'; custom.value = ''; apply(true);
     });
     panel.addEventListener('pointerdown', e => { if (!picker.contains(e.target)) picker.open = false; });
     picker.addEventListener('keydown', e => {

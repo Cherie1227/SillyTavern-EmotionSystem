@@ -1,11 +1,13 @@
 /* Editorial presentation for the Field Notes panel. Controls and saved records use the host controller. */
 #emotion-system-floating-panel.fn-notebook {
-    --fn-sans: var(--es-reading-font, system-ui, sans-serif);
-    --fn-serif: "Baskervville", "STIX Two Text", "Noto Serif CJK SC", "Songti SC", "SimSun", Georgia, serif;
-    --fn-display-serif: "Baskervville", "STIX Two Text", Georgia, serif;
+    --fn-system-sans: system-ui, "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --fn-paper-serif: "Times New Roman", "Field Notes Song", "Noto Serif CJK SC", "Songti SC", SimSun, serif;
+    --fn-sans: var(--es-reading-font);
+    --fn-serif: var(--fn-paper-serif);
+    --fn-display-serif: var(--fn-serif);
     --fn-section-space: clamp(26px, 6cqi, 52px);
     --fn-rule: var(--es-border);
-    --fn-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    --fn-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
     --es-bg:#20211f; --es-panel:#282a27; --es-text:#eeede6; --es-heading:#f3f2e9; --es-muted:#b5b7ac; --es-subtle:#a4a79e;
     --es-border:#6e726a; --es-line:#52564f; --es-accent:#aab3ff; --es-positive:#98bea6; --es-negative:#dca1ac; --es-relation:#d4bc89;
     --es-danger:#f6a8a8; --tide-chrome:var(--es-bg); --tide-chrome-edge:var(--es-line); --tide-glass:transparent;
@@ -20,8 +22,21 @@
     --es-border:#949188; --es-line:#cbc7be; --es-accent:#3348ac; --es-positive:#4c735f; --es-negative:#9d5f70; --es-relation:#806a42;
     --es-danger:#9d3838; color-scheme:light;
 }
-#emotion-system-floating-panel.fn-notebook[data-tide-font="custom"],
-#emotion-system-floating-panel.fn-notebook[data-tide-font="host"] {--fn-serif:var(--fn-sans)}
+@font-face {
+    font-family: "Field Notes Song";
+    src: url("./fonts/field-notes-song.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+#emotion-system-floating-panel.fn-notebook:is([data-tide-font="editorial"], [data-tide-font="sans"]) {
+    --es-reading-font: var(--fn-system-sans);
+}
+#emotion-system-floating-panel.fn-notebook[data-tide-font="serif"] { --es-reading-font: var(--fn-paper-serif); }
+#emotion-system-floating-panel.fn-notebook[data-tide-font]:not([data-tide-font="editorial"]) {
+    --fn-serif: var(--fn-sans);
+    --fn-mono: var(--fn-sans);
+}
 /* The host sets a shadow on every descendant, including fine print on paper. */
 #emotion-system-floating-panel.fn-notebook * { text-shadow: none; }
 #emotion-system-floating-panel.fn-notebook :is(.emotion-system-floating-header,.es-statusbar,.emotion-system-tabs,.fn-identity) {
@@ -322,3 +337,87 @@ dialog#emotion-system-panel-layer[open] {
     margin:0; padding:0; overflow:visible; border:0; background:transparent; box-shadow:none; transform:none;
 }
 dialog#emotion-system-panel-layer::backdrop {background:transparent}
+
+/* One reading scale for the complete notebook. Sizes are based on the panel slider,
+   so nested captions and form controls cannot compound em sizes or pick up host rems.
+   Editorial roles inherit into inline spans, button labels and dynamically added text. */
+#emotion-system-floating-panel.fn-notebook {
+    --fn-caption: max(10px, calc(var(--es-type-size) * .82));
+    --fn-control: calc(var(--es-type-size) * .93);
+    --fn-entry: calc(var(--es-type-size) * 1.1);
+    --fn-section: calc(var(--es-type-size) * 1.28);
+    --fn-chapter: calc(var(--es-type-size) * 2.2);
+    --fn-cover: clamp(42px, 13.4cqi, 78px);
+    --fn-text-size: var(--es-type-size);
+    --fn-text-face: var(--fn-sans);
+}
+#emotion-system-floating-panel.fn-notebook,
+#emotion-system-floating-panel.fn-notebook :where(*) {
+    font-size: var(--fn-text-size) !important;
+    font-family: var(--fn-text-face) !important;
+}
+#emotion-system-floating-panel.fn-notebook :where(button, label, input, select, textarea, summary) {
+    --fn-text-size: var(--fn-control);
+}
+#emotion-system-floating-panel.fn-notebook :where(p, blockquote, dd, pre, .es-aff-preview) {
+    --fn-text-size: var(--es-type-size);
+}
+#emotion-system-floating-panel.fn-notebook :where(h2, h3, h4, legend, .es-record-heading, .es-notes-pad h4) {
+    --fn-text-size: var(--fn-section);
+    --fn-text-face: var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook :where(h5, .fn-tools strong, .fn-caption strong,
+    .es-aff-card-head strong, .es-rel-field-label strong, .es-rel-person strong, .es-wants-item-lead strong,
+    .es-persona-habit summary strong, .es-record-pledge summary strong, .es-settings-disclosure > summary) {
+    --fn-text-size: var(--fn-entry);
+    --fn-text-face: var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook :where(small, dt, .es-statusbar, .es-statusbar button,
+    .emotion-system-status, .emotion-system-api-status, .emotion-system-card-note, .emotion-system-event-meta,
+    .es-aff-card-meta, .es-aff-weight, .es-rel-caption, .es-wants-count, .es-index-cols, .es-index-guide,
+    .emotion-system-card-heading > span, .es-state-heading p, .es-notes-plot-key, .es-note-legend,
+    .es-type-picker > summary, .fn-chapter button, .es-notes-deck-tabs button, .es-notes-floors button,
+    .es-wants-tabs button, .es-note-tabs button, .fn-settings-link) {
+    --fn-text-size: var(--fn-caption);
+    --fn-text-face: var(--fn-sans);
+}
+#emotion-system-floating-panel.fn-notebook :where(.es-aff-score, .es-wants-reading b, .es-rel-value,
+    .emotion-system-meter-value, .es-persona-axis-score, .es-index-reading, .es-shell-version,
+    #es-notebook-floor, .es-notes-floors button, code, .emotion-system-preprocess-pattern) {
+    --fn-text-face: var(--fn-mono);
+    font-variant-numeric: tabular-nums;
+}
+#emotion-system-floating-panel.fn-notebook :where(.es-shell-version, #es-notebook-floor) { --fn-text-size: var(--fn-caption); }
+#emotion-system-floating-panel.fn-notebook :where(.fn-identity strong, .emotion-system-meter-heading) { --fn-text-size: var(--fn-control); }
+#emotion-system-floating-panel.fn-notebook :where(#es-notebook-home) {
+    --fn-text-size: calc(var(--es-type-size) * 1.06);
+    --fn-text-face: var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook :where(.fn-mast h3) { --fn-text-size: var(--fn-cover); }
+#emotion-system-floating-panel.fn-notebook :where(.fn-mast h3 span) { --fn-text-size: calc(var(--fn-cover) * .48); }
+#emotion-system-floating-panel.fn-notebook :where(.fn-mast p, .fn-caption i, .fn-chapter i, .fn-mast small) {
+    --fn-text-face: var(--fn-display-serif);
+}
+#emotion-system-floating-panel.fn-notebook :where(.fn-chapter h3) { --fn-text-size: var(--fn-chapter); }
+#emotion-system-floating-panel.fn-notebook :where(.es-notes-card-title h5) { --fn-text-size: calc(var(--es-type-size) * 1.9); }
+#emotion-system-floating-panel.fn-notebook :where(.es-notes-frontscore b) {
+    --fn-text-size: calc(var(--es-type-size) * 2.6);
+    --fn-text-face: var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook :where(#emotion-system-panel-close) { --fn-text-size: var(--fn-section); }
+#emotion-system-floating-panel.fn-notebook :where(.es-rel-person.is-name .es-rel-portrait, .es-rel-choice .es-rel-portrait) {
+    --fn-text-size: 0px; /* The named avatar draws its monogram separately. */
+}
+#emotion-system-floating-panel.fn-notebook .es-rel-person.is-name .es-rel-portrait::after { font-size: var(--fn-entry); }
+#emotion-system-floating-panel.fn-notebook .es-rel-choice.is-name .es-rel-portrait::after { font-size: var(--fn-control); }
+@media (max-height: 600px) {
+    #emotion-system-floating-panel.fn-notebook .fn-chapter h3 { --fn-text-size: calc(var(--es-type-size) * 1.45); }
+}
+
+
+#emotion-system-floating-panel.fn-notebook .fn-chapter .fn-analysis-link {
+    margin-inline: auto 0;
+    padding-inline: .7em;
+    color: var(--es-accent);
+    font-family: var(--fn-sans);
+}

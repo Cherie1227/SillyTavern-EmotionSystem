@@ -31,6 +31,21 @@ export function createNotebookShell({ navigate }) {
                 else panel.querySelector('.fn-chapter h3')?.focus({preventScroll:true});
             });
         }
+        const back = panel.querySelector('#es-notebook-back');
+        if (back) {
+            const jump = document.createElement('button');
+            jump.type = 'button';
+            jump.className = 'fn-analysis-link';
+            jump.textContent = '选角与分析';
+            jump.hidden = true;
+            back.after(jump);
+            jump.addEventListener('click', () => {
+                const actions = panel.querySelector('.emotion-system-page:not([hidden]) .es-state-actions');
+                if (!actions) return;
+                actions.scrollIntoView({ block: 'center', inline: 'nearest' });
+                actions.querySelector('button:not(:disabled), select:not(:disabled)')?.focus({ preventScroll: true });
+            });
+        }
         panel.querySelector('#es-notebook-back')?.addEventListener('click', () => {
             const page = panel.dataset.fnPage;
             const destination = tools[page] ? 'tools' : page === 'tools' ? priorPage : 'home';
@@ -51,6 +66,8 @@ export function createNotebookShell({ navigate }) {
         const chapter = panel.querySelector('.fn-chapter');
         panel.dataset.fnPage = page;
         chapter.hidden = page === 'home';
+        const analysisLink = chapter.querySelector('.fn-analysis-link');
+        if (analysisLink) analysisLink.hidden = page !== 'panel' && page !== 'desire';
         const [name, english] = chapters[page] || tools[page] || ['设置', 'Settings'];
         chapter.querySelector('h3').textContent = name;
         chapter.querySelector('i').textContent = english;

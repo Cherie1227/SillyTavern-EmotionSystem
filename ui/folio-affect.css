@@ -98,31 +98,49 @@
     margin: 0;
 }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter + .emotion-system-meter { margin-top: .95em; }
-#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-heading { font: .92em/1.4 var(--fn-sans); }
-#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-value { font-family: var(--fn-mono); }
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-heading {
+    justify-content: start;
+    gap: .55em;
+    font: .92em/1.4 var(--fn-sans);
+}
+#emotion-system-floating-panel.fn-notebook .es-pad-axis-letter {
+    width: 1em;
+    color: var(--es-accent);
+    font: italic 650 1em/1 var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-value { margin-inline-start: auto; font-family: var(--fn-mono); }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track.is-pad {
-    height: .35em;
+    margin-inline-start: 1.4em;
+    height: 7px;
+    border-radius: 0;
     background: linear-gradient(var(--es-line), var(--es-line)) center / 100% 1px no-repeat,
         repeating-linear-gradient(90deg, var(--es-line) 0 1px, transparent 1px 10%);
 }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track[aria-label^="P"] {
-    --fn-axis-ink: var(--es-positive);
-    --fn-axis-wash: #c3b379;
+    --fn-axis-colors: #b88b87, #d1ad70, #849f8e;
 }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track[aria-label^="A"] {
-    --fn-axis-ink: var(--es-negative);
-    --fn-axis-wash: #c9a083;
+    --fn-axis-colors: #91a2c3, #9c8ba3, #b1839a;
 }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-track[aria-label^="D"] {
-    --fn-axis-ink: var(--es-accent);
-    --fn-axis-wash: #98acbc;
+    --fn-axis-colors: #a78cbd, #98b1cb, #90b59a;
 }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-fill {
-    --fn-axis-angle: 90deg;
-    background: linear-gradient(var(--fn-axis-angle), var(--fn-axis-wash), var(--fn-axis-ink));
+    inset-block: 2px;
+    background: linear-gradient(90deg, var(--fn-axis-colors));
     border-radius: 1px;
 }
-#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-fill.is-negative { --fn-axis-angle: 270deg; }
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-fill::after {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    inset-block: -1.5px;
+    left: 100%;
+    width: 3px;
+    transform: translateX(-50%);
+    background: var(--es-heading);
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-pad .emotion-system-meter-fill.is-negative::after { left: 0; }
 #emotion-system-floating-panel.fn-notebook .es-notes-pad .es-notes-tuning-fork {
     align-self: stretch;
     height: 100%;
@@ -139,10 +157,24 @@
     margin-bottom: .9em;
 }
 #emotion-system-floating-panel.fn-notebook .es-notes-stack { margin: 0 .55em .35em clamp(0px, 3cqi, 1.5em); }
-#emotion-system-floating-panel.fn-notebook .es-notes-topcard { padding: 1.2em 1.1em .9em; }
+#emotion-system-floating-panel.fn-notebook .es-notes-topcard { padding: 1.2em 1.1em .9em; border-top: 1px solid var(--es-border); }
+#emotion-system-floating-panel.fn-notebook .es-notes-topcard::before {
+    position: absolute; content: ''; top: -1px; left: -1px; width: .8em; border-top: 2px solid var(--es-accent);
+}
 #emotion-system-floating-panel.fn-notebook .es-notes-card-title h5 { font: 550 1.85em/1.3 var(--fn-serif); }
+#emotion-system-floating-panel.fn-notebook .es-notes-card-title .es-notes-emotion-en {
+    color: var(--es-accent);
+    font: italic 1.1em/1.4 var(--fn-display-serif);
+}
 #emotion-system-floating-panel.fn-notebook .es-notes-frontscore b { font: 400 2.15em/1.05 Georgia, var(--fn-serif); }
 #emotion-system-floating-panel.fn-notebook .es-notes-plot { height: clamp(5.2em, 23cqi, 8em); margin: .8em 0 .3em; }
+#emotion-system-floating-panel.fn-notebook .es-notes-plot .plot-selected-floor {
+    stroke: var(--es-muted); stroke-width: .75; stroke-dasharray: 2 3;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-plot .point-instant {
+    fill: var(--es-panel); stroke: var(--aff-ink); stroke-width: 1.6;
+}
+#emotion-system-floating-panel.fn-notebook .es-notes-floors { justify-content: space-between; }
 #emotion-system-floating-panel.fn-notebook .es-aff-board { gap: 1em; }
 #emotion-system-floating-panel.fn-notebook #emotion-system-panel-page :is(.es-aff-section, .es-aff-aux, .es-aff-card) {
     background: transparent;
@@ -155,6 +187,68 @@
 #emotion-system-floating-panel.fn-notebook .es-aff-list { column-gap: 1.5em; row-gap: 0; }
 #emotion-system-floating-panel.fn-notebook .es-aff-card > summary { gap: .5em; padding: .9em 0; }
 #emotion-system-floating-panel.fn-notebook .es-aff-card + .es-aff-card { border-top: 1px dotted var(--es-line); }
+#emotion-system-panel-page [data-emotion-id] {
+    --aff-ink: #367866; --aff-mid: #89ae7e; --aff-end: #c6b776;
+}
+#emotion-system-panel-page :is([data-emotion-id="anxiety"], [data-emotion-id="fear"]) {
+    --aff-ink: #9b6c3b; --aff-mid: #d39475; --aff-end: #a480a2;
+}
+#emotion-system-panel-page :is([data-emotion-id="tenderness"], [data-emotion-id="compassion"], [data-emotion-id="embarrassment"], [data-emotion-id="hurt"]) {
+    --aff-ink: #bb7276; --aff-mid: #bc6791; --aff-end: #b690b0;
+}
+#emotion-system-panel-page :is([data-emotion-id="anticipation"], [data-emotion-id="pride"], [data-emotion-id="gratitude"], [data-emotion-id="joy"]) {
+    --aff-ink: #a87940; --aff-mid: #d3aa68; --aff-end: #93b591;
+}
+#emotion-system-panel-page :is([data-emotion-id="jealousy"], [data-emotion-id="envy"], [data-emotion-id="disgust"]) {
+    --aff-ink: #66825b; --aff-mid: #a2af79; --aff-end: #c3a574;
+}
+#emotion-system-panel-page :is([data-emotion-id="sadness"], [data-emotion-id="loneliness"], [data-emotion-id="helplessness"], [data-emotion-id="boredom"], [data-emotion-id="contempt"]) {
+    --aff-ink: #6c708e; --aff-mid: #9a97b5; --aff-end: #8cabae;
+}
+#emotion-system-panel-page :is([data-emotion-id="curiosity"], [data-emotion-id="surprise"], [data-emotion-id="admiration"]) {
+    --aff-ink: #597e9c; --aff-mid: #88b0b3; --aff-end: #a6b59a;
+}
+#emotion-system-panel-page :is([data-emotion-id="anger"], [data-emotion-id="disappointment"], [data-emotion-id="regret"], [data-emotion-id="guilt"], [data-emotion-id="shame"]) {
+    --aff-ink: #a0565a; --aff-mid: #cb8f79; --aff-end: #d1aa82;
+}
+#emotion-system-floating-panel.fn-notebook .es-aff-score { color: color-mix(in srgb, var(--aff-ink) 55%, var(--es-heading)); }
+#emotion-system-floating-panel.fn-notebook .es-aff-track {
+    height: 5px;
+    border-radius: 0;
+    background: linear-gradient(var(--es-line), var(--es-line)) center / 100% 1px no-repeat;
+}
+#emotion-system-floating-panel.fn-notebook .es-aff-track > span {
+    border-radius: 1px;
+    background: linear-gradient(90deg, var(--aff-ink), var(--aff-mid), var(--aff-end));
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-emotion-list .es-aff-track > span {
+    --fn-long-segments: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
+    -webkit-mask-image: var(--fn-long-segments);
+    mask-image: var(--fn-long-segments);
+}
+#emotion-system-floating-panel.fn-notebook .es-aff-card[open] .es-aff-card-body { padding: .45em 0 .9em; }
+@container emotion-view (min-width: 20em) {
+    #emotion-system-floating-panel.fn-notebook .es-aff-board:has(#emotion-system-immediate-card:not([hidden])):has(#es-aff-persistent-card:not([hidden])) {
+        grid-template-columns: repeat(2, minmax(0,1fr));
+        column-gap: 1.1em;
+        align-items: start;
+    }
+    .es-aff-board > :not(.es-aff-section) { grid-column: 1 / -1; }
+    #emotion-system-floating-panel.fn-notebook #emotion-system-immediate-card:not([hidden]) + #es-aff-persistent-card {
+        border-inline-start: 1px dotted var(--es-line);
+        padding-inline-start: 1em;
+    }
+    .es-aff-board:has(#emotion-system-immediate-card:not([hidden])):has(#es-aff-persistent-card:not([hidden])) .es-aff-list {
+        grid-template-columns: minmax(0,1fr);
+    }
+    .es-aff-board:has(#emotion-system-immediate-card:not([hidden])):has(#es-aff-persistent-card:not([hidden])) .es-aff-card:not([open]) :is(.es-aff-weight, .es-aff-preview) {
+        display: none;
+    }
+    .es-aff-card-head { flex-wrap: wrap; }
+    .es-aff-card-head .es-aff-score { margin-inline-start: auto; }
+    .es-aff-card[open] .es-aff-score { margin-inline-start: 0; }
+    #emotion-system-floating-panel.fn-notebook .es-aff-card > summary { padding-block: .75em; }
+}
 #emotion-system-floating-panel.fn-notebook #emotion-system-panel-page .es-aff-aux > summary {
     padding-block: .7em;
     border-top: 1px dotted var(--es-border);
@@ -192,6 +286,32 @@
 }
 #emotion-system-floating-panel.fn-notebook .es-rel-field-label strong { font: 550 1.14em/1.45 var(--fn-serif); }
 #emotion-system-floating-panel.fn-notebook .es-rel-field .es-rel-meter { height: .39em; }
+#emotion-system-relationship-page .es-rel-field[data-field="liking"] { --fn-bond-colors: #b67170, #db9587, #d9ad8a; }
+#emotion-system-relationship-page .es-rel-field[data-field="trust"] { --fn-bond-colors: #558b9c, #77b2b1, #97bba0; }
+#emotion-system-relationship-page .es-rel-field[data-field="care"] { --fn-bond-colors: #8d7eb0, #b49ba8, #c29d76; }
+#emotion-system-relationship-page .es-rel-field[data-field="romance"] { --fn-bond-colors: #a8678f, #c48fa7, #d8acc4; }
+#emotion-system-relationship-page .es-rel-field[data-field="resentment"] { --fn-bond-colors: #866279, #a57b84, #bd948a; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-meter i {
+    border-radius: 1px;
+    background: linear-gradient(90deg, var(--fn-bond-colors, #7c8da0, #a7b6b0));
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page .es-rel-meter i.is-negative {
+    background: linear-gradient(90deg, #845c9f, #a1a0c3, #b8adc4);
+}
+#emotion-system-floating-panel.fn-notebook .es-rel-meter[aria-valuenow="0"]::before {
+    content: ''; position: absolute; top: 50%; left: 0; z-index: 1;
+    width: 5px; height: 5px; box-sizing: border-box; border-radius: 50%;
+    border: 1px solid var(--es-muted); background: var(--es-bg); transform: translate(-50%, -50%);
+}
+#emotion-system-floating-panel.fn-notebook .es-rel-meter[data-scale="bipolar"][aria-valuenow="0"]::before { left: 50%; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page :is([data-field="care"], [data-field="resentment"]) .es-rel-meter i {
+    --fn-bond-mask: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 6px);
+    -webkit-mask-image: var(--fn-bond-mask);
+    mask-image: var(--fn-bond-mask);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-relationship-page [data-field="resentment"] .es-rel-meter i {
+    --fn-bond-mask: repeating-linear-gradient(110deg, #000 0 3px, #0006 3px 4px);
+}
 #emotion-system-floating-panel.fn-notebook .es-rel-field .es-rel-caption { line-height: 1.65; }
 #emotion-system-floating-panel.fn-notebook .es-rel-footer { gap: .25em 1.15em; border-top: 1px dotted var(--es-border); }
 #emotion-system-floating-panel.fn-notebook .es-rel-footer .menu_button { padding-inline: 0; }
@@ -259,6 +379,22 @@
     box-shadow: 3px 3px 0 -1px var(--es-bg), 3px 3px 0 var(--es-line);
 }
 #emotion-system-floating-panel.fn-notebook .es-libido-envelope { min-height: 5.4em; padding: .7em 1em; }
+#emotion-system-desire-page .es-wants-score[data-metric] { --register-ink: #6b86a9; --register-tip: #9caec6; }
+#emotion-system-desire-page .es-wants-score[data-metric="执着"] { --register-ink: #8bacc6; --register-tip: #9b99bc; }
+#emotion-system-desire-page .es-wants-score[data-metric="基础迫切"] { --register-ink: #b69a65; --register-tip: #d5b784; }
+#emotion-system-desire-page .es-wants-score[data-metric="当前迫切"] { --register-ink: #e2bc78; --register-tip: #ce8775; }
+#emotion-system-desire-page .es-wants-score[data-metric="受挫"] { --register-ink: #bf91ae; --register-tip: #9c769a; }
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-score .es-wants-score-track i {
+    background: linear-gradient(90deg, var(--register-ink), var(--register-tip));
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-score[data-metric="当前迫切"] .es-wants-score-track i {
+    -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 6px);
+    mask-image: repeating-linear-gradient(90deg, #000 0 5px, transparent 5px 6px);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-desire-page .es-wants-score[data-metric="受挫"] .es-wants-score-track i {
+    -webkit-mask-image: repeating-linear-gradient(115deg, #000 0 3px, #0006 3px 4px);
+    mask-image: repeating-linear-gradient(115deg, #000 0 3px, #0006 3px 4px);
+}
 @container es-shell (max-width: 338px) {
     #emotion-system-floating-panel.fn-notebook .es-notes-stack { margin-inline-start: 0; }
     #emotion-system-floating-panel.fn-notebook #emotion-system-desire-page #emotion-system-libido-card { width: 100%; }
