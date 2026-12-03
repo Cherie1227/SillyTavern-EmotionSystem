@@ -309,28 +309,28 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         choose.querySelector('small').textContent = choose.disabled ? (item.characterKind === 'npc' ? 'NPC' : '当前角色') : '切换角色 ⌄';
         setPortrait(choose, item.characterName, portraitURL(item, false));
         setPortrait(el('persona'), name, portraitURL(profile, true));
-        if (dialog.open) renderChoices();
     }
 
-    function renderChoices() {
+    function openCharacterPicker(list, selected, pick, trigger) {
+        const dialog = el('picker');
+        if (!dialog || dialog.open || list.length < 2) return;
         const box = el('choices');
-        const focused = box.contains(document.activeElement) && document.activeElement.dataset.actor;
-        box.replaceChildren(...roster().map(item => {
+        box.replaceChildren(...list.map(item => {
             const button = make('button', 'es-rel-choice');
             button.type = 'button';
             button.dataset.actor = item.characterId;
-            button.setAttribute('aria-pressed', String(item.characterId === actor));
+            button.setAttribute('aria-pressed', String(item.characterId === selected));
             button.append(make('span', 'es-rel-portrait'), make('strong'), make('small', '', item.characterKind === 'npc' ? 'NPC' : '角色卡'));
             setPortrait(button, item.characterName, portraitURL(item, false));
             button.addEventListener('click', () => {
-                el('picker').close();
-                el('character').value = item.characterId;
-                el('character').dispatchEvent(new Event('change', { bubbles: true }));
-                el('choose').focus({ preventScroll: true });
+                dialog.close();
+                pick(item.characterId);
+                trigger.focus({ preventScroll: true });
             });
             return button;
         }));
-        if (focused) [...box.children].find(button => button.dataset.actor === focused)?.focus({ preventScroll: true });
+        dialog.showModal();
+        (box.querySelector('[aria-pressed="true"]') || box.firstElementChild)?.focus();
     }
 
     const diagnostics = (id) => getPreview?.()?.includedCharacters?.find((c) => c.characterId === id)?.relationshipDiagnostics || [];
@@ -494,10 +494,12 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         const fields = el('fields')?.closest('section');
         const latest = byId('es-rel-latest');
         if (fields && latest) fields.after(latest);
-        el('choose')?.addEventListener('click', () => {
-            renderChoices();
-            if (!dialog.open) dialog.showModal();
-            el('choices').querySelector('[aria-pressed="true"]')?.focus();
+        el('choose')?.addEventListener('click', (event) => {
+            openCharacterPicker(roster(), actor, id => {
+                const picker = el('character');
+                picker.value = id;
+                picker.dispatchEvent(new Event('change', { bubbles: true }));
+            }, event.currentTarget);
         });
         el('dismiss')?.addEventListener('click', () => dialog.close());
         dialog?.addEventListener('click', e => {
@@ -531,5 +533,5 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
         if (el('picker')?.open) el('picker').close();
         if (el('sources')) el('sources').open = false;
     }
-    return { bind, render, renderSources, renderPersonaStyles, reset };
+    return { bind, render, renderSources, renderPersonaStyles, reset, openCharacterPicker };
 }

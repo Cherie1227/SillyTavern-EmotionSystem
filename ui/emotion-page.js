@@ -7,7 +7,7 @@ import { round } from '../core/state.js';
 import { byId, make, showChangeLink, text } from './elements.js';
 
 const VALENCES = { positive: '愉快', negative: '不愉快', mixed: '视情境' };
-const AUXILIARY = ['es-aff-metrics', 'es-aff-history', 'emotion-system-character-profile-section'];
+const AUXILIARY = ['es-aff-metrics', 'es-aff-history'];
 
 function cardKey(row, layer) {
     return JSON.stringify([layer, row.id || row.emotionId, row.rootId || '']);
@@ -172,9 +172,8 @@ export function createEmotionPage() {
             if(loadSummary) loadSummary.textContent='压力与精力';
             const loadHeading=byId('emotion-system-load-list')?.previousElementSibling;
             if(loadHeading)loadHeading.hidden=true;
-            const historyHost=make('div','es-notes-pulse-section');metrics.after(historyHost);
             renderDeck=createEmotionDeck(deck);
-            heartPage=createHeartPage(historyHost);
+            heartPage=createHeartPage();
         }
         for (const button of page()?.querySelectorAll('[data-aff-layer], [data-aff-valence]') || []) {
             button.addEventListener('click', () => {
