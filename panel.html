@@ -176,7 +176,6 @@
             </div>
             <div id="emotion-system-desire-empty" class="emotion-system-empty">当前聊天还没有角色。可在角色管理中同步来源或建立档案。</div>
             <div id="emotion-system-desire-content" class="es-wants" hidden>
-                <button id="es-wants-latest" type="button" class="es-change-link" aria-controls="emotion-system-desire-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <section id="emotion-system-impulse-card" class="es-wants-section es-wants-now" hidden>
                     <div class="es-wants-heading"><h4>当下冲动</h4><span id="emotion-system-impulse-count" class="es-wants-count"></span></div>
                     <div id="emotion-system-impulse-list" class="es-wants-list"></div>
@@ -192,11 +191,11 @@
                     <details class="es-goal-filters">
                         <summary>筛选<span id="emotion-system-desire-filter-caption"></span></summary>
                         <div class="es-wants-filters">
-                        <div class="es-tide-filter"><span>状态</span><select id="emotion-system-desire-filter" aria-label="筛选目标状态">
-                            <option value="ongoing">活跃与潜伏</option><option value="active">活跃</option><option value="dormant">潜伏</option>
-                            <option value="satisfied">已满足</option><option value="abandoned">已放弃</option><option value="all">全部状态</option>
-                        </select></div>
-                        <div class="es-tide-filter"><span>领域</span><select id="emotion-system-desire-domain" aria-label="筛选目标领域"><option value="all">全部领域</option></select></div>
+                            <div class="es-tide-filter"><span>状态</span><select id="emotion-system-desire-filter" aria-label="筛选目标状态">
+                                <option value="ongoing">活跃与潜伏</option><option value="active">活跃</option><option value="dormant">潜伏</option>
+                                <option value="satisfied">已满足</option><option value="abandoned">已放弃</option><option value="all">全部状态</option>
+                            </select></div>
+                            <div class="es-tide-filter"><span>领域</span><select id="emotion-system-desire-domain" aria-label="筛选目标领域"><option value="all">全部领域</option></select></div>
                         </div>
                     </details>
                     <div id="emotion-system-desire-list" class="es-wants-list"></div>
@@ -209,6 +208,7 @@
                     <summary><span>持续性吸引与亲密目标</span><small id="emotion-system-intimacy-count"></small></summary>
                     <div id="emotion-system-intimacy-list" class="es-wants-list"></div>
                 </details>
+                <button id="es-wants-latest" type="button" class="es-change-link" aria-controls="emotion-system-desire-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <details id="emotion-system-desire-history" class="es-wants-fold">
                     <summary><span>最近变化与结果</span><small id="emotion-system-desire-history-count"></small></summary>
                     <div id="emotion-system-desire-event-list" class="es-wants-history"></div>
