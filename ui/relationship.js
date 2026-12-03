@@ -136,12 +136,20 @@ function fieldCard(row, changes, open, cutoff) {
     card.open = open.has(key);
     const head = make('summary');
     const labels = make('span', 'es-rel-field-label');
-    labels.append(make('strong', '', row.label || fieldNames[row.field]), make('small', '', row.scope || '整体'));
+    labels.append(make('strong', '', row.label || fieldNames[row.field]));
+    if (row.scope) labels.append(make('small', '', row.scope));
     const range = displayedRange(row);
     const value = make('span', 'es-rel-value', reading(row, range));
     if (Number.isFinite(row.value)) value.dataset.sign = String(Math.sign(row.value));
     head.append(labels, value);
-    if (Number.isFinite(row.value)) head.append(bar(row));
+    if (Number.isFinite(row.value)) {
+        head.append(bar(row));
+    } else {
+        const guide = make('span', 'es-rel-unscored');
+        guide.setAttribute('aria-hidden', 'true');
+        head.append(guide);
+        if (value.textContent !== '未知') card.classList.add('has-reading-text');
+    }
     const state = [];
     if ((Number.isFinite(row.rawValue) || range?.raw) && !Number.isFinite(row.value)) state.push('作者原刻度');
     else if (row.field === 'resentment' && (Number.isFinite(row.value) || range)) state.push('0 无怨恨 · 100 最强');
@@ -483,6 +491,9 @@ export function createRelationshipPage({ getChatState, getRoster, getPersonality
 
     function bind() {
         const dialog = el('picker');
+        const fields = el('fields')?.closest('section');
+        const latest = byId('es-rel-latest');
+        if (fields && latest) fields.after(latest);
         el('choose')?.addEventListener('click', () => {
             renderChoices();
             if (!dialog.open) dialog.showModal();

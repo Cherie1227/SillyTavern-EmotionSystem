@@ -2,6 +2,7 @@ import { make } from './elements.js';
 import { emotionSeries } from './emotion-page.series.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+let nextPlot = 0;
 
 function svg(tag, attributes) {
     const node = document.createElementNS(NS, tag);
@@ -22,9 +23,25 @@ function drawTrend(points, current) {
     const span = numbered.at(-1).floor - numbered[0].floor || 1;
     const x = p => 8 + 284 * (p.floor - numbered[0].floor) / span;
     const y = n => 72 - n * .64;
-    graph.append(svg('path',{d:'M8 8H292M8 40H292M8 72H292',class:'plot-grid'}));
+    const id = 'es-notes-trend-' + ++nextPlot;
+    const defs = svg('defs', {});
+    const gradient = svg('linearGradient', {id, gradientUnits:'userSpaceOnUse', x1:8, x2:292, y1:0, y2:0});
+    for (const [offset, ink] of [['0%', '--aff-ink'], ['55%', '--aff-mid'], ['100%', '--aff-end']]) {
+        gradient.append(svg('stop', {offset, 'stop-color':`var(${ink})`}));
+    }
+    defs.append(gradient);
+    graph.append(defs, svg('path',{d:'M8 8H292M8 40H292M8 72H292',class:'plot-grid'}));
+    const instantPoints = numbered.map(p=>x(p)+','+y(p.instant)).join(' ');
+    const paint = 'url(#' + id + ')';
+    graph.append(svg('polygon', {points:'8,72 '+instantPoints+' 292,72', fill:paint, opacity:'.14'}));
+    if (current.floor !== null) {
+        graph.append(svg('path', {d:`M${x(current)} 5V76`, class:'plot-selected-floor'}));
+    }
     for (const key of ['long','instant']) {
-        graph.append(svg('polyline',{class:'plot-'+key,fill:'none',points:numbered.map(p=>x(p)+','+y(p[key])).join(' ')}));
+        const points = key === 'instant' ? instantPoints : numbered.map(p=>x(p)+','+y(p.long)).join(' ');
+        const line = svg('polyline',{class:'plot-'+key,fill:'none',points});
+        if (key === 'instant') line.style.stroke = paint;
+        graph.append(line);
         if (current.floor !== null) graph.append(svg('circle',{cx:x(current),cy:y(current[key]),r:key==='instant'?3:2,class:'point-'+key}));
     }
     return graph;
@@ -50,11 +67,13 @@ export function createEmotionDeck(host) {
         const target = perActor.floors.get(record.id);
         const point = record.points.find(p=>p.floor===target) || record.points.at(-1);
         card.dataset.valence = record.valence;
+        card.dataset.emotionId = record.id;
         card.setAttribute('aria-label', record.label+'，情绪卡');
         pile.classList.toggle('has-next',cards.length>1);
         const line = make('div','es-notes-card-title');
-        const group = make('small','',record.group);
-        const name = make('div'); name.append(group,make('h5','',record.label));
+        const english = make('small','es-notes-emotion-en',record.id.charAt(0).toUpperCase()+record.id.slice(1));
+        english.lang = 'en';
+        const name = make('div'); name.title = record.group; name.append(english,make('h5','',record.label));
         const score = make('div','es-notes-frontscore');
         const instant = point.instant > 0 || !point.long;
         score.append(make('b','',instant?point.instant:point.long),make('small','',(instant?'即时':'长线')+' / 100'));

@@ -1,6 +1,8 @@
 export const DEFAULT_API_TIMEOUT_MS = 0;
 export const SHORT_API_TIMEOUT_MS = 60000;
 
+export const API_MODULES = Object.freeze({ personality: '人格', relationship: '关系', emotion: '情绪', desire: '欲望' });
+
 export function normalizeApiTimeout(value) {
     const ms = Number(value);
     return Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.round(ms))) : DEFAULT_API_TIMEOUT_MS;
@@ -49,6 +51,9 @@ export function ensureApiProfiles(settings) {
     if (!settings.apiProfiles.some((profile) => profile.id === settings.activeApiProfileId)) {
         settings.activeApiProfileId = settings.apiProfiles[0].id;
     }
+    const bindings = settings.moduleApiProfileIds || {};
+    settings.moduleApiProfileIds = Object.fromEntries(Object.keys(API_MODULES).map(module =>
+        [module, typeof bindings[module] === 'string' && bindings[module] ? bindings[module] : settings.activeApiProfileId]));
     if (upgrade) {
         settings.apiTimeoutPolicyVersion = 2;
         settings.apiTimeoutMs = settings.apiProfiles.find(profile => profile.id === settings.activeApiProfileId).timeoutMs;
@@ -56,9 +61,15 @@ export function ensureApiProfiles(settings) {
     return settings;
 }
 
-export function getActiveApiProfile(settings, runtimeApiKey) {
+export function getModuleApiProfileId(settings, module) {
+    return settings.moduleApiProfileIds?.[module] || settings.activeApiProfileId;
+}
+
+export function getActiveApiProfile(settings, runtimeApiKey, profileId) {
     const configured = ensureApiProfiles(settings);
-    const profile = configured.apiProfiles.find((item) => item.id === configured.activeApiProfileId) || configured.apiProfiles[0];
+    const id = profileId ?? configured.activeApiProfileId;
+    const profile = configured.apiProfiles.find(item => item.id === id);
+    if (!profile) throw new Error('所选 API 方案已不存在，请在「API 与流程 → 模块使用方案」重新选择。');
     return {
         ...profile,
         apiKey: runtimeApiKey === undefined ? profile.apiKey : String(runtimeApiKey || ''),

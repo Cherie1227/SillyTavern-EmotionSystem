@@ -41,7 +41,9 @@ export function bindPersonaDialog(dialog) {
 
 // Read both projections of the same character. UI filters select records and never write a model score.
 export function createPersonaIndex(host, facetDetails, valueText) {
-    const head = make('header', 'es-index-head');
+    const catalogue = make('details', 'es-index-book');
+    catalogue.open = true;
+    const head = make('summary', 'es-index-head');
     head.append(make('h4', '', '全部人格字段'));
     const total = make('span');
     head.append(total);
@@ -59,24 +61,27 @@ export function createPersonaIndex(host, facetDetails, valueText) {
     const dialog = make('dialog', 'es-index-dialog');
     dialog.setAttribute('aria-labelledby', 'es-index-card-title');
     const dialogHead = make('header', 'es-index-dialog-head');
+    const keys = make('small', 'es-index-ident');
     const title = make('h4');
     title.id = 'es-index-card-title';
     const close = button('×');
     close.setAttribute('aria-label', '关闭字段卡');
     close.onclick = () => dialog.close();
-    dialogHead.append(title, close);
+    dialogHead.append(keys, close);
     const detail = make('div', 'es-index-detail');
     const pager = make('nav', 'es-index-pager');
     const previous = button('← 上一项'), next = button('下一项 →');
     pager.append(previous, next);
-    dialog.append(dialogHead, detail, pager);
+    dialog.append(dialogHead, title, detail, pager);
     bindPersonaDialog(dialog);
-    host.append(head, search, nav, modes, list, dialog);
+    catalogue.append(head, search, nav, modes, list);
+    host.append(catalogue, dialog);
 
     let state, group = 'A', mode = 'all', matches = [], activeId = '';
     for (const [id, label] of Object.entries(groupTabs)) {
         const tab = button(label);
         tab.dataset.personaGroup = id;
+        tab.dataset.group = id;
         tab.setAttribute('aria-label', PERSONALITY_GROUPS[id] || label);
         tab.onclick = () => { group = id; search.value = ''; show(); };
         nav.append(tab);
@@ -94,6 +99,7 @@ export function createPersonaIndex(host, facetDetails, valueText) {
         if (!facet) return;
         activeId = id;
         const other = state.outside.get(id);
+        keys.textContent = PERSONALITY_GROUPS[facet.group] + ' / ' + facet.code;
         title.textContent = facet.label;
         dialog.dataset.group = facet.group;
         dialog.dataset.domain = facet.domain || '';
@@ -108,7 +114,8 @@ export function createPersonaIndex(host, facetDetails, valueText) {
         summary.remove();
         // Use the same authoritative source, baseline, local-condition and drift renderer as the six-domain fold.
         detail.replaceChildren(make('p','es-index-definition',facet.meaning), pair);
-        const more = make('div', 'es-index-source');
+        const more = make('details', 'es-index-source');
+        more.append(make('summary', '', '读数、依据与更新规则'));
         for (const child of [...record.children]) {
             if (!child.classList.contains('emotion-system-card-note')) more.append(child);
         }
@@ -144,13 +151,15 @@ export function createPersonaIndex(host, facetDetails, valueText) {
         });
         count.textContent = matches.length + ' 项';
         total.textContent = String(state.userView.facets.length);
+        const closed = new Set([...list.querySelectorAll('.es-index-group:not([open])')].map(section => section.dataset.group));
         const groups = [];
         for (const [id, label] of Object.entries(PERSONALITY_GROUPS)) {
             const members = matches.filter(f => f.group === id);
             if (!members.length) continue;
-            const section = make('section', 'es-index-group');
+            const section = make('details', 'es-index-group');
+            section.open = Boolean(query) || !closed.has(id);
             section.dataset.group = id;
-            const heading = make('h5');
+            const heading = make('summary');
             heading.append(make('i', '', id), document.createTextNode(label), make('small', '', String(members.length)));
             const columns = make('div', 'es-index-cols');
             columns.append(make('span', '', '字段'), make('span','',state.userLabel), make('span','','对外'));
@@ -172,6 +181,7 @@ export function createPersonaIndex(host, facetDetails, valueText) {
     }
     function reset() {
         if (dialog.open) dialog.close();
+        catalogue.open = true;
         state = undefined;
         activeId = '';
         search.value = '';

@@ -5,7 +5,7 @@ import { buildPanelModel } from '../core/panel.js';
 import { createPersonaNames } from './persona-names.js';
 import { bindTidePreferences } from './tide-controls.js';
 import { filterModelIds } from '../core/api.js';
-import { DEFAULT_API_TIMEOUT_MS, ensureApiProfiles, getActiveApiProfile, syncLegacyApiSettings } from '../core/api-profiles.js';
+import { API_MODULES, DEFAULT_API_TIMEOUT_MS, ensureApiProfiles, getActiveApiProfile, getModuleApiProfileId, syncLegacyApiSettings } from '../core/api-profiles.js';
 import { DEFAULT_SETTINGS, EMOTION_BY_ID } from '../core/constants.js';
 import { round } from '../core/state.js';
 import { filterJudgeText, normalizePreprocessRules, validatePreprocessRules } from '../core/input-filter.js';
@@ -26,10 +26,11 @@ function signed(value) {
 function meter(label, value, options = {}) {
     const wrapper = make('div', 'emotion-system-meter');
     const heading = make('div', 'emotion-system-meter-heading');
+    if (options.axis) heading.append(make('em', 'es-pad-axis-letter', options.axis));
     heading.append(make('span', '', label), make('span', 'emotion-system-meter-value', options.display ?? value));
     const track = make('div', `emotion-system-meter-track${options.pad ? ' is-pad' : ''}`);
     track.setAttribute('role', 'progressbar');
-    track.setAttribute('aria-label', label);
+    track.setAttribute('aria-label', options.axis ? `${options.axis} · ${label}` : label);
     track.setAttribute('aria-valuemin', String(options.pad ? -1 : 0));
     track.setAttribute('aria-valuemax', String(options.pad ? 1 : 100));
     track.setAttribute('aria-valuenow', String(value));
@@ -325,8 +326,8 @@ export function createEmotionPanelController({
         const padList = byId('emotion-system-pad-list');
         padList?.replaceChildren();
         for (const axis of selected.pad) {
-            padList?.append(meter(`${axis.axis} · ${axis.label}`, axis.value, {
-                pad: true,
+            padList?.append(meter(axis.label, axis.value, {
+                pad: true, axis: axis.axis,
                 display: signed(axis.value),
                 tone: axis.value < 0 ? 'is-negative' : 'is-positive',
             }));
@@ -859,6 +860,17 @@ export function createEmotionPanelController({
             select.append(option);
         }
         select.value = activeProfileId;
+        for (const picker of root().querySelectorAll('[data-es-api-module]')) {
+            const selected = getModuleApiProfileId(settings, picker.dataset.esApiModule);
+            picker.replaceChildren(...Array.from(select.options, option => option.cloneNode(true)));
+            if (!settings.apiProfiles.some(profile => profile.id === selected)) {
+                const missing = make('option', '', '请选择可用方案');
+                missing.value = '';
+                missing.disabled = true;
+                picker.prepend(missing);
+                picker.value = '';
+            } else picker.value = selected;
+        }
     }
 
     function loadActiveApiForm({ resetModels = false } = {}) {
@@ -960,8 +972,12 @@ export function createEmotionPanelController({
             return;
         }
         const profile = selectedApiProfile(settings);
-        if (!globalThis.confirm(`确定删除 API 方案“${profile.name}”吗？此操作不会影响其他方案。`)) return;
+        const next = settings.apiProfiles.find(item => item.id !== profile.id);
+        const affected = Object.keys(API_MODULES).filter(module => getModuleApiProfileId(settings, module) === profile.id);
+        const change = affected.length ? `删除后，${affected.map(module => API_MODULES[module]).join('、')}将使用“${next.name}”。` : '';
+        if (!globalThis.confirm(`确定删除 API 方案“${profile.name}”吗？${change}`)) return;
         saveCurrentApiForm({ persist: false });
+        for (const module of affected) settings.moduleApiProfileIds[module] = next.id;
         settings.apiProfiles = settings.apiProfiles.filter((item) => item.id !== profile.id);
         runtimeApiKeys.delete(profile.id);
         activeProfileId = settings.apiProfiles[0].id;
@@ -1249,6 +1265,14 @@ export function createEmotionPanelController({
                 if (id !== 'api-model') resetModelList();
             });
         }
+        for (const picker of root().querySelectorAll('[data-es-api-module]')) {
+            picker.addEventListener('change', () => {
+                const settings = prepareApiProfiles();
+                if (!settings.apiProfiles.some(profile => profile.id === picker.value)) return;
+                settings.moduleApiProfileIds[picker.dataset.esApiModule] = picker.value;
+                saveSettings();
+            });
+        }
         byId('emotion-system-api-profile')?.addEventListener('change', (event) => selectApiProfile(event.target.value));
         byId('emotion-system-api-long-timeout')?.addEventListener('click', () => {
             byId('emotion-system-api-timeout').value = '0';
@@ -1499,10 +1523,10 @@ export function createEmotionPanelController({
         renderIO,
         renderBackups,
         switchTab,
-        getActiveApiProfile: () => {
+        getActiveApiProfile: (profileId) => {
             const settings = prepareApiProfiles();
-            const profile = selectedApiProfile(settings);
-            return getActiveApiProfile(settings, runtimeApiKeys.get(profile.id));
+            const id = profileId ?? activeProfileId;
+            return getActiveApiProfile(settings, runtimeApiKeys.get(id), id);
         },
         resetSelection: () => {
             bottle.close(false);

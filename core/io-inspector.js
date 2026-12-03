@@ -18,11 +18,12 @@ export function createIOInspector(onChange) {
         entries = [];
     }
 
-    function begin({ kind, backend, turnId = '', characterId = '', owner, cancelRequest, redact = (value) => value }) {
+    function begin({ kind, backend, profileName, turnId = '', characterId = '', owner, cancelRequest, redact = (value) => value }) {
         const record = {
             id: String(++sequence), createdAt: new Date().toISOString(), kind, backend,
             turnId, characterId, status: 'pending', input: '', output: '', modelText: '', error: '',
         };
+        if (profileName) record.profileName = profileName;
         if (cancelRequest) record.canCancel = true;
         entries = [{ owner, record, cancelRequest }, ...entries].filter((row,index) =>
             index < 20 || row.cancelRequest && row.record.status === 'pending');

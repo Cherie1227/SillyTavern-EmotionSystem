@@ -44,7 +44,7 @@ function makeCard(row, layer, state) {
     if (lead) summary.append(make('span', 'es-aff-preview', lead));
     card.append(summary);
     const body = make('div', 'es-aff-card-body');
-    const info = [VALENCES[valence], layer === 'immediate' ? '即时' : '长线', `强度 ${row.value} / 100`].filter(Boolean);
+    const info = [definition?.group, VALENCES[valence], layer === 'immediate' ? '即时' : '长线', `强度 ${row.value} / 100`].filter(Boolean);
     body.append(make('div', 'es-aff-card-meta', info.join(' · ')));
     if (causes.length) {
         for (const cause of causes) {
@@ -167,8 +167,7 @@ export function createEmotionPage() {
             deck.setAttribute('aria-label','情绪变化');deck.hidden=true;
             padFigure = pad;
             pad.hidden = true;
-            page().prepend(pad);
-            content.prepend(deck);
+            page().prepend(pad, deck);
             const loadSummary=metrics.querySelector('summary');
             if(loadSummary) loadSummary.textContent='压力与精力';
             const loadHeading=byId('emotion-system-load-list')?.previousElementSibling;

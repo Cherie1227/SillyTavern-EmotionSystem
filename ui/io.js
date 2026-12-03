@@ -2,6 +2,8 @@ import { byId, make } from './elements.js';
 
 const KINDS = {
     emotion: '情绪与欲望判定',
+    'emotion-only': '情绪判定',
+    desire: '欲望判定',
     'personality-baseline': '人格基线',
     'personality-observation': '人格观察',
     'generation-injection': '生成前注入',
@@ -18,7 +20,7 @@ function requestLabel(record) {
     const date = new Date(record.createdAt);
     const when = Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const match = /^m(\d+)-/.exec(record.turnId || '');
-    return [when, KINDS[record.kind] || record.kind, match && `#${Number(match[1])}`, record.characterId,
+    return [when, KINDS[record.kind] || record.kind, record.profileName, match && `#${Number(match[1])}`, record.characterId,
         record.error ? '错误' : ''].filter(Boolean).join(' · ');
 }
 

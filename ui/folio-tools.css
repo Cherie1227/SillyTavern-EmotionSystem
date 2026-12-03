@@ -4,7 +4,6 @@
     #emotion-system-characters-page, #emotion-system-injection-page
 ) {
     --fn-field-gap: clamp(13px, 3cqi, 22px);
-    --fn-catalog-indent: clamp(8px, 4cqi, 34px);
     gap: 0;
     padding-block: clamp(18px, 4.5cqi, 32px) var(--fn-section-space, 32px);
 }
@@ -14,52 +13,56 @@
     flex-shrink: 0;
 }
 
-/* Catalog leaves. The narrow track is an index line shared by its three destinations. */
+/* Icons, titles and page arrows share the same three tracks on every row. */
 #emotion-system-floating-panel.fn-notebook #es-notebook-tools > button {
-    position: relative;
+    width: 100%;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    align-content: start;
-    gap: 1em;
-    margin-inline-start: var(--fn-catalog-indent);
-    min-height: 6.7em;
-    padding: 1.05em .15em 1.25em 1.05em;
+    grid-template-columns: 2.55em minmax(0, 1fr) 1.25em;
+    align-items: center;
+    gap: clamp(10px, 2.8cqi, 16px);
+    min-height: 6em;
+    padding: 1em 0;
+    margin: 0;
     border: 0;
-    border-top: 1px solid var(--fn-rule, var(--es-border));
-    border-inline-start: 1px dotted var(--es-line);
+    border-block-end: 1px dotted var(--es-border);
     background: transparent;
 }
-#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button::before {
-    content: "";
-    position: absolute;
-    inset-block-start: -3px;
-    inset-inline-start: -3px;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--es-accent);
+#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button:first-child {
+    border-block-start: 1px dotted var(--es-border);
 }
-#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button:nth-child(2) {
-    margin-inline: calc(2 * var(--fn-catalog-indent)) 0;
+#emotion-system-floating-panel.fn-notebook .fn-tool-symbol {
+    display: grid;
+    place-items: center;
+    width: 2.5em;
+    height: 2.5em;
+    border: 1px solid var(--es-border);
+    color: var(--es-accent);
 }
-#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button + button {
-    margin-block-start: 1.15em;
+#emotion-system-floating-panel.fn-notebook .fn-tool-symbol svg {
+    width: 1.55em;
+    height: 1.55em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linejoin: round;
+    stroke-linecap: round;
 }
 #emotion-system-floating-panel.fn-notebook .fn-tools strong {
-    font: 500 clamp(1.25em, 5.1cqi, 1.85em)/1.35 var(--fn-serif);
+    font: 560 1.18em/1.45 var(--fn-serif);
     color: var(--es-heading);
 }
 #emotion-system-floating-panel.fn-notebook .fn-tools small {
-    margin-block-start: .55em;
-    line-height: 1.65;
+    margin-block-start: .33em;
+    line-height: 1.55;
 }
 #emotion-system-floating-panel.fn-notebook .fn-tools i {
-    padding: .06em .42em;
-    border: 1px solid var(--es-border);
-    border-radius: 100%;
     color: var(--es-accent);
-    font: normal 1.04em/1.4 var(--fn-serif);
+    font: normal 1.2em/1 var(--fn-serif);
+    justify-self: end;
+}
+#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button:is(:focus-visible, :hover) strong {
+    text-decoration: underline;
+    text-underline-offset: .25em;
 }
 
 /* Spines are shared dividers, so details, rosters and primary forms can sit directly on the page. */
@@ -111,16 +114,12 @@
 }
 #emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create) > summary::-webkit-details-marker {display: none}
 #emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create) > summary::after {
-    content: "";
-    width: .47em;
-    height: .47em;
+    content: "+";
     flex: none;
-    margin-inline-end: .3em;
-    border: solid var(--es-accent);
-    border-width: 0 1px 1px 0;
-    transform: rotate(-45deg);
+    color: var(--es-accent);
+    font: 400 1.1em/1 var(--fn-mono, monospace);
 }
-#emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create)[open] > summary::after {transform: rotate(45deg)}
+#emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create)[open] > summary::after {content: "−"}
 #emotion-system-floating-panel.fn-notebook .es-settings-disclosure[open] > .es-settings-content {
     gap: var(--fn-field-gap);
     padding: .25em 0 1.7em;
@@ -163,7 +162,7 @@
     flex: 0 0 auto;
     padding: .38em .85em;
     border: 1px solid var(--es-border);
-    border-radius: 1.4em;
+    border-radius: 1px;
     background: transparent;
     color: var(--es-text);
     line-height: 1.45;
@@ -198,7 +197,65 @@
     line-height: 1.45;
 }
 
-/* A roster reads as one index. Changing a character lives beside that character's entries. */
+#emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .emotion-system-roster-tools {
+    display: block;
+    position: relative;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .fn-roster-search {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: .5em;
+    margin: 0 5.6em 0 0;
+    border-bottom: 1px solid var(--es-border);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .fn-roster-search svg {
+    width: 1.1em;
+    height: 1.1em;
+    flex: none;
+    fill: none;
+    stroke: var(--es-muted);
+    stroke-width: 1.5;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-characters-page #emotion-system-roster-search {
+    padding-inline: 0;
+    border: 0;
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook .fn-roster-filters > summary {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .55em;
+    min-height: 42px;
+    padding-inline: .3em;
+    border-bottom: 1px solid var(--es-border);
+    list-style: none;
+    color: var(--es-text);
+    cursor: pointer;
+}
+#emotion-system-floating-panel.fn-notebook .fn-roster-filters > summary::-webkit-details-marker {display: none}
+#emotion-system-floating-panel.fn-notebook .fn-roster-filters > summary::after {content: "+"; color: var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook .fn-roster-filters[open] > summary::after {content: "−"}
+#emotion-system-floating-panel.fn-notebook .fn-roster-filters:has(option:checked:not([value="all"])) > summary {
+    color: var(--es-accent);
+    border-color: currentColor;
+}
+#emotion-system-floating-panel.fn-notebook .fn-roster-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr));
+    gap: var(--fn-field-gap);
+    margin-block-start: 1em;
+}
+#emotion-system-floating-panel.fn-notebook .fn-roster-fields label {
+    display: grid;
+    min-width: 0;
+    gap: .35em;
+}
+
 #emotion-system-floating-panel.fn-notebook #emotion-system-roster-list {gap: 0; margin-top: 1.45em}
 #emotion-system-floating-panel.fn-notebook #emotion-system-roster-list .emotion-system-roster-row {
     padding: 1.15em 0;
@@ -322,9 +379,29 @@
     #emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-profile-toolbar, .emotion-system-model-tools, .emotion-system-form-grid, .es-rel-binding) {
         grid-template-columns: minmax(0, 1fr);
     }
-    #emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .emotion-system-roster-tools,
     #emotion-system-floating-panel.fn-notebook #emotion-system-injection-page .es-io-filters {
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr));
     }
-    #emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .emotion-system-roster-tools label:first-child {grid-column: 1 / -1}
+}
+
+#emotion-system-floating-panel.fn-notebook .es-api-routing {
+    min-inline-size: 0;
+    margin: .6em 0 1.3em;
+    padding: .85em 0 1.2em;
+    border: 0;
+    border-bottom: 1px dotted var(--es-border);
+}
+#emotion-system-floating-panel.fn-notebook .es-api-routing legend {
+    padding: 0;
+    color: var(--es-heading);
+    font: 550 1.1em/1.45 var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook .es-api-binding-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr));
+    gap: .7em 1em;
+}
+#emotion-system-floating-panel.fn-notebook .es-api-binding-grid :is(label, select) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
 }
