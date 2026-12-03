@@ -1,3 +1,4 @@
+import { findLast } from '../core/array-search.js';
 import { createHeartReader } from '../core/heartbeat.js';
 import { byId, make } from './elements.js';
 
@@ -52,7 +53,7 @@ export function createHeartPage(host) {
         if (start>0) add('较新',floors[start-1],false);
         for (const n of floors.slice(start,start+5)) add(n+' 楼',n,viewFloor===n);
         if (start+5<floors.length) add('较早',floors[start+5],false);
-        const reading=latest.history.findLast(r=>r.floor<=viewFloor) || null;
+        const reading=findLast(latest.history, r => r.floor <= viewFloor) || null;
         floorLabel.textContent=viewFloor===null||viewFloor<0?'':name+' · 第 '+viewFloor+' 楼';
         provenance(proof,name,viewFloor,reading);
     }

@@ -11,6 +11,7 @@ test('设置容器延迟出现、请求失败后重试和同时点击两个入�
     const panelId = 'emotion-system-floating-panel';
     const element = (id) => Object.assign(new EventTarget(), {
         id, hidden: true, querySelectorAll: () => [], querySelector: () => null,
+        closest(selector) { return selector.split(', ').includes('#' + id) ? this : null; },
     });
     const attach = (node) => ids.set(node.id, node);
     attach(Object.assign(element('extensionsMenu'), {
@@ -18,6 +19,7 @@ test('设置容器延迟出现、请求失败后重试和同时点击两个入�
     }));
     const doc = Object.assign(new EventTarget(), {
         getElementById: (id) => ids.get(id),
+        querySelector: () => null,
         querySelectorAll: () => [],
         body: { append: (fragment) => fragment.mount() },
         createRange: () => ({
@@ -42,10 +44,10 @@ test('设置容器延迟出现、请求失败后重试和同时点击两个入�
     globalThis.SillyTavern = { getContext: () => context };
     let panelRequests = 0;
     t.mock.method(globalThis, 'fetch', async (url) => {
-        if (url.href === new URL('../settings.html', import.meta.url).href) {
+        if (url.pathname === new URL('../settings.html', import.meta.url).pathname) {
             return new Response('<button id="' + settingsId + '"></button>');
         }
-        assert.equal(url.href, new URL('../panel.html', import.meta.url).href);
+        assert.equal(url.pathname, new URL('../panel.html', import.meta.url).pathname);
         panelRequests++;
         if (panelRequests === 1) return new Response(null, { status: 503 });
         if (panelRequests === 2) return new Response('<div>wrong template</div>');
@@ -58,7 +60,11 @@ test('设置容器延迟出现、请求失败后重试和同时点击两个入�
     await handlers.get('ready')();
     assert.ok(ids.has(settingsId));
 
-    const click = (id) => ids.get(id).dispatchEvent(new Event('click', { cancelable: true }));
+    const click = (id) => {
+        const event = new Event('click', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'target', { value: ids.get(id) });
+        doc.dispatchEvent(event);
+    };
     for (const id of [settingsId, wandId]) {
         click(id);
         await nextTask();
