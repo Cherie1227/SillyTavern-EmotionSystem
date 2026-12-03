@@ -1156,13 +1156,7 @@ async function resetChat() {
     notify('当前聊天状态已重置，可从备份恢复。', 'success');
 }
 
-function installWandEntry() {
-    const menu = document.getElementById('extensionsMenu');
-    if (!menu) {
-        console.warn('[EmotionSystem] #extensionsMenu not found; use the settings button to open the panel.');
-        return;
-    }
-    if (document.getElementById('emotion-system-wand-button')) return;
+function installWandEntry(menu) {
     menu.insertAdjacentHTML('beforeend', `
         <div id="emotion-system-wand-entry" class="extension_container">
             <div id="emotion-system-wand-button" class="list-group-item flex-container flexGap5" role="button" tabindex="0">
@@ -1187,6 +1181,18 @@ function bindPanelLaunchers() {
         event.preventDefault();
         void openPanel(trigger);
     }, true);
+    if (document.body && typeof MutationObserver === 'function') {
+        let wand;
+        let settings;
+        // During ordinary chat updates these two connectivity checks suffice.
+        // Resolve host IDs again only while one of our launchers is missing.
+        new MutationObserver(() => {
+            if (wand?.isConnected && settings?.isConnected) return;
+            wand = document.getElementById('emotion-system-wand-button');
+            settings = document.getElementById('emotion-system-open-panel');
+            if (!wand || (!settings && !settingsLoading)) initializeUi();
+        }).observe(document.body, { childList: true, subtree: true });
+    }
 }
 
 async function readUiTemplate(name, anchor) {
@@ -1282,30 +1288,36 @@ async function openPanel(trigger) {
     }
 }
 
-async function mountSettings(container) {
-    let button;
+function settingsContainer() {
+    return document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+}
+
+async function mountSettings() {
+    let content;
     try {
-        const fragment = await readUiTemplate('settings', '#emotion-system-open-panel');
-        button = fragment.querySelector('#emotion-system-open-panel');
-        container.append(fragment);
+        content = await readUiTemplate('settings', '#emotion-system-open-panel');
     } catch (error) {
         console.error('[EmotionSystem] Settings template unavailable:', error);
-        button = document.createElement('button');
+        const button = document.createElement('button');
         button.id = 'emotion-system-open-panel';
         button.type = 'button';
         button.className = 'menu_button';
         button.textContent = '打开独立情绪面板';
-        container.append(button);
+        content = button;
     }
+    // The host can replace the settings drawer while its template is in flight.
+    const container = settingsContainer();
+    if (!container || document.getElementById('emotion-system-open-panel')) return;
+    container.append(content);
     const settings = getSettings();
     setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定默认关闭'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
 }
 
 function initializeUi() {
-    installWandEntry();
-    const container = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
-    if (container && !document.getElementById('emotion-system-open-panel')) {
-        settingsLoading ??= mountSettings(container).finally(() => { settingsLoading = undefined; });
+    const menu = document.getElementById('extensionsMenu');
+    if (menu && !document.getElementById('emotion-system-wand-button')) installWandEntry(menu);
+    if (settingsContainer() && !document.getElementById('emotion-system-open-panel')) {
+        settingsLoading ??= mountSettings().finally(() => { settingsLoading = undefined; });
     }
     return settingsLoading;
 }
