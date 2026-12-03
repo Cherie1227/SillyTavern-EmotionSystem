@@ -1,6 +1,7 @@
 /* The same catalogue inks are used on the overview, field list and both inside readings. */
 #emotion-system-personality-page {
-    --pn-rule: var(--es-line);
+    --pn-rule: var(--fn-rule, var(--es-line));
+    --pn-space: var(--fn-section-space, clamp(24px, 6cqi, 40px));
     --pn-serif: var(--fn-serif, var(--es-serif, Georgia, serif));
     --pn-mono: var(--fn-mono, ui-monospace, monospace);
     --pn-ink: #7a8980;
@@ -22,8 +23,23 @@
     display:flex; align-items:center; gap:.65em;
 }
 #emotion-system-personality-page .es-note-tabs {
-    padding:0; margin:0 0 1em; border-bottom:1px solid var(--pn-rule);
-    gap:clamp(.55em,2.2vw,1.5em); flex-wrap:wrap;
+    padding:0; margin:0; border-bottom:1px solid var(--pn-rule);
+    gap:clamp(.7em,3cqi,1.65em); flex-wrap:wrap;
+}
+#emotion-system-personality-page > .emotion-system-page-heading h3 {display:none}
+#emotion-system-personality-page #emotion-system-personality-body {gap:0}
+#emotion-system-personality-page [data-persona-sheet] {padding-block:1.15em var(--pn-space)}
+#emotion-system-personality-page #emotion-system-personality-lenses {
+    display:inline-flex; flex-wrap:wrap; gap:.35em;
+    width:auto; max-width:100%; padding:0; border:0; border-radius:0; background:none;
+}
+#emotion-system-personality-lenses [data-personality-lens] {
+    width:auto; max-width:100%; min-height:36px; padding:.3em 1em; border:1px solid var(--pn-rule);
+    border-radius:100px; background:transparent; box-shadow:none; font-size:.87em;
+    white-space:normal; overflow-wrap:anywhere;
+}
+#emotion-system-personality-lenses [data-personality-lens][aria-pressed=true] {
+    border-color:var(--es-accent); color:var(--es-accent); background:transparent;
 }
 #emotion-system-personality-page :is(.es-note-tabs,.es-index-tabs,.es-index-modes,.es-index-pager,.es-index-dialog-head) button,
 #emotion-system-personality-page .es-note-trace {
@@ -34,55 +50,74 @@
 #emotion-system-personality-page :is(.es-note-tabs,.es-index-tabs,.es-index-modes) [aria-pressed=true] {
     color:var(--es-accent); box-shadow:inset 0 -2px var(--es-accent);
 }
-#emotion-system-personality-page .es-note-atlas,#emotion-system-personality-page .es-note-fold {
-    position:relative; margin:.65em .24em 1.1em; padding:.6em .85em .6em 1.25em; border:1px solid var(--pn-rule);
-    border-left:4px double var(--es-muted); border-radius:1px;
-    background:linear-gradient(90deg,transparent 0 .43em,var(--pn-rule) .44em,transparent .49em),var(--es-panel);
-    box-shadow:2px 2px 0 var(--es-bg),3px 3px 0 var(--pn-rule);
+#emotion-system-floating-panel #emotion-system-personality-page :is(.es-note-atlas,.es-note-fold,.es-record-panel) {
+    position:relative; margin:0; padding:0; border:0; border-radius:0; background:none; box-shadow:none;
 }
+#emotion-system-floating-panel #emotion-system-personality-page .es-note-atlas {margin-block:1.35em var(--pn-space)}
 #emotion-system-personality-page .es-note-atlas > .emotion-system-card-heading {
-    position:relative; isolation:isolate; min-height:66px; border-bottom:1px solid var(--es-muted);
-    gap:.6em; padding:.3em 0 .55em;
+    display:grid; align-content:start; grid-template-columns:minmax(0,1fr) clamp(56px,21cqi,112px);
+    gap:.55em 1em; padding:.9em 0; border-block:1px solid var(--pn-rule);
 }
 #emotion-system-personality-page .es-note-atlas > .emotion-system-card-heading::after {
-    content:''; position:absolute; pointer-events:none; z-index:-1; right:8%; top:-.25em; width:33%; height:100%;
-    background:url('./art/fern.webp') center 32% / cover no-repeat; opacity:.24;
+    content:''; grid-area:1 / 2 / 3 / 3; align-self:stretch; min-height:5.5em;
+    border:1px dashed var(--pn-rule);
+    background:url('./art/fern.webp') center / contain no-repeat; mix-blend-mode:multiply;
 }
-#emotion-system-personality-page .es-note-atlas h4,#emotion-system-personality-page .es-index-head h4 {font:580 1.45em/1.3 var(--pn-serif);margin:.1em 0}
-#emotion-system-personality-page .es-persona-legend { display:flex; align-items:center; flex-wrap:wrap; gap:.35em .8em; }
+#emotion-system-floating-panel:not([data-tide-light]) #emotion-system-personality-page .es-note-atlas > .emotion-system-card-heading::after {
+    filter:invert(1) grayscale(1); mix-blend-mode:screen;
+}
+#emotion-system-personality-page .es-persona-compare {
+    justify-self:start; min-height:32px; padding:.25em 0; border:0; background:none; color:var(--es-muted);
+}
+#emotion-system-personality-page :is(.es-note-atlas h4,.es-note-fold h4,.es-index-head h4,.es-record-heading h4) {
+    margin:0; color:var(--es-heading); font:540 clamp(1.45em,5.3cqi,2em)/1.32 var(--pn-serif);
+    letter-spacing:.035em;
+}
+#emotion-system-personality-page #emotion-system-personality-caption {
+    display:block; margin-block-start:.45em; line-height:1.65; color:var(--es-muted);
+}
+#emotion-system-personality-chart {gap:0; margin-block:.2em .95em}
+#emotion-system-personality-chart .es-persona-axis {
+    min-height:3.65em; gap:.46em .7em; padding:.52em .3em .65em;
+    border-radius:0; background:transparent;
+}
+#emotion-system-personality-chart .es-persona-axis-name {font-size:1em; gap:.7em}
+#emotion-system-personality-chart .es-persona-axis-name b {color:var(--pn-ink); font-size:.86em}
+#emotion-system-personality-chart .es-persona-axis-score {font-family:var(--pn-mono)}
+#emotion-system-personality-page .es-persona-legend { display:flex; align-items:center; flex-wrap:wrap; gap:.35em .8em; margin-block:.45em; }
 #emotion-system-personality-page .es-persona-legend .es-note-trace { order:1; margin-inline-start:auto; min-height:35px; color:var(--es-accent); }
 #emotion-system-personality-chart .es-persona-axis-track.has-value::before,
 #emotion-system-personality-page .es-tide-facet-fill { background:linear-gradient(90deg,var(--pn-ink),var(--pn-end)); }
 #emotion-system-personality-page .es-note-fold > .emotion-system-card-heading { border-bottom:1px solid var(--pn-rule); }
 #emotion-system-personality-page .es-note-fold .es-persona-facet { border:0; border-bottom:1px dotted var(--pn-rule); border-radius:0; background:transparent; }
-#emotion-system-personality-index { padding: .7em .85em; border:1px solid var(--pn-rule); border-left:3px double var(--es-muted); background:var(--es-panel); }
+#emotion-system-personality-index { padding:0; }
 #emotion-system-personality-index :is(.es-index-head,.es-index-group h5) { display:flex; align-items:baseline; gap:.55em; }
-#emotion-system-personality-index .es-index-head { margin:.15em 0 .8em; }
-#emotion-system-personality-index .es-index-head span {color:var(--es-muted);font:italic 1.28em/1 var(--pn-serif)}
-#emotion-system-personality-index .es-index-search {box-sizing:border-box;width:100%;min-height:39px;padding:.55em .7em;border:1px solid var(--pn-rule);border-radius:0;background:var(--es-bg);color:var(--es-text);font:inherit;font-size:.92em}
+#emotion-system-personality-index .es-index-head { justify-content:space-between; margin:0 0 1em; padding-block:.45em .7em; border-bottom:1px solid var(--es-heading); }
+#emotion-system-personality-index .es-index-head span {color:var(--es-muted);font:italic 2em/1 var(--pn-serif)}
+#emotion-system-personality-index .es-index-search {box-sizing:border-box;width:100%;min-height:42px;padding:.55em .7em;border:1px solid var(--pn-rule);border-radius:0;background:var(--es-bg);color:var(--es-text);font:inherit;font-size:.92em}
 #emotion-system-personality-index .es-index-tabs { align-items:stretch;max-width:100%;gap:.2em;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:.55em 0 .15em }
 #emotion-system-personality-index .es-index-tabs button {flex:none;padding:.38em .52em;border-top:2px solid var(--pn-rule)}
 #emotion-system-personality-index .es-index-tabs button[aria-pressed=true] { border-color:var(--pn-ink);background:color-mix(in srgb,var(--pn-ink) 14%,transparent);color:var(--es-text);box-shadow:none }
 #emotion-system-personality-index .es-index-modes {border-bottom:1px solid var(--pn-rule);flex-wrap:wrap;gap:.4em}
 #emotion-system-personality-index .es-index-count {margin-right:auto;color:var(--es-muted);font-size:.78em}
-#emotion-system-personality-index .es-index-group h5 {margin:0;padding:.55em 0;border-top:1px solid var(--pn-ink);font:600 1em/1.4 var(--pn-serif)}
+#emotion-system-personality-index .es-index-group h5 {margin:1.5em 0 .45em;padding:.6em 0;border-top:1px solid var(--pn-ink);font:580 1.1em/1.5 var(--pn-serif)}
 #emotion-system-personality-index .es-index-group h5 i {padding:.15em .38em;border-left:3px solid var(--pn-ink);background:color-mix(in srgb,var(--pn-ink) 14%,transparent);font:italic 1.22em var(--pn-serif)}
 #emotion-system-personality-index .es-index-group h5 small,.es-index-name small {font:.72em/1.3 var(--pn-mono);color:var(--es-muted)}
 #emotion-system-personality-index :is(.es-index-cols,.es-index-field) {display:grid;align-items:center;grid-template-columns:minmax(6em,1fr) minmax(3.4em,22%) minmax(3.4em,22%);gap:.45em}
 #emotion-system-personality-index .es-index-cols {padding:.45em 0;text-align:right;font-size:.78em;color:var(--es-muted);border-top:1px dotted var(--pn-rule);overflow-wrap:anywhere}
 #emotion-system-personality-index .es-index-cols span:first-child { text-align:left; }
-#emotion-system-personality-index .es-index-field {box-sizing:border-box;width:100%;min-width:0;min-height:43px;padding:.48em 0;background:transparent;color:inherit;text-align:left;border-radius:0;border:0;border-top:1px dotted var(--pn-rule);box-shadow:none;font:inherit;cursor:pointer}
-#emotion-system-personality-index .es-index-name {display:flex;align-items:baseline;gap:.48em;line-height:1.35;font-size:.94em;overflow-wrap:anywhere}
+#emotion-system-personality-index .es-index-field {box-sizing:border-box;width:100%;min-width:0;min-height:3.6em;padding:.72em 0;background:transparent;color:inherit;text-align:left;border-radius:0;border:0;border-top:1px dotted var(--pn-rule);box-shadow:none;font:inherit;cursor:pointer}
+#emotion-system-personality-index .es-index-name {display:flex;align-items:baseline;gap:.55em;line-height:1.5;font-size:1em;overflow-wrap:anywhere}
 #emotion-system-personality-index .es-index-reading {min-width:0;display:grid;gap:4px;align-content:center;text-align:right;font:.83em/1.4 var(--pn-mono);overflow-wrap:anywhere}
 #emotion-system-personality-index .es-index-rail {display:block;width:100%;height:3px;background:var(--pn-rule)}
 #emotion-system-personality-index .es-index-rail::before {content:'';display:block;height:100%;width:var(--score);background:linear-gradient(90deg,var(--pn-ink),var(--pn-end))}
-#emotion-system-personality-page .es-index-dialog {box-sizing:border-box;position:fixed;inset:0;max-height:80dvh;width:min(90vw,460px);max-width:calc(100vw - 20px);margin:auto;padding:.8em 1.15em;overflow:auto;overscroll-behavior:contain;color:var(--es-text);background:var(--es-bg);font:inherit;font-size:var(--es-type-size,14px);border:1px solid var(--pn-rule);border-left:4px solid var(--pn-ink);border-radius:1px;box-shadow:2px 3px 0 var(--es-panel),3px 4px 0 var(--pn-rule),0 10px 40px #0004}
+#emotion-system-personality-page .es-index-dialog {box-sizing:border-box;position:fixed;inset:0;max-height:80dvh;width:min(90vw,460px);max-width:calc(100vw - 20px);margin:auto;padding:1.25em clamp(14px,5vw,30px);overflow:auto;overscroll-behavior:contain;color:var(--es-text);background:var(--es-bg);font:inherit;font-size:var(--es-type-size,14px);border:1px solid var(--pn-rule);border-left:4px solid var(--pn-ink);border-radius:1px;box-shadow:2px 3px 0 var(--es-panel),3px 4px 0 var(--pn-rule),0 10px 40px #0004}
 #emotion-system-personality-page .es-index-dialog::backdrop { background:rgb(16 20 18 / .38); }
 #emotion-system-personality-page .es-index-dialog-head {border-bottom:1px solid var(--pn-rule);justify-content:space-between}
 #emotion-system-personality-page .es-index-dialog-head h4 {margin:0;font:580 1.55em/1.4 var(--pn-serif)}
 #emotion-system-personality-page .es-index-dialog-head button {font:1.3em var(--pn-serif);min-width:38px}
-#emotion-system-personality-page .es-index-definition {margin:.55em 0 .9em;line-height:1.65}
-#emotion-system-personality-index .es-index-dual {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1em;margin:.75em 0 1em}
+#emotion-system-personality-page .es-index-definition {margin:1.1em 0;line-height:1.8}
+#emotion-system-personality-index .es-index-dual {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.4em;margin:1em 0 1.5em}
 #emotion-system-personality-index .es-index-dual small {color:var(--es-muted)}
 #emotion-system-personality-index .es-index-dual .es-index-reading {font:550 1.45em/1.3 var(--pn-serif)}
 #emotion-system-personality-index .es-index-dual .es-index-rail {height:5px}
@@ -97,17 +132,64 @@
 #emotion-system-personality-page .es-trace-user {border-radius:50%;background:var(--es-text)}
 #emotion-system-personality-page .es-trace-marks .es-trace-outside {background:var(--es-bg);transform:translate(-50%,25%) rotate(45deg)}
 #emotion-system-personality-page .es-trace-value {text-align:right;font: .9em var(--pn-mono)}
-#emotion-system-personality-page .es-record-panel {background:none;border:0;border-radius:0;box-shadow:none;padding:.25em}
-#emotion-system-personality-page .es-record-heading {border-bottom:1px solid var(--pn-rule)}
+#emotion-system-personality-page .es-record-heading {
+    padding:.45em 0 .85em; margin-bottom:.75em; border-bottom:1px solid var(--es-heading);
+}
 #emotion-system-personality-page .es-record-mark {display:none}
-#emotion-system-personality-page .es-persona-habit-group {--memo:#c4ad73;--memo-ink:#927b56}
+#emotion-system-personality-page .es-record-groups {
+    display:grid; grid-template-columns:minmax(0,1fr); gap:1em;
+}
+#emotion-system-personality-page .es-record-groups .es-persona-habit-group {
+    --memo:#c6ae74; --memo-ink:#91784c; margin:0; padding:0;
+    background:none; border:0; border-radius:0;
+}
 #emotion-system-personality-page .es-persona-habit-group[data-scope=user] {--memo:#8db1ad;--memo-ink:#688b8c}
-#emotion-system-personality-page .es-persona-habit-group .es-persona-habit {position:relative;margin:1.1em .35em 1.45em;padding:.8em .95em;background:linear-gradient(120deg,color-mix(in srgb,var(--memo) 17%,var(--es-bg)),color-mix(in srgb,var(--memo) 9%,var(--es-bg)));border:1px solid color-mix(in srgb,var(--memo) 58%,var(--pn-rule));border-radius:0;box-shadow:2px 3px 0 #0001}
-#emotion-system-personality-page .es-persona-habit-group .es-persona-habit::before {content:'';position:absolute;top:-.33em;left:1.25em;width:3.1em;height:.66em;border-inline:1px dotted var(--pn-rule);background:color-mix(in srgb,var(--memo) 53%,var(--es-bg));transform:rotate(-5deg);pointer-events:none}
-#emotion-system-personality-page .es-persona-habit-group .es-persona-habit::after {content:'';position:absolute;bottom:0;right:0;width:10px;height:10px;background:linear-gradient(135deg,var(--memo) 49%,var(--es-bg) 51%);pointer-events:none}
-#emotion-system-personality-page .es-habit-floor {grid-column:1/-1}
-#emotion-system-personality-page .es-record-pledges .es-record-heading::after {content:'';margin-left:auto;width:25px;height:36px;background:url('./art/nib.webp') center/contain no-repeat;opacity:.68}
-#emotion-system-personality-page .es-record-pledge {margin:.6em 0 .75em;padding:.45em .85em;border:1px solid var(--pn-rule);border-left:4px double var(--pn-ink);border-radius:0;background:var(--es-panel)}
+#emotion-system-personality-page .es-persona-habit-group .es-persona-habit {
+    position:relative; margin:1.1em 4% 1.85em 0; padding:.85em clamp(12px,4cqi,24px);
+    background:linear-gradient(123deg,color-mix(in srgb,var(--memo) 19%,var(--es-bg)),color-mix(in srgb,var(--memo) 8%,var(--es-bg)));
+    border:1px solid color-mix(in srgb,var(--memo) 45%,var(--pn-rule)); border-radius:0; box-shadow:0 2px 2px #0001;
+}
+#emotion-system-personality-page .es-persona-habit-group .es-persona-habit:nth-of-type(even) {margin-inline:4% 0}
+#emotion-system-personality-page .es-persona-habit-group .es-persona-habit::before {
+    content:''; position:absolute; top:-.35em; left:1.15em; width:2.7em; height:.68em;
+    background:color-mix(in srgb,var(--memo) 56%,var(--es-bg)); transform:rotate(-5deg); pointer-events:none;
+}
+#emotion-system-personality-page .es-persona-habit-group .es-persona-habit::after {
+    content:''; position:absolute; bottom:0; right:0; width:.76em; height:.76em;
+    background:linear-gradient(135deg,var(--memo) 49%,var(--es-bg) 51%); pointer-events:none;
+}
+#emotion-system-personality-page .es-record-panel :is(.es-persona-habit,.es-record-pledge) > summary {
+    grid-template-columns:minmax(0,1fr) auto; gap:.42em .65em; min-height:42px; align-content:center;
+}
+#emotion-system-personality-page .es-record-panel :is(.es-persona-habit,.es-record-pledge) > summary strong {
+    grid-column:1; font:540 1.1em/1.65 var(--pn-serif); color:var(--es-heading);
+}
+#emotion-system-personality-page .es-record-panel :is(.es-persona-habit,.es-record-pledge) > summary small {grid-column:1; line-height:1.55; font-size:.82em}
+#emotion-system-personality-page .es-record-panel :is(.es-persona-habit,.es-record-pledge) > summary::after {
+    grid-column:2; grid-row:1 / span 2; align-self:center; margin:0;
+}
+#emotion-system-personality-page .es-persona-habit-detail {gap:.75em; padding:.8em 0 .25em; border-top:1px dotted var(--pn-rule)}
+#emotion-system-personality-page .es-record-panel .es-record-fact {font-size:.92em; line-height:1.75; grid-template-columns:minmax(0,4.5em) minmax(0,1fr)}
+#emotion-system-personality-page .es-record-panel blockquote,
+#emotion-system-personality-page .es-index-source blockquote {
+    padding:.35em 0 .35em 1em; margin:.6em 0 .85em; border-inline-start:2px solid var(--pn-ink);
+    background:transparent; border-radius:0; font:1em/1.85 var(--pn-serif);
+}
+#emotion-system-personality-page .es-record-pledges .es-record-heading::after {
+    content:''; margin-left:auto; width:2.8em; height:3.4em; background:url('./art/nib.webp') center/contain no-repeat;
+}
+#emotion-system-floating-panel:not([data-tide-light]) .es-record-pledges .es-record-heading::after {filter:invert(1) grayscale(1)}
+#emotion-system-personality-page .es-record-panel .es-record-pledge {
+    position:relative; margin:0 0 0 .36em; padding:.8em 0 .8em 1.25em;
+    border:0; border-inline-start:1px dotted var(--pn-rule); border-radius:0; background:transparent;
+}
+#emotion-system-personality-page .es-record-pledge::before {
+    content:''; position:absolute; top:1.9em; left:-3.5px; width:6px; height:6px;
+    border-radius:50%; background:var(--es-accent);
+}
+#emotion-system-personality-page .es-record-panel :is(.es-record-empty,.es-record-explanation) {font-size:.92em; line-height:1.8}
+#emotion-system-personality-page .es-record-panel .es-record-empty {margin:1.4em 0 .6em; color:var(--es-text)}
+#emotion-system-personality-page .es-index-source :is(.es-persona-reading,.es-persona-source) {margin-block:1.1em}
 #emotion-system-personality-page :is(button,input,summary):focus-visible {outline:2px solid var(--es-accent);outline-offset:-2px}
 @keyframes es-note-unfold { from{opacity:.3;transform:perspective(600px) rotateY(-10deg) translateY(3px)} to{opacity:1;transform:none} }
 @media(prefers-reduced-motion:no-preference) {

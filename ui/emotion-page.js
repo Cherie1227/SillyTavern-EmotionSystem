@@ -67,7 +67,7 @@ function makeCard(row, layer, state) {
 export function createEmotionPage() {
     const byCharacter = new Map();
     let current = null;
-    let renderDeck, heartPage;
+    let renderDeck, heartPage, padFigure;
     let state = null;
     const page = () => byId('emotion-system-panel-page');
 
@@ -123,6 +123,7 @@ export function createEmotionPage() {
             }
         }
         current = selected;
+        if (padFigure) padFigure.hidden = !selected;
         heartPage?.render(selected,context);
         const event = current?.recentEvents?.find((entry) => entry.changes.some((c) => c.before !== c.after));
         const change = event?.changes.find((c) => c.before !== c.after);
@@ -164,7 +165,10 @@ export function createEmotionPage() {
             pad.append(art);
             const deck=make('section','es-notes-deck');
             deck.setAttribute('aria-label','情绪变化');deck.hidden=true;
-            content.prepend(pad,deck);
+            padFigure = pad;
+            pad.hidden = true;
+            page().prepend(pad);
+            content.prepend(deck);
             const loadSummary=metrics.querySelector('summary');
             if(loadSummary) loadSummary.textContent='压力与精力';
             const loadHeading=byId('emotion-system-load-list')?.previousElementSibling;

@@ -1,0 +1,330 @@
+/* Working pages share a reading column. The individual sections keep their own controls. */
+#emotion-system-floating-panel.fn-notebook :is(
+    #es-notebook-tools, #emotion-system-settings-page,
+    #emotion-system-characters-page, #emotion-system-injection-page
+) {
+    --fn-field-gap: clamp(13px, 3cqi, 22px);
+    --fn-catalog-indent: clamp(8px, 4cqi, 34px);
+    gap: 0;
+    padding-block: clamp(18px, 4.5cqi, 32px) var(--fn-section-space, 32px);
+}
+
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) > * {
+    /* Text and disclosures keep their natural height; the page handles scrolling. */
+    flex-shrink: 0;
+}
+
+/* Catalog leaves. The narrow track is an index line shared by its three destinations. */
+#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    align-content: start;
+    gap: 1em;
+    margin-inline-start: var(--fn-catalog-indent);
+    min-height: 6.7em;
+    padding: 1.05em .15em 1.25em 1.05em;
+    border: 0;
+    border-top: 1px solid var(--fn-rule, var(--es-border));
+    border-inline-start: 1px dotted var(--es-line);
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button::before {
+    content: "";
+    position: absolute;
+    inset-block-start: -3px;
+    inset-inline-start: -3px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--es-accent);
+}
+#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button:nth-child(2) {
+    margin-inline: calc(2 * var(--fn-catalog-indent)) 0;
+}
+#emotion-system-floating-panel.fn-notebook #es-notebook-tools > button + button {
+    margin-block-start: 1.15em;
+}
+#emotion-system-floating-panel.fn-notebook .fn-tools strong {
+    font: 500 clamp(1.25em, 5.1cqi, 1.85em)/1.35 var(--fn-serif);
+    color: var(--es-heading);
+}
+#emotion-system-floating-panel.fn-notebook .fn-tools small {
+    margin-block-start: .55em;
+    line-height: 1.65;
+}
+#emotion-system-floating-panel.fn-notebook .fn-tools i {
+    padding: .06em .42em;
+    border: 1px solid var(--es-border);
+    border-radius: 100%;
+    color: var(--es-accent);
+    font: normal 1.04em/1.4 var(--fn-serif);
+}
+
+/* Spines are shared dividers, so details, rosters and primary forms can sit directly on the page. */
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .emotion-system-card {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-config-section, .es-settings-disclosure, .emotion-system-npc-create) {
+    border-top: 1px solid var(--fn-rule, var(--es-border));
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .emotion-system-config-section {
+    padding-block: 1.2em var(--fn-section-space, 32px);
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .emotion-system-page-heading {
+    gap: 1em;
+    margin: 0;
+    padding: 0 0 1.25em;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .emotion-system-page-heading p {
+    max-width: 44ch;
+    margin-block: 0;
+    font-size: .91em;
+    line-height: 1.7;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .emotion-system-card-heading {
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .25em 1em;
+    margin-bottom: 1.15em;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) h4 {
+    font: 550 1.27em/1.4 var(--fn-serif);
+    color: var(--es-heading);
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.es-settings-disclosure, .emotion-system-npc-create) > summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1em;
+    min-height: 48px;
+    padding: .93em 0;
+    list-style: none;
+    font: 550 1.08em/1.45 var(--fn-serif);
+    color: var(--es-heading);
+}
+#emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create) > summary::-webkit-details-marker {display: none}
+#emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create) > summary::after {
+    content: "";
+    width: .47em;
+    height: .47em;
+    flex: none;
+    margin-inline-end: .3em;
+    border: solid var(--es-accent);
+    border-width: 0 1px 1px 0;
+    transform: rotate(-45deg);
+}
+#emotion-system-floating-panel.fn-notebook :is(.es-settings-disclosure, .emotion-system-npc-create)[open] > summary::after {transform: rotate(45deg)}
+#emotion-system-floating-panel.fn-notebook .es-settings-disclosure[open] > .es-settings-content {
+    gap: var(--fn-field-gap);
+    padding: .25em 0 1.7em;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-card-note, .emotion-system-note) {
+    margin-block: 0;
+    font-size: .89em;
+    line-height: 1.7;
+    color: var(--es-muted);
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .emotion-system-api-status:empty {display: none}
+#emotion-system-floating-panel.fn-notebook #emotion-system-roster-status:not(:empty) {margin-block: -.25em 1em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-api-route {text-align: start; overflow-wrap: anywhere}
+#emotion-system-floating-panel.fn-notebook #emotion-system-api-fields {gap: var(--fn-field-gap); padding-block-start: 1.4em}
+
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .checkbox_label {
+    column-gap: .8em;
+    min-height: 44px;
+    padding: .45em 0;
+    border: 0;
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .checkbox_label > input {margin-block-start: .28em}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) .checkbox_label small {
+    margin-block-start: .25em;
+    font-size: .86em;
+    line-height: 1.55;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-inline-buttons, .emotion-system-buttons, .es-roster-actions) {
+    gap: .5em;
+    justify-content: flex-start;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-inline-buttons, .emotion-system-buttons, .es-roster-actions) > button,
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.menu_button {
+    width: fit-content;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 42px;
+    height: auto;
+    flex: 0 0 auto;
+    padding: .38em .85em;
+    border: 1px solid var(--es-border);
+    border-radius: 1.4em;
+    background: transparent;
+    color: var(--es-text);
+    line-height: 1.45;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.is-primary {
+    border-color: var(--es-accent);
+    color: var(--es-accent);
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) button.danger_button {color: var(--es-danger)}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-form-grid, .emotion-system-profile-toolbar, .emotion-system-model-tools, .emotion-system-roster-tools, .es-io-filters, .es-wb-controls) {
+    gap: var(--fn-field-gap);
+    align-items: start;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=file])) {
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    padding: .53em .65em;
+    border: 1px solid var(--es-line);
+    border-bottom-color: var(--es-border);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--es-text);
+    font: inherit;
+}
+#emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) textarea {min-height: 6em}
+#emotion-system-floating-panel.fn-notebook :is(.emotion-system-api-fields, .emotion-system-profile-toolbar, .emotion-system-form-grid, .emotion-system-roster-tools, .es-io-filters, .emotion-system-model-tools) > label:not(.checkbox_label) {
+    gap: .48em;
+    font-size: .94em;
+    line-height: 1.45;
+}
+
+/* A roster reads as one index. Changing a character lives beside that character's entries. */
+#emotion-system-floating-panel.fn-notebook #emotion-system-roster-list {gap: 0; margin-top: 1.45em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-roster-list .emotion-system-roster-row {
+    padding: 1.15em 0;
+    border: 0;
+    border-top: 1px dotted var(--es-border);
+    border-radius: 0;
+    background: transparent;
+    gap: .55em .8em;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-roster-list .emotion-system-roster-identity strong {
+    font: 550 1.12em/1.5 var(--fn-serif);
+    color: var(--es-heading);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-roster-list .emotion-system-roster-identity small,
+#emotion-system-floating-panel.fn-notebook #emotion-system-roster-list .emotion-system-roster-values {font-size: .87em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-npc-create[open] {padding-bottom: 1.5em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-npc-create > label {margin-top: 1.1em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-injection-page > .es-persona-lenses {
+    gap: .8em;
+    margin-bottom: 1.5em;
+    border: 0;
+    border-bottom: 1px solid var(--es-line);
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-injection-page > .es-persona-lenses button {
+    width: auto;
+    min-height: 42px;
+    padding: .5em .1em;
+    margin-bottom: -1px;
+    flex: none;
+    border: 0;
+    border-block-end: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-injection-page > .es-persona-lenses button[aria-pressed=true] {
+    border-color: var(--es-accent);
+    color: var(--es-accent);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-injection-config,
+#emotion-system-floating-panel.fn-notebook #emotion-system-io-page {min-width: 0; gap: 0}
+#emotion-system-floating-panel.fn-notebook #emotion-system-io-page .es-io-filters {margin-block: 1.5em 1em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-io-page .es-io-picker {gap: .45em; font-size: .94em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-io-page #emotion-system-io-status:not(:empty) {margin-block: .65em 1.2em}
+#emotion-system-floating-panel.fn-notebook #emotion-system-io-page .es-io-document {
+    padding-block: 1.2em;
+    border-top: 1px solid var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-io-page .es-io-switch button {
+    min-height: 42px;
+    padding: .35em .8em;
+    border-radius: 1.4em;
+    font: inherit;
+}
+#emotion-system-floating-panel.fn-notebook :is(.es-io-text, .emotion-system-injection-text, .emotion-system-preprocess-output, .emotion-system-state) {
+    max-width: 100%;
+    margin-block: .45em;
+    padding: .85em;
+    line-height: 1.65;
+    border: 0;
+    border-inline-start: 2px solid var(--es-line);
+    border-radius: 0;
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-wb-config :is(.es-wb-directory-group, .es-wb-directory-row) {
+    border-color: var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-wb-config .es-wb-directory-group > summary {
+    padding-block: .72em;
+    font: 550 1.05em/1.45 var(--fn-serif);
+}
+#emotion-system-floating-panel.fn-notebook #emotion-system-wb-config .es-wb-row-text {line-height: 1.65}
+#emotion-system-floating-panel.fn-notebook #emotion-system-backup-list .emotion-system-backup-row {
+    gap: .65em 1.2em;
+    margin: 0;
+    padding: 1em 0;
+    border: 0;
+    border-top: 1px dotted var(--es-border);
+    border-radius: 0;
+    background: transparent;
+}
+
+/* Popup surfaces use the same paper, muted annotation text and chapter rule. */
+#emotion-system-floating-panel.fn-notebook :is(#es-manual-analysis, #es-tide-bottle-sheet) {
+    --bottle-ink: var(--es-text);
+    --bottle-muted: var(--es-muted);
+    padding: clamp(16px, 3.5vw, 28px);
+    border: 1px solid var(--es-border);
+    border-block-start: 2px solid var(--es-heading);
+    border-radius: 2px;
+    color: var(--es-text);
+    background: var(--es-bg);
+}
+#emotion-system-floating-panel.fn-notebook :is(#es-tide-bottle-title, #es-manual-heading) {
+    font: 550 1.35em/1.45 var(--fn-serif);
+    color: var(--es-heading);
+}
+#emotion-system-floating-panel.fn-notebook #es-manual-analysis :is(fieldset, .es-manual-actions) {
+    margin-top: 1em;
+    padding-top: .8em;
+    border: 0;
+    border-top: 1px solid var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #es-tide-bottle-sheet .es-bottle-sheet-head {
+    padding: 0 0 .8em;
+    border-color: var(--es-line);
+}
+#emotion-system-floating-panel.fn-notebook #es-tide-bottle-sheet .es-bottle-body {padding: 0}
+#emotion-system-floating-panel.fn-notebook #es-tide-bottle-sheet .es-bottle-floor {color: var(--es-accent)}
+#emotion-system-floating-panel.fn-notebook #es-tide-bottle-sheet .es-bottle-entry {
+    border-inline-start: 1px dotted var(--es-border);
+    background: transparent;
+}
+#emotion-system-floating-panel.fn-notebook #es-tide-bottle-sheet .es-bottle-back {
+    color: var(--es-text);
+    border: 1px solid var(--es-border);
+    border-radius: 2em;
+    background: transparent;
+}
+@container es-shell (max-width: 520px) {
+    #emotion-system-floating-panel.fn-notebook :is(#emotion-system-settings-page, #emotion-system-characters-page, #emotion-system-injection-page) :is(.emotion-system-profile-toolbar, .emotion-system-model-tools, .emotion-system-form-grid, .es-rel-binding) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    #emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .emotion-system-roster-tools,
+    #emotion-system-floating-panel.fn-notebook #emotion-system-injection-page .es-io-filters {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr));
+    }
+    #emotion-system-floating-panel.fn-notebook #emotion-system-characters-page .emotion-system-roster-tools label:first-child {grid-column: 1 / -1}
+}

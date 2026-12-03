@@ -25,7 +25,15 @@
     <div class="fn-identity"><img id="es-notebook-portrait" alt="" hidden><strong id="es-notebook-actor"></strong><span id="es-notebook-heart"></span><span id="es-notebook-floor"></span></div>
     <div class="emotion-system-floating-body">
         <section id="es-notebook-index" class="emotion-system-page fn-index" data-emotion-page="home" aria-label="角色状态目录">
-            <div class="fn-mast"><h3 lang="en"><span>[</span>Field<br><i>Notes.</i><span>]</span></h3><p>角色状态目录<small lang="en">Character index</small></p></div>
+            <div class="fn-mast">
+                <h3 lang="en"><span aria-hidden="true">[</span>Field<br><i>Notes.</i><span aria-hidden="true">]</span></h3>
+                <p>角色状态目录<small lang="en">Character index</small></p>
+                <nav class="fn-home-tools" aria-label="管理与配置">
+                    <button type="button" data-notebook-open="settings">API 与流程</button>
+                    <button type="button" data-notebook-open="characters">角色管理</button>
+                    <button type="button" data-notebook-open="injection">收发与注入</button>
+                </nav>
+            </div>
             <nav class="fn-specimens" aria-label="角色状态章节">
                 <svg class="fn-paths" viewBox="0 0 340 420" preserveAspectRatio="none" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width=".7"><path stroke-dasharray="2 5" d="M0 27Q73 25 107 56T236 74Q272 7 340 23M224 22v77h88v156h-30v150"/><path d="M102 0q50 79 10 148t37 93q99 20 70 69t42 94"/><path stroke-dasharray="2 3" d="M105 4v62H37v136h73v79"/></g><g fill="currentColor"><circle cx="37" cy="202" r="2"/><circle cx="237" cy="74" r="3"/><circle cx="282" cy="409" r="2"/></g></svg>
                 <button type="button" class="fn-specimen" data-notebook-open="panel" aria-label="打开情绪"><span class="fn-plate"><img data-fn-art="moth" alt=""></span><span class="fn-caption"><strong>情绪</strong><i lang="en">Affect</i><b aria-hidden="true">↗</b></span></button>
@@ -33,7 +41,6 @@
                 <button type="button" class="fn-specimen" data-notebook-open="desire" aria-label="打开欲望"><span class="fn-plate"><img data-fn-art="match" alt=""></span><span class="fn-caption"><strong>欲望</strong><i lang="en">Desire</i><b aria-hidden="true">↗</b></span></button>
                 <button type="button" class="fn-specimen" data-notebook-open="personality" aria-label="打开人格"><span class="fn-plate"><img data-fn-art="sprig" alt=""></span><span class="fn-caption"><strong>人格</strong><i lang="en">Persona</i><b aria-hidden="true">↗</b></span></button>
             </nav>
-            <nav class="fn-home-tools" aria-label="管理与配置"><button type="button" data-notebook-open="settings">API 与流程 ↗</button><button type="button" data-notebook-open="characters">角色管理 ↗</button><button type="button" data-notebook-open="injection">收发与注入 ↗</button></nav>
         </section>
         <div class="fn-chapter" hidden><div><button type="button" id="es-notebook-back">↖ 目录</button><i lang="en"></i></div><h3 tabindex="-1"></h3><img data-fn-art="key" alt="" hidden></div>
         <section id="es-notebook-tools" class="emotion-system-page fn-tools" data-emotion-page="tools" aria-label="管理与配置" hidden>
@@ -169,7 +176,6 @@
             </div>
             <div id="emotion-system-desire-empty" class="emotion-system-empty">当前聊天还没有角色。可在角色管理中同步来源或建立档案。</div>
             <div id="emotion-system-desire-content" class="es-wants" hidden>
-                <button id="es-wants-latest" type="button" class="es-change-link" aria-controls="emotion-system-desire-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <section id="emotion-system-impulse-card" class="es-wants-section es-wants-now" hidden>
                     <div class="es-wants-heading"><h4>当下冲动</h4><span id="emotion-system-impulse-count" class="es-wants-count"></span></div>
                     <div id="emotion-system-impulse-list" class="es-wants-list"></div>
@@ -182,13 +188,16 @@
                         <button type="button" data-desire-period="long" aria-pressed="false">长期目标</button>
                         <button type="button" data-desire-period="unspecified" aria-pressed="false">时程未定</button>
                     </div>
-                    <div class="es-wants-filters">
-                        <div class="es-tide-filter"><span>状态</span><select id="emotion-system-desire-filter" aria-label="筛选目标状态">
-                            <option value="ongoing">活跃与潜伏</option><option value="active">活跃</option><option value="dormant">潜伏</option>
-                            <option value="satisfied">已满足</option><option value="abandoned">已放弃</option><option value="all">全部状态</option>
-                        </select></div>
-                        <div class="es-tide-filter"><span>领域</span><select id="emotion-system-desire-domain" aria-label="筛选目标领域"><option value="all">全部领域</option></select></div>
-                    </div>
+                    <details class="es-goal-filters">
+                        <summary>筛选<span id="emotion-system-desire-filter-caption"></span></summary>
+                        <div class="es-wants-filters">
+                            <div class="es-tide-filter"><span>状态</span><select id="emotion-system-desire-filter" aria-label="筛选目标状态">
+                                <option value="ongoing">活跃与潜伏</option><option value="active">活跃</option><option value="dormant">潜伏</option>
+                                <option value="satisfied">已满足</option><option value="abandoned">已放弃</option><option value="all">全部状态</option>
+                            </select></div>
+                            <div class="es-tide-filter"><span>领域</span><select id="emotion-system-desire-domain" aria-label="筛选目标领域"><option value="all">全部领域</option></select></div>
+                        </div>
+                    </details>
                     <div id="emotion-system-desire-list" class="es-wants-list"></div>
                     <details id="emotion-system-desire-help" class="es-wants-help">
                         <summary>数值怎么读</summary>
@@ -199,6 +208,7 @@
                     <summary><span>持续性吸引与亲密目标</span><small id="emotion-system-intimacy-count"></small></summary>
                     <div id="emotion-system-intimacy-list" class="es-wants-list"></div>
                 </details>
+                <button id="es-wants-latest" type="button" class="es-change-link" aria-controls="emotion-system-desire-history" hidden><small></small><strong></strong><span aria-hidden="true"></span></button>
                 <details id="emotion-system-desire-history" class="es-wants-fold">
                     <summary><span>最近变化与结果</span><small id="emotion-system-desire-history-count"></small></summary>
                     <div id="emotion-system-desire-event-list" class="es-wants-history"></div>
@@ -500,5 +510,5 @@
             <button id="emotion-system-tab-injection" class="emotion-system-tab" data-emotion-tab="injection" data-fn-tabgroup="tools" role="tab" aria-selected="false" aria-controls="emotion-system-injection-page" tabindex="-1" type="button"><span>收发与注入</span></button>
         </div>
     </div>
-    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.5</span></footer>
+    <footer class="es-statusbar"><div id="emotion-system-panel-status" class="emotion-system-status" role="status">自动判定默认关闭。</div><button id="es-tide-bottle-open" type="button" aria-haspopup="dialog" aria-controls="es-tide-bottle-sheet" aria-expanded="false">最近变化</button><span class="es-shell-version">v0.6.6</span></footer>
 </div>
