@@ -1,3 +1,4 @@
+import { findLast, findLastIndex } from './core/array-search.js';
 import { messageAnchor, reconcileBranch } from './core/branch-history.js';
 import { DEFAULT_SETTINGS, EXTENSION_VERSION, STORAGE_KEY } from './core/constants.js';
 import { BACKUP_STORAGE_KEY, addRollingStateBackup, createBackupDownload, listStateBackups, parseStateBackup } from './core/backup.js';
@@ -570,7 +571,7 @@ function generationSpeakerId(args) {
 
 function currentHabitContext(state, player, settings, excludedTurnId) {
     const chat = context.chat || [];
-    let index = chat.findLastIndex(message => message && !message.is_system && String(message.mes || '').trim());
+    let index = findLastIndex(chat, message => message && !message.is_system && String(message.mes || '').trim());
     // A discarded alternative is not the scene used to generate its replacement.
     if (index >= 0 && excludedTurnId && createTurnId(index,chat[index]) === excludedTurnId) {
         do { index--; } while (index >= 0 && (!chat[index] || chat[index].is_system || !String(chat[index].mes || '').trim()));
@@ -580,7 +581,7 @@ function currentHabitContext(state, player, settings, excludedTurnId) {
     if (message.is_user) {
         if (!messageBelongsToPlayer(message, player)) return null;
     } else {
-        const owner = state.personalityTimeline?.findLast(row => row.turnId === turnId)?.playerKey;
+        const owner = findLast(state.personalityTimeline, row => row.turnId === turnId)?.playerKey;
         if (owner && owner !== player.key) return null;
     }
     const { text } = filterJudgeText(message.mes, { preprocessRules: settings.judgePreprocessRules });
@@ -620,7 +621,7 @@ function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
         relationshipSeed: relationshipSeed(rawState),
         relationshipSources: id => lookup.has(id) ? currentRelationshipSources(liveContext(), rawState, lookup.get(id), player.key, sourceOptions) : {},
         relationshipLastSources: id => {
-            const frame = rawState.relationshipSourceSnapshots.findLast(row => row.playerKey === player.key && row.end.some(src => src.actor === id));
+            const frame = findLast(rawState.relationshipSourceSnapshots, row => row.playerKey === player.key && row.end.some(src => src.actor === id));
             return frame?.end.find(src => src.actor === id) || null;
         },
         latestNarrativeTurnId,
@@ -634,7 +635,7 @@ function getInjectionPreview(rawState = getChatState(), sourceOptions = {}) {
     });
     const owner = chatIdentity();
     const registered = latestRegistration?.owner === owner && latestRegistration.playerKey === player.key ? latestRegistration : null;
-    const generation = (rawState.generationInjectionLog || []).findLast(row => {
+    const generation = findLast(rawState.generationInjectionLog, row => {
         const i = row.messageIndex;
         if (!chat[i] || createTurnId(i,chat[i]) !== row.turnId) return false;
         const recordedOwner = row.playerKey || rawState.personalityTimeline?.find(r => r.turnId === row.turnId)?.playerKey;
@@ -1169,21 +1170,31 @@ function installWandEntry() {
                 <span>长线情绪面板</span>
             </div>
         </div>`);
-    const button = document.getElementById('emotion-system-wand-button');
-    const open = (event) => {
+}
+
+// SillyTavern can rebuild either launcher while switching drawers or layouts.
+function bindPanelLaunchers() {
+    const selector = '#emotion-system-wand-button, #emotion-system-open-panel';
+    document.addEventListener?.('click', event => {
+        const trigger = event.target?.closest?.(selector);
+        if (!trigger) return;
         event.preventDefault();
-        void openPanel();
-    };
-    button?.addEventListener('click', open);
-    button?.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') open(event);
-    });
+        void openPanel(trigger);
+    }, true);
+    document.addEventListener?.('keydown', event => {
+        const trigger = event.target?.closest?.('#emotion-system-wand-button');
+        if (!trigger || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        void openPanel(trigger);
+    }, true);
 }
 
 async function readUiTemplate(name, anchor) {
     // These are static HTML files shipped alongside index.js. Resolve from the
     // loaded module so renamed, case-sensitive and user-scoped installs work.
-    const response = await fetch(new URL(`./${name}.html`, import.meta.url), { cache: 'no-cache' });
+    const url = new URL(`./${name}.html`, import.meta.url);
+    url.searchParams.set('v', EXTENSION_VERSION);
+    const response = await fetch(url, { cache: 'no-cache' });
     if (!response.ok) throw new Error(`${name}.html 加载失败（HTTP ${response.status}）`);
     const fragment = document.createRange().createContextualFragment(await response.text());
     if (!fragment.querySelector(anchor)) throw new Error(`${name}.html 缺少面板入口 ${anchor}`);
@@ -1252,14 +1263,14 @@ async function mountPanel() {
     }
 }
 
-async function openPanel() {
+async function openPanel(trigger) {
     if (panelLoading) return;
     try {
         if (!panelController) {
             panelLoading = mountPanel();
             await panelLoading;
         }
-        panelController.open();
+        panelController.open(trigger);
     } catch (error) {
         const message = `无法打开情绪面板：${error.message}。点击入口可重试。`;
         const status = document.getElementById('emotion-system-status');
@@ -1286,7 +1297,6 @@ async function mountSettings(container) {
         button.textContent = '打开独立情绪面板';
         container.append(button);
     }
-    button.addEventListener('click', () => void openPanel());
     const settings = getSettings();
     setStatus(`${settings.enabled ? '自动判定已启用' : '自动判定默认关闭'}；状态注入${settings.injectionEnabled ? '已启用' : '已关闭'}。`);
 }
@@ -1329,7 +1339,7 @@ function relatedHistoryTurns(state, matches) {
 }
 
 function sourceSnapshotForVariant(state, index, turnId, playerKey) {
-    const previousFrame = state.relationshipSourceSnapshots.findLast(row =>
+    const previousFrame = findLast(state.relationshipSourceSnapshots, row =>
         row.playerKey === playerKey && row.turnId.startsWith(`m${index}-s`));
     const priorOwner = state.personalityTimeline.find(row => row.turnId.startsWith(`m${index}-s`))?.playerKey;
     if (priorOwner && priorOwner !== playerKey) return null;
@@ -1579,7 +1589,7 @@ function onGenerationAfterCommands(type, args, dryRun) {
     }
     if (!['swipe', 'continue', 'regenerate', 'append'].includes(type)) checkVisibleHistory();
     const generationId = `${Date.now().toString(36)}-${++generationSequence}`;
-    const last = context.chat?.findLastIndex(message => message && !message.is_system) ?? -1;
+    const last = findLastIndex(context.chat, message => message && !message.is_system);
     const tail = context.chat?.[last];
     const excludedTurnId = ['regenerate','swipe'].includes(type) && tail && !tail.is_user && tail.mes?.trim()
         ? createTurnId(last,tail) : '';
@@ -1780,6 +1790,7 @@ export function onActivate() {
     if (initialized) return;
     initialized = true;
     context = globalThis.SillyTavern.getContext();
+    bindPanelLaunchers();
     getSettings();
     reconcileVisibleHistory();
     const { eventSource, event_types } = context;
