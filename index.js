@@ -8,10 +8,11 @@ import { affectBefore, checkAffectAfter, inputSignature, keepAffectInput, prepar
 import { restoreLatestSnapshot } from './core/update.js';
 import { getDriveId, getMotivationView } from './core/motivation.js';
 import { deletedRange, prunePersonalityTurns, reindexChatHistory, updatePersonalityMinutes } from './core/chat-history.js';
-import { getEmotionAppraisalSchema, normalizeAppraisal, normalizeCharacterName, npcCharacterId, parseAppraisalJson } from './core/schema.js';
+import { normalizeCharacterName, npcCharacterId } from './core/schema.js';
 import { buildInjectionPlan } from './core/injection.js';
 import { filterJudgeText } from './core/input-filter.js';
-import { buildJudgeMessages, createTurnId } from './core/prompt.js';
+import { createTurnId } from './core/prompt.js';
+import { judgeAffectModules } from './core/affect-routing.js';
 import { apiCredentialRedactor, fetchIndependentModels, requestIndependentAppraisal, testIndependentConnection } from './core/api.js';
 import { createIOInspector, generationIORecord } from './core/io-inspector.js';
 import { createEmotionPanelController } from './ui/panel.js';
@@ -25,7 +26,7 @@ import { currentRelationshipSources, meaningfulSources, relationshipConfig, sour
 import { messageBelongsToPlayer, personaIdentity, readUserPersona } from './core/profiles.js';
 import { MAX_PINNED, normalizeWorldbookPreferences, prepareWorldActivations, resolveWorldbookSnapshot, worldEntryId } from './core/worldbooks.js';
 import { listHostBooks, listHostRows, loadHostBook, readBookScopes, worldbookCapabilities } from './core/worldbook-host.js';
-import { ensureApiProfiles, getActiveApiProfile } from './core/api-profiles.js';
+import { API_MODULES, ensureApiProfiles, getActiveApiProfile, getModuleApiProfileId } from './core/api-profiles.js';
 import { buildTestLog } from './core/log-export.js';
 import { buildJudgeInput } from './core/judge-input.js';
 import { buildCharacterRoster, createWorldCharacter, synchronizeCharacterRoster } from './core/roster.js';
@@ -106,8 +107,9 @@ function getSettings() {
         if (!Object.hasOwn(store[STORAGE_KEY], key)) store[STORAGE_KEY][key] = clone(value);
     }
     const needsTimeoutMigration = store[STORAGE_KEY].apiTimeoutPolicyVersion !== 2;
+    const needsRouteMigration = !store[STORAGE_KEY].moduleApiProfileIds;
     const settings = ensureApiProfiles(store[STORAGE_KEY]);
-    if (needsTimeoutMigration) context.saveSettingsDebounced?.();
+    if (needsTimeoutMigration || needsRouteMigration) context.saveSettingsDebounced?.();
     return settings;
 }
 
@@ -706,13 +708,14 @@ async function createManualNpc({ name, profile }) {
     return character;
 }
 
-function currentApiProfile(settings) {
-    return panelController?.getActiveApiProfile?.() || getActiveApiProfile(settings);
+function currentApiProfile(settings, profileId) {
+    return panelController?.getActiveApiProfile?.(profileId) || getActiveApiProfile(settings, undefined, profileId);
 }
 
-function independentApiOptions(settings) {
-    const profile = currentApiProfile(settings);
+function independentApiOptions(settings, profileId) {
+    const profile = currentApiProfile(settings, profileId);
     return {
+        profileName: profile.name,
         endpoint: profile.endpoint,
         model: profile.model,
         apiKey: profile.apiKey,
@@ -744,7 +747,7 @@ function getIORecords() {
 }
 
 async function tracedRequest(metadata, backend, api, run) {
-    const capture = ioInspector.begin({ ...metadata, backend, redact: apiCredentialRedactor(api), owner: chatIdentity() });
+    const capture = ioInspector.begin({ ...metadata, backend, profileName: api?.profileName, redact: apiCredentialRedactor(api), owner: chatIdentity() });
     if (metadata.trace) metadata.trace.fail = capture.fail;
     try {
         const result = await run(capture);
@@ -756,9 +759,11 @@ async function tracedRequest(metadata, backend, api, run) {
     }
 }
 
-async function requestAppraisal(prompt, settings, jsonSchema, metadata = { kind: 'emotion' }) {
+async function requestAppraisal(prompt, settings, jsonSchema, metadata = { kind: 'emotion' }, preparedApi) {
     if (settings.independentApiEnabled) {
-        const api = independentApiOptions(settings);
+        const module = metadata.kind.split('-')[0];
+        if (!Object.hasOwn(API_MODULES, module)) throw new Error('无法识别判定模块。');
+        const api = preparedApi ?? independentApiOptions(settings, getModuleApiProfileId(settings, module));
         const controller = new AbortController();
         return tracedRequest({ ...metadata, cancelRequest:() => controller.abort() }, 'independent', api, (capture) =>
             requestIndependentAppraisal({ ...api, messages: prompt, jsonSchema, capture, requestKind: metadata.kind, signal: controller.signal }));
@@ -949,10 +954,10 @@ function affectDigest(state, judgeInput, candidates) {
         Object.keys(states).sort().map(id => [id, states[id] || null])]);
 }
 
-async function judgeEmotionFloor({ state, candidates, known, turnId, judgeInput, settings, userPersona, trace, excludes, modules }) {
+async function judgeEmotionFloor({ state, candidates, known, turnId, judgeInput, settings, userPersona, trace, excludes, modules, savedEmotions, current }) {
     const currentStates = promptStates(state, candidates);
     const worldInfoSnapshot = worldJudgeReferences(state, turnId);
-    const prompt = buildJudgeMessages({
+    const input = {
         turnId,
         targetMessage: judgeInput.targetMessage,
         contextMessages: judgeInput.contextMessages,
@@ -965,13 +970,8 @@ async function judgeEmotionFloor({ state, candidates, known, turnId, judgeInput,
         userPersona,
         activatedWorldInfoEntries: worldInfoSnapshot.entries,
         worldInfoContext: { status: worldInfoSnapshot.status, ...(worldInfoSnapshot.activationStatus ? { activationStatus: worldInfoSnapshot.activationStatus } : {}), turnId },
-    });
-    if (modules) {
-        const selected = modules.filter(key => key === 'emotion' || key === 'desire').map(key => key === 'emotion' ? '情绪、PAD、压力、疲劳' : '欲望、驱力、动机');
-        prompt[0].content += '\n本次手动复核的模块为' + selected.join('和') + '。根据楼前状态与原文重新判断，仍按完整契约返回。未选模块的变化数组可留空；选中欲望时可提供有原文证据的情绪反应，作为其动机的依据。';
-    }
-    const raw = await requestAppraisal(prompt, settings, getEmotionAppraisalSchema(currentStates), { kind: 'emotion', turnId, trace });
-    const appraisal = normalizeAppraisal(parseAppraisalJson(raw), {
+    };
+    const options = {
         targetText: judgeInput.targetMessage.text,
         backgroundTexts: [
             ...judgeInput.contextMessages.map((entry) => entry.text),
@@ -988,9 +988,25 @@ async function judgeEmotionFloor({ state, candidates, known, turnId, judgeInput,
         excludedCharacterNames: excludes || excludedCharacterNames(),
         maxNewNpcs: Math.min(4, settings.maxUpdatedCharacters),
         maxUpdatedCharacters: settings.maxUpdatedCharacters,
-    });
-    if (appraisal.turnId !== turnId) throw new Error('判定结果 turnId 不一致，已放弃本次结算。');
-    return appraisal;
+    };
+    const independent = settings.independentApiEnabled;
+    const profileIds = {}, endpoints = new Map();
+    if (independent) {
+        for (const module of ['emotion', 'desire']) {
+            if (modules && !modules.includes(module)) continue;
+            const id = getModuleApiProfileId(settings, module);
+            profileIds[module] = id;
+            if (!endpoints.has(id)) endpoints.set(id, independentApiOptions(settings, id));
+        }
+    }
+    const separate = independent && profileIds.emotion !== profileIds.desire;
+    return judgeAffectModules({ input, options, modules, savedEmotions, separate,
+        request: (messages, schema, kind) => {
+            if (!current()) throw new Error('本楼的聊天、正文或人设已切换，已停止判定。');
+            const profileId = profileIds[kind === 'desire' ? 'desire' : 'emotion'];
+            return requestAppraisal(messages, { independentApiEnabled: independent }, schema,
+                { kind, turnId, trace, profileId }, endpoints.get(profileId));
+        } });
 }
 
 async function rejudgeAffectModules(state, {turnId, modules, current, messageIndex}) {
@@ -1010,7 +1026,7 @@ async function rejudgeAffectModules(state, {turnId, modules, current, messageInd
     const trace = {};
     try {
         const report = await judgeEmotionFloor({state:before, candidates, known:knownCharacters(before,candidates), turnId, judgeInput,
-            settings:historical, userPersona:frame?.userPersona || getUserPersona(), excludes:frame?.excludes, trace, modules});
+            settings:historical, userPersona:frame?.userPersona || getUserPersona(), excludes:frame?.excludes, trace, current, modules, savedEmotions:row.moduleAppraisals?.emotion || row.appraisal });
         if (!current()) throw new Error('重新分析期间正文或人设已切换，已保留原分析。');
         return replaceAffectModules(state, report, modules);
     } catch (error) {
@@ -1068,7 +1084,7 @@ async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame
             setStatus('本楼经过预处理后没有可判定正文，已跳过。');
             return 'skipped';
         }
-        const appraisal = await judgeEmotionFloor({ state, candidates, known, turnId, judgeInput, settings, userPersona, trace });
+        const appraisal = await judgeEmotionFloor({ state, candidates, known, turnId, judgeInput, settings, userPersona, trace, current });
         if (!current()) return;
         const result = recordAffect(getChatState(), appraisal, affectSettings(settings), getPersonalityPlayer().key, {
             frame: affectFrame(candidates, userPersona, settings), digest: affectDigest(state, judgeInput, candidates) });
@@ -1406,7 +1422,7 @@ async function resumeAffectEdits(manual = false) {
             const appraisal = judgeInput.targetMessage.text
                 ? await judgeEmotionFloor({ state: before, candidates, known,
                     turnId: row.turnId, judgeInput, settings: historicalSettings, userPersona: frame?.userPersona || {name: row.playerKey},
-                    excludes: frame?.excludes || [], trace })
+                    excludes: frame?.excludes || [], trace, current: matches })
                 : { turnId: row.turnId, characters: [], storyTimeAdvanceMinutes: 0, sceneTransition: false };
             if (!matches()) return false;
             await commit(latest => {
