@@ -264,6 +264,7 @@ export function filterJudgeText(rawText, {
     expandReadMacro,
     excludeVariableUpdates = true,
     includeClockBody = false,
+    includeAuthorMarkup = false,
 } = {}) {
     const original = String(rawText || '').replace(/\r\n?/gu, '\n');
     const rules = normalizePreprocessRules(preprocessRules);
@@ -335,6 +336,7 @@ export function filterJudgeText(rawText, {
     const filtered = normalizePlainText(text);
     return {
         text: filtered,
+        ...(includeAuthorMarkup ? { authorMarkup: text } : {}),
         ...(includeClockBody ? { clockBody: markers.length ? normalizeClockText(text, markers) : filtered } : {}),
         report: {
             unresolvedReadMacros: expanded.unresolvedReadMacros,

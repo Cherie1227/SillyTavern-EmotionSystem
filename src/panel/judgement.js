@@ -3,6 +3,8 @@ import { calculateJudgementPreview } from '../domain/judgement-preview.js';
 import { createRoleSwitch, suggestRoleImport } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
+import { readAuthorStatus } from '../judge/author-status.js';
+import { readRelationshipStatus } from '../judge/relationship-status.js';
 import { runJudgement } from '../judge/run.js';
 import { activeSwipeText } from '../platform/anchor.js';
 import { makeGuard } from '../platform/context.js';
@@ -43,12 +45,15 @@ function initialSelection(context, roles, cfg) {
     }).suggestedIds);
 }
 
-export function bindJudgementPanel(root, { getConfig, getContext, getParticipants, loadPersonaAvatar, showRoles, showResult }) {
+export function bindJudgementPanel(root, {
+    getConfig, getContext, getParticipants, getAuthorSources, loadPersonaAvatar, showRoles, showResult,
+}) {
     const preview = root.querySelector('#emov2_judge_preview');
     const roster = root.querySelector('#emov2_judge_roles');
     const run = root.querySelector('#emov2_run_once');
     const cancel = root.querySelector('#emov2_judge_cancel');
     const status = root.querySelector('#emov2_judge_result');
+    const readAuthor = root.querySelector('#emov2_preview_author');
     const resultPage = bindJudgementResult(root, {
         showRoles() {
             showRoles?.();
@@ -99,17 +104,15 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
         if (selection === null) refreshRoles();
         clearResult();
         const cfg = getConfig();
+        const includeAuthorMarkup = readAuthor?.checked === true;
         if (!cfg.enabled) {
             status.textContent = '请先启用情绪系统。';
             return;
         }
-        if (cfg.apiMode !== 'direct') {
-            status.textContent = '判定试跑需要面板里的独立 API。';
-            return;
-        }
         const config = checkApiConfig(cfg);
-        if (!config.ok) {
-            status.textContent = config.message;
+        const apiProblem = cfg.apiMode !== 'direct' ? '判定试跑需要面板里的独立 API。' : !config.ok ? config.message : null;
+        if (apiProblem && !includeAuthorMarkup) {
+            status.textContent = apiProblem;
             return;
         }
 
@@ -136,6 +139,7 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
                 contextWindow: cfg.contextWindow,
                 preprocessRules: cfg.preprocessRules,
                 excludeVariableUpdates: cfg.excludeVariableUpdates,
+                includeAuthorMarkup,
                 expandReadMacro: expression => readHostVariableMacro(context, expression),
             });
             if (!turn.ok) {
@@ -143,28 +147,57 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
                 return;
             }
 
+            const isCurrent = () => {
+                if (!guard.isValid()) return false;
+                const live = getContext();
+                const liveAvatar = getAvatar(live);
+                if (currentUserId && live.name1 !== turn.frame.currentUserName) return false;
+                return isJudgeTurnCurrent(turn.guard, {
+                    chat: live.chat,
+                    currentUserId: liveAvatar ? `persona:${liveAvatar}` : null,
+                });
+            };
+            const sources = currentUserId ? await getAuthorSources?.(context, turn.frame.roles, controller.signal, isCurrent) ?? [] : [];
+            if (controller.signal.aborted) return;
+            if (!isCurrent()) {
+                if (guard.isValid()) status.textContent = '聊天内容已经变化，请重新试跑。';
+                return;
+            }
+            const authorReadings = includeAuthorMarkup ? readAuthorStatus(turn.frame, { sources, activeText: turn.authorMarkup }) : [];
+            const declared = new Map(sources.map(row => [row.characterId, row]));
+            const verified = new Map(authorReadings.map(row => [row.characterId, row]));
+            const relationshipStatuses = turn.frame.roles.filter(role => role.modules.includes('relationship')).map(({ characterId }) => {
+                const source = declared.get(characterId);
+                const author = verified.get(characterId);
+                const authorDefinesStage = Boolean(source?.stages?.length || source?.stageConflict);
+                return {
+                    characterId, author, authorDefinesStage, authorEnabled: includeAuthorMarkup,
+                    authorUnavailable: source?.unavailable, assessment: readRelationshipStatus(turn.frame, characterId),
+                };
+            });
+            const localStatuses = includeAuthorMarkup ? relationshipStatuses.filter(item =>
+                item.author || item.authorDefinesStage || item.authorUnavailable) : [];
+            if (apiProblem) {
+                status.textContent = apiProblem;
+                if (localStatuses.length) resultPage.publish({ status: 'local-preview', diagnostics: [] }, turn, {
+                    notices: [apiProblem], relationshipStatuses: localStatuses,
+                });
+                return;
+            }
+
             status.textContent = '正在判定最新一楼…';
-            const result = await runJudgement({ ...turn.frame, initializePersonality: true }, {
+            const result = await runJudgement({ ...turn.frame, initializePersonality: true, allowRelationshipInitialization: true }, {
                 trigger: 'manual',
                 maxTokens: cfg.maxTokens,
                 signal: controller.signal,
                 call: (messages, options) => callDirect(cfg, messages, options),
-                isCurrent: () => {
-                    if (!guard.isValid()) return false;
-                    const live = getContext();
-                    const liveAvatar = getAvatar(live);
-                    if (currentUserId && live.name1 !== turn.frame.currentUserName) return false;
-                    return isJudgeTurnCurrent(turn.guard, {
-                        chat: live.chat,
-                        currentUserId: liveAvatar ? `persona:${liveAvatar}` : null,
-                    });
-                },
+                isCurrent,
             });
             if (controller.signal.aborted || !guard.isValid()) return;
             if (result.status !== 'accepted') {
                 status.textContent = result.status === 'stale' ? '聊天内容已经变化，请重新试跑。'
                     : '试跑结束，请查看判定结果。';
-                if (result.status !== 'stale') resultPage.publish(result, turn);
+                if (result.status !== 'stale') resultPage.publish(result, turn, { relationshipStatuses: localStatuses });
                 return;
             }
             const notices = [];
@@ -183,7 +216,7 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
                 notices.push('状态数值试算失败。');
             }
             status.textContent = '试跑完成，可在「判定结果」查看。';
-            resultPage.publish(result, turn, { calculation, issues, notices });
+            resultPage.publish(result, turn, { calculation, issues, notices, relationshipStatuses });
         } catch {
             if (!controller.signal.aborted && guard.isValid()) status.textContent = '判定试跑失败，请检查配置后重试。';
         } finally {

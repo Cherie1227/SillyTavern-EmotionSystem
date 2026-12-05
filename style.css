@@ -195,6 +195,11 @@
     font-size: 0.85em;
 }
 
+.emov2-result-stage {
+    margin: 0.3rem 0 0.5rem;
+    font-weight: 600;
+}
+
 .emov2-result-evidence,
 .emov2-result-technical {
     margin: 0.5rem 0;

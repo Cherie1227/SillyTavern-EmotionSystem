@@ -1,11 +1,13 @@
 import { p } from '../domain/params/index.js';
 import { clamp } from '../domain/primitives/index.js';
 import { DESIRE_ROOT_CATEGORIES } from '../domain/desire/emotion-links.js';
+import { isMotionReading, isPadReading } from '../domain/realtime/scales.js';
+import { readRelationshipEvent, readRelationshipInitialization, reconcileRelationshipInitializations, verifyRelationshipEffect } from './relationship.js';
 import { readJudgeJson } from './response-json.js';
 import { createDesireActorCheck } from './desire-actor.js';
 import { readPersonalityAnchors, reconcilePersonalityAnchors } from './personality.js';
 import {
-    createDesireTargetResolver, directlyAttributesRelationship, exactEvidence, hasExplicitEmotionTarget,
+    createDesireTargetResolver, exactEvidence, hasExplicitEmotionTarget,
     indexCurrentMessages, isRecord, nonempty, relationshipCandidate, verifiedPersonalitySource, verifyLedgerValue,
 } from './response-evidence.js';
 
@@ -19,10 +21,6 @@ const desireCategories = new Set(DESIRE_ROOT_CATEGORIES);
 const responses = new Set(['acted', 'restrained', 'deferred', 'none', 'opportunity', 'unmet']);
 const actionResponses = new Set(['acted', 'restrained', 'deferred']);
 const outcomes = new Set(['success', 'failure', 'partial', 'unknown']);
-const padWords = new Set(['很高', '偏高', '中等', '偏低', '很低']);
-const motionWords = new Set(['极强', '强烈', '明确', '中等', '背景', '微弱', '无']);
-const relationFields = new Set(['liking', 'trust', 'respect', 'attachment', 'tension', 'resentment']);
-const relationGrades = new Set(['light', 'meaningful', 'major', 'decisive']);
 const personalityCodes = p('P-PER-01');
 const boundedList = value => Array.isArray(value) ? value : [];
 const sign = value => value === 1 || value === -1;
@@ -238,25 +236,42 @@ function normalizeDesires(character, context) {
     };
 }
 
+function normalizePad(pad, context) {
+    if (!isRecord(pad)) return context.report('invalid-pad');
+    const dimensions = {};
+    const evidenceByAxis = {};
+    let sharedEvidence;
+    for (const axis of ['p', 'a', 'd']) {
+        const reading = pad[axis];
+        if (reading === undefined) continue;
+        const perAxis = isRecord(reading);
+        const value = perAxis ? reading.value : reading;
+        if (!isPadReading(value)) {
+            context.report('invalid-pad-dimension');
+            continue;
+        }
+        if (perAxis) {
+            const evidence = exactEvidence(reading, context);
+            if (!evidence) continue;
+            evidenceByAxis[axis] = evidence;
+        } else {
+            if (sharedEvidence === undefined) sharedEvidence = exactEvidence(pad, context);
+            if (!sharedEvidence) continue;
+        }
+        dimensions[axis] = value;
+    }
+    if (!Object.keys(dimensions).length) return null;
+    return { ...dimensions, ...sharedEvidence, ...(Object.keys(evidenceByAxis).length && { evidenceByAxis }) };
+}
+
 function normalizeState(character, context) {
     const result = {};
     if (character.pad !== undefined) {
-        if (!isRecord(character.pad)) context.report('invalid-pad');
-        else {
-            const dimensions = {};
-            for (const dimension of ['p', 'a', 'd']) {
-                const word = character.pad[dimension];
-                if (padWords.has(word)) dimensions[dimension] = word;
-                else if (word !== undefined) context.report('invalid-pad-dimension');
-            }
-            if (Object.keys(dimensions).length) {
-                const evidence = exactEvidence(character.pad, context);
-                if (evidence) result.pad = { ...dimensions, ...evidence };
-            }
-        }
+        const pad = normalizePad(character.pad, context);
+        if (pad) result.pad = pad;
     }
     if (character.motion !== undefined) {
-        if (motionWords.has(character.motion)) {
+        if (isMotionReading(character.motion)) {
             const evidence = exactEvidence(character.motionEvidence, context);
             if (evidence) Object.assign(result, { motion: character.motion, motionEvidence: evidence });
         } else context.report('invalid-motion');
@@ -276,42 +291,30 @@ function normalizeState(character, context) {
 
 function normalizeRelationship(character, context) {
     const { characterId, targetId } = character;
-    if (!nonempty(targetId) || targetId !== context.currentUserId || characterId === targetId) {
-        return context.report('wrong-relationship-target');
-    }
+    if (!nonempty(targetId) || targetId === '__user__' || characterId === '__user__'
+        || targetId !== context.currentUserId || characterId === targetId) return context.report('wrong-relationship-target');
+    const initialization = readRelationshipInitialization(character.initialization, characterId, targetId, context);
     const effects = collect(character.effects, effect => {
-        if (!isRecord(effect) || !relationFields.has(effect.field) || !sign(effect.direction)
-            || !nonempty(effect.matter) || (effect.grade !== undefined && !relationGrades.has(effect.grade))
-            || (effect.targetId !== undefined && effect.targetId !== targetId)) {
-            return context.report('invalid-relationship-effect');
-        }
+        if (!verifyRelationshipEffect(effect, targetId, context)) return null;
         const strength = strengthOf(effect.strength, context.report);
         if (strength === null) return null;
         let evidence;
-        if (effect.messageRef !== undefined || effect.quote !== undefined) {
-            evidence = exactEvidence(effect, context);
+        if (effect.candidateRef !== undefined) {
+            // A27 keeps only the delivered references. A present quote cannot manufacture a current occurrence.
+            if (!nonempty(effect.candidateRef)) return context.report('unverified-relationship-candidate');
+            if ((effect.messageRef !== undefined || effect.quote !== undefined) && !exactEvidence(effect, context)) return null;
+            evidence = relationshipCandidate(effect, characterId, targetId, context);
+            if (!evidence) return context.report('unverified-relationship-candidate');
+        } else {
+            evidence = readRelationshipEvent(effect, characterId, targetId, context);
             if (!evidence) return null;
         }
-        let candidate;
-        if (effect.candidateRef !== undefined) {
-            if (!nonempty(effect.candidateRef)) return context.report('unverified-relationship-candidate');
-            candidate = relationshipCandidate(effect, characterId, targetId, context);
-            if (!candidate) return context.report('unverified-relationship-candidate');
-        } else if (!evidence || !directlyAttributesRelationship(characterId, targetId, effect, evidence, context)) {
-            return context.report('unverified-relationship-attribution');
-        }
-        const result = {
+        return {
             field: effect.field, direction: effect.direction, strength, matter: effect.matter,
-            ...evidence, ...candidate,
+            ...(effect.grade && { grade: effect.grade }), ...evidence,
         };
-        if (effect.grade !== undefined) result.grade = effect.grade;
-        if (typeof context.verifyRelationshipCorroboration === 'function') {
-            const corroboration = context.verifyRelationshipCorroboration({ characterId, targetId, effect, evidence, candidate });
-            if (Array.isArray(corroboration) && corroboration.length) result.corroboration = corroboration;
-        }
-        return result;
     }, context.report);
-    return { targetId, effects };
+    return { targetId, effects, ...(initialization && { initialization }) };
 }
 
 function normalizePersonality(character, context) {
@@ -372,6 +375,7 @@ function normalizeSection(key, raw, context) {
         const normalized = normalizeCharacter[key](character, context);
         return normalized ? { characterId, ...normalized } : null;
     }).filter(Boolean);
+    if (key === 'relationship') reconcileRelationshipInitializations(characters, context.report);
     if (key === 'personality') reconcilePersonalityAnchors(characters, context.report);
     return { characters };
 }

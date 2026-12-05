@@ -1,4 +1,5 @@
 import { prepareWorldbookRole, worldbookImportCandidates, worldbookRoleRows } from '../domain/roles/worldbook.js';
+import { collectAuthorLedgerSources } from './author-ledger.js';
 import { chatMetadata, ctx, makeGuard, readRoot, ROOT_KEY } from './context.js';
 
 const ROLE_KEY = 'worldbookRoles';
@@ -25,19 +26,21 @@ function primaryWorldbook(card) {
     return strings([card.data?.extensions?.world])[0];
 }
 
+export function characterWorldbookNames(card, settings = {}) {
+    const extras = Array.isArray(settings?.charLore) ? settings.charLore : [];
+    const filename = String(card.avatar ?? '').replace(/\.[^./]+$/, '');
+    const otherBooks = extras.find(row => row?.name === filename)?.extraBooks;
+    return [...new Set(strings([primaryWorldbook(card), ...strings(otherBooks)]))];
+}
+
 export function associatedWorldbookNames(context, settings = context.worldInfoSettings ?? {}) {
     const cards = activeCards(context);
-    const extras = Array.isArray(settings?.charLore) ? settings.charLore : [];
     return [...new Set(strings([
         context.chatMetadata?.world_info,
         ...strings(context.selected_world_info),
         ...strings(settings?.globalSelect),
         context.powerUserSettings?.persona_description_lorebook,
-        ...cards.flatMap(card => {
-            const filename = String(card.avatar ?? '').replace(/\.[^./]+$/, '');
-            const otherBooks = extras.find(row => row?.name === filename)?.extraBooks;
-            return [primaryWorldbook(card), ...strings(otherBooks)];
-        }),
+        ...cards.flatMap(card => characterWorldbookNames(card, settings)),
     ]))];
 }
 
@@ -45,6 +48,40 @@ function embeddedBookName(card) {
     const [name] = strings([card.data?.character_book?.name]);
     const identity = card.name || card.data?.name || card.avatar;
     return name ? name + '（' + identity + ' · 角色卡内嵌）' : identity + '（角色卡内嵌）';
+}
+
+/** Author status belongs to the owner card, not a shared/global lore book. */
+export async function loadCharacterAuthorSources(context, roles, { settings, loadBook, getContext, isCurrent, signal }) {
+    const selected = new Set(roles.filter(role => role.modules.includes('relationship')).map(role => role.characterId));
+    const bookReads = new Map();
+    const active = () => !signal.aborted && isCurrent();
+    const work = activeCardEntries(context).filter(([, card]) => selected.has(card.avatar));
+    const results = await Promise.allSettled(work.map(async ([index, card]) => {
+        if (card.shallow === true && typeof context.unshallowCharacter === 'function') {
+            await context.unshallowCharacter(String(index));
+            if (!active()) return null;
+            card = activeCards(getContext()).find(item => item.avatar === card.avatar);
+            if (!card) return null;
+        }
+        const pending = characterWorldbookNames(card, settings).map(name => {
+            if (!bookReads.has(name)) {
+                bookReads.set(name, Promise.resolve().then(() => loadBook(name)).then(book => ({ name, entries: book?.entries })));
+            }
+            return bookReads.get(name);
+        });
+        const reads = await Promise.allSettled(pending);
+        if (!active()) return null;
+        const linkedBooks = reads.flatMap(result => result.status === 'fulfilled' && result.value.entries ? [result.value] : []);
+        const source = collectAuthorLedgerSources(card, { linkedBooks, currentUserName: context.name1 });
+        if (linkedBooks.length < reads.length && !source?.stages?.length && !source?.stageConflict) {
+            return { ...source, characterId: card.avatar, unavailable: true };
+        }
+        return source;
+    }));
+    if (!active()) return [];
+    return results.flatMap((result, index) => result.status === 'rejected'
+        ? [{ characterId: work[index][1].avatar, unavailable: true }]
+        : result.value ? [result.value] : []);
 }
 
 function embeddedBookRows(card) {

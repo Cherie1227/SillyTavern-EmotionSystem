@@ -111,6 +111,7 @@ export function buildJudgeTurn({
     preprocessRules,
     expandReadMacro,
     excludeVariableUpdates,
+    includeAuthorMarkup = false,
     getRelationship,
     resolveSpeakerId,
     resolveMessageId,
@@ -127,7 +128,7 @@ export function buildJudgeTurn({
     const floorCount = Number.isFinite(requestedWindow) && requestedWindow >= 1
         ? Math.floor(requestedWindow) : p('P-INP-01');
     const options = { preprocessRules, expandReadMacro, excludeVariableUpdates };
-    const input = buildJudgeInput({ chat, targetMessageIndex, contextWindow: floorCount, ...options });
+    const input = buildJudgeInput({ chat, targetMessageIndex, contextWindow: floorCount, ...options, includeAuthorMarkup });
     const { filterReport } = input;
     if (!input.hasMinimumBody) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
 
@@ -190,6 +191,7 @@ export function buildJudgeTurn({
     return {
         ok: true,
         targetMessageIndex,
+        ...(includeAuthorMarkup ? { authorMarkup: input.authorMarkup } : {}),
         timing: Object.freeze({
             absoluteText: input.storyTimeInput,
             elapsedText: input.targetMessage.text,

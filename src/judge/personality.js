@@ -1,8 +1,33 @@
 import { sha256 } from '../domain/history/digest.js';
+import { hasRelationshipContext } from '../domain/relationship/context.js';
 import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
-import { isRecord, nonempty } from './response-evidence.js';
+import { isRecord, nonempty, ownerNames } from './response-evidence.js';
 
 const stabilities = new Set(['core', 'general', 'local']);
+
+// A named selector must be the condition of the card sentence, not merely
+// another name or location mentioned somewhere in the same material.
+function readCondition(row, context, material) {
+    if (row.targetId === undefined && row.contextId === undefined) return {};
+    if (row.scope !== 'conditional' || (row.targetId !== undefined && row.contextId !== undefined)) return null;
+    const at = material.indexOf(row.quote);
+    if (at < 0 || material.indexOf(row.quote, at + 1) >= 0) return null;
+    const prefix = material.slice(0, at).split(/[。！？.!?：:\n]/u).at(-1);
+    const suffix = material.slice(at + row.quote.length).split(/[。！？.!?\n]/u)[0];
+    if (prefix.trim() || (suffix.trim() && !/[。！？.!?]$/u.test(row.quote))) return null;
+    if (row.targetId !== undefined) {
+        if (!nonempty(context.currentUserId) || row.targetId !== context.currentUserId) return null;
+        const names = [...ownerNames(context.currentUserId, context), '{{user}}'];
+        const matches = names.some(name => ['只对', '唯独对', '面对', '在与', '当着'].some(prefix => {
+            const parts = row.quote.split(prefix + name);
+            return parts.length === 2 && !/(?:并非|不是|并不|不会|如果|假如)$/u.test(parts[0])
+                && /^(?:[，、：。\s]|才|时|会|格外|特别|相处时|表现|更|的面)/u.test(parts[1]);
+        }));
+        return matches ? { targetId: row.targetId } : null;
+    }
+    if (!nonempty(row.contextId) || row.contextId !== row.contextId.trim()) return null;
+    return hasRelationshipContext(row.quote, row.contextId) ? { contextId: row.contextId } : null;
+}
 
 /** A material reference belongs only to the named role in the frozen request. */
 export function readPersonalityAnchors(records, characterId, context) {
@@ -23,8 +48,13 @@ export function readPersonalityAnchors(records, characterId, context) {
             context.report('invalid-personality-anchor');
             continue;
         }
+        const condition = readCondition(row, context, material);
+        if (!condition) {
+            context.report('invalid-personality-condition');
+            continue;
+        }
         const { code, level, stability, materialIndex, quote } = row;
-        anchors.push({ code, level, stability, scope: row.scope ?? 'shared', baselineSource: 'card', materialIndex, quote,
+        anchors.push({ code, level, stability, scope: row.scope ?? 'shared', baselineSource: 'card', materialIndex, quote, ...condition,
             evidenceId: sha256(JSON.stringify(['role-material', characterId, materialIndex, material, quote])) });
     }
     return anchors;
@@ -32,11 +62,12 @@ export function readPersonalityAnchors(records, characterId, context) {
 
 /** Suppress contradictory nominations even if the model split one role into several rows. */
 export function reconcilePersonalityAnchors(characters, report) {
+    const keyOf = (row, anchor) => JSON.stringify([row.characterId, anchor.code, anchor.targetId ?? null, anchor.contextId ?? null]);
     const claimed = new Map();
     const conflicts = new Set();
     for (const row of characters) {
         for (const anchor of row.anchors ?? []) {
-            const key = JSON.stringify([row.characterId, anchor.code]);
+            const key = keyOf(row, anchor);
             const previous = claimed.get(key);
             if (!previous) claimed.set(key, anchor);
             else if (previous.level !== anchor.level || previous.stability !== anchor.stability
@@ -50,7 +81,7 @@ export function reconcilePersonalityAnchors(characters, report) {
     for (const row of characters) {
         if (!row.anchors) continue;
         row.anchors = row.anchors.filter(anchor => {
-            const key = JSON.stringify([row.characterId, anchor.code]);
+            const key = keyOf(row, anchor);
             if (claimed.get(key) !== anchor) return false;
             claimed.delete(key);
             return true;

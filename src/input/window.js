@@ -32,6 +32,7 @@ function formatMessage(source, index, rawText, options) {
         },
         report: filtered.report,
         clockBody: filtered.clockBody,
+        authorMarkup: filtered.authorMarkup,
     };
 }
 
@@ -42,6 +43,7 @@ export function buildJudgeInput({
     preprocessRules = [],
     expandReadMacro,
     excludeVariableUpdates,
+    includeAuthorMarkup = false,
 } = {}) {
     const targetSource = Array.isArray(chat) && Number.isInteger(targetMessageIndex) && targetMessageIndex >= 0
         ? chat[targetMessageIndex] : null;
@@ -54,7 +56,9 @@ export function buildJudgeInput({
         : p('P-INP-01');
     const firstPosition = Math.max(0, targetMessageIndex - floorCount);
     const options = { preprocessRules, expandReadMacro, excludeVariableUpdates };
-    const target = formatMessage(targetSource, targetMessageIndex, targetRaw, { ...options, includeClockBody: true });
+    const target = formatMessage(targetSource, targetMessageIndex, targetRaw, {
+        ...options, includeClockBody: true, includeAuthorMarkup,
+    });
     const storyTimeInput = target.clockBody;
     const clockReading = parseTimestamps(storyTimeInput);
     const hasMinimumBody = [...target.body.text].length >= MIN_JUDGE_BODY_LENGTH;
@@ -71,6 +75,7 @@ export function buildJudgeInput({
 
     return {
         targetMessage: target.body,
+        ...(includeAuthorMarkup ? { authorMarkup: target.authorMarkup } : {}),
         contextMessages,
         storyTimeInput,
         hasMinimumBody,

@@ -24,7 +24,7 @@ import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
 import { bindJudgementPanel } from './src/panel/judgement.js';
 import { installEventHooks } from './src/platform/events.js';
-import { associatedWorldbookNames, createWorldbookRoleImporter, readWorldbookRoles } from './src/platform/role-import.js';
+import { associatedWorldbookNames, createWorldbookRoleImporter, loadCharacterAuthorSources, readWorldbookRoles } from './src/platform/role-import.js';
 
 bindSt({
     getContext,
@@ -387,6 +387,16 @@ async function mount() {
         getConfig: () => cfg,
         getContext,
         getParticipants: listJudgementParticipants,
+        async getAuthorSources(context, roles, signal, isCurrent) {
+            const host = await readWorldbookHost();
+            if (signal.aborted || !isCurrent()) return [];
+            return loadCharacterAuthorSources(getContext(), roles, {
+                settings: { charLore: host?.world_info?.charLore ?? context.worldInfoSettings?.charLore },
+                loadBook: name => typeof context.loadWorldInfo === 'function'
+                    ? context.loadWorldInfo(name) : host?.loadWorldInfo?.(name),
+                getContext, isCurrent, signal,
+            });
+        },
         async loadPersonaAvatar() {
             const personas = await import('../../../../scripts/personas.js').catch(() => null);
             return context => context.userAvatar || context.user_avatar || personas?.user_avatar || '';

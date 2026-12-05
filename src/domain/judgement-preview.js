@@ -1,6 +1,18 @@
 import { reduceEmotionAndRealtime } from './emotion-and-realtime.js';
 import { reduceDesireTurn } from './desire/index.js';
 import { reducePersonalityTurn } from './personality/index.js';
+import { reduceRelationshipTurn } from './relationship/index.js';
+import { hasRelationshipContext } from './relationship/context.js';
+
+function matchEventContext(effect, profiles) {
+    const matches = new Set();
+    for (const { contextId } of profiles) {
+        if (hasRelationshipContext(effect.quote, contextId)) {
+            matches.add(contextId);
+        }
+    }
+    return matches.size === 1 ? { ...effect, contextId: [...matches][0] } : effect;
+}
 
 /** Preview one frame without submitting a chat snapshot or consuming the next-turn queue. */
 export function calculateJudgementPreview({ frame, timing, sections, failedSections = [] }) {
@@ -26,6 +38,35 @@ export function calculateJudgementPreview({ frame, timing, sections, failedSecti
         });
     }
     for (const { characterId, modules } of frame.roles) {
+        if (!modules.includes('relationship') || failedSections.includes('relationship')
+            || !frame.currentUserId || characterId === frame.currentUserId) continue;
+        const rows = (sections.relationship?.characters ?? []).filter(row =>
+            row.characterId === characterId && row.targetId === frame.currentUserId);
+        if (!rows.length) continue;
+        const initialization = rows.find(row => row.initialization)?.initialization;
+        const effects = rows.flatMap(row => row.effects ?? []);
+        if (!initialization && !effects.length) continue;
+        const usePersonality = modules.includes('personality') && !failedSections.includes('personality');
+        const anchors = usePersonality ? (sections.personality?.characters ?? [])
+            .filter(row => row.characterId === characterId).flatMap(row => row.anchors ?? []) : [];
+        // At creation, use the personality baseline before this floor's votes.
+        const personality = usePersonality ? reducePersonalityTurn(undefined, { characterId, anchors }).state : null;
+        const conditionalProfiles = personality?.relationshipProfiles ?? [];
+        const result = reduceRelationshipTurn(undefined, {
+            characterId, currentUserId: frame.currentUserId, targetId: frame.currentUserId,
+            initialization, effects: effects.map(effect => matchEventContext(effect, conditionalProfiles)),
+            facets: personality?.facets, conditionalProfiles, turnId: reply?.turnId ?? reply?.messageRef,
+            storyMinute, deltaMinutes: projected.clock.delta, spanTier: projected.clock.tier,
+        });
+        if (result.fields) {
+            characters.set(characterId, { ...characters.get(characterId), relationship: {
+                targetId: frame.currentUserId, fields: result.fields, stage: result.state.stage,
+                position: result.state.position, changes: result.changes,
+            } });
+        }
+        issues.push(...result.diagnostics.map(issue => ({ ...issue, code: issue.code ?? issue.reason, section: 'relationship' })));
+    }
+    for (const { characterId, modules } of frame.roles) {
         if (!modules.includes('personality') || failedSections.includes('personality')) continue;
         const rows = sections.personality?.characters?.filter(row => row.characterId === characterId) ?? [];
         const anchors = rows.flatMap(row => row.anchors ?? []);
@@ -45,7 +86,7 @@ export function calculateJudgementPreview({ frame, timing, sections, failedSecti
             characters: [...characters].map(([characterId, character]) => ({
                 characterId, emotion: character.emotion, realtime: character.realtime,
                 desire: character.desire, pendingEmotionFeedback: character.pendingEmotionFeedback,
-                personality: character.personality,
+                personality: character.personality, relationship: character.relationship,
             })),
         } : undefined,
         issues,

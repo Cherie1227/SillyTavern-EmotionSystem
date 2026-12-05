@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { bindSt } from '../src/st.js';
 import { invalidateAnalysis, ROOT_KEY } from '../src/platform/context.js';
 import {
-    associatedWorldbookNames, createWorldbookRoleImporter, readWorldbookRoles,
+    associatedWorldbookNames, createWorldbookRoleImporter, loadCharacterAuthorSources, readWorldbookRoles,
 } from '../src/platform/role-import.js';
 
 const loreEntry = (uid, comment, content, extra) => ({ uid, comment, content, ...extra });
@@ -54,6 +54,32 @@ const confirmed = (entry, characterName = entry.suggestedName, profileExcerpt) =
     expectedContent: entry.content,
     expectedSourceSignature: entry.sourceSignature,
     profileExcerpt,
+});
+
+test('author status loads the selected card bindings and drops a response after the turn changes', async () => {
+    const { current } = setup();
+    current.characters[0].data.extensions = { world: '角色玩法' };
+    current.characters.push({ avatar: 'other.png', name: '旁人', data: { extensions: { world: '旁人的玩法' } } });
+    const roles = [{ characterId: 'lin.png', modules: ['relationship'] }];
+    const calls = [];
+    let live = true;
+    const options = {
+        settings: { globalSelect: ['全局玩法'], charLore: [{ name: 'lin', extraBooks: ['专属补充'] }] },
+        getContext: () => current, isCurrent: () => live, signal: new AbortController().signal,
+        async loadBook(name) {
+            calls.push(name);
+            return { entries: name === '角色玩法' ? [loreEntry(1, '林澄与当前用户的关系阶段',
+                '【阶段一：初遇】\n【阶段二：知己】')] : [] };
+        },
+    };
+    const sources = await loadCharacterAuthorSources(current, roles, options);
+    assert.deepEqual(calls, ['角色玩法', '专属补充']);
+    assert.deepEqual(sources.map(({ characterId, stages }) => [characterId, stages]), [
+        ['lin.png', ['初遇', '知己']],
+    ]);
+    const pending = loadCharacterAuthorSources(current, roles, options);
+    live = false;
+    assert.deepEqual(await pending, []);
 });
 
 test('关联世界书覆盖聊天、角色卡、全局、人设和群组卡片，不扫描未绑定名称', () => {

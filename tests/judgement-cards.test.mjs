@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { calculateJudgementPreview } from '../src/domain/judgement-preview.js';
 import { p } from '../src/domain/params/index.js';
 import { PERSONALITY_LABELS } from '../src/domain/personality-labels.js';
 import { INITIAL_REALTIME_STATE, reduceRealtimeTurn, RESTING_HEART_RATE } from '../src/domain/realtime/index.js';
+import { parseJudgeResponse } from '../src/judge/response.js';
 import { JUDGEMENT_SECTION_LABELS, renderJudgementCards } from '../src/panel/judgement-cards.js';
 
 function testContainer() {
@@ -135,4 +137,66 @@ test('疲劳经过试算后的剩余精力和缺项默认数值直接显示', ()
     assert.deepEqual(metrics.压力, { value: '0', source: undefined });
     assert.deepEqual(metrics.面色, { value: '待接入', source: undefined });
     assert.deepEqual(metrics.指尖温度, { value: '待接入', source: undefined });
+});
+
+test('新 PAD 和运动经解码试算后保留非档位中点和零值，原文可以按轴核对', () => {
+    const container = testContainer();
+    const participants = [{ characterId: 'actor', name: '角色甲', modules: ['state'] }];
+    const quotes = {
+        p: { messageRef: 'm', quote: '她嘴角抬了一下。' },
+        a: { messageRef: 'm', quote: '门口一响，她便抬起了头。' },
+        d: { messageRef: 'm', quote: '场面还没有完全在她掌控之中。' },
+    };
+    const motionQuote = { messageRef: 'm', quote: '她坐在椅子上一动不动。' };
+    const frame = { roles: participants, current: [{ messageRef: 'm',
+        text: [...Object.values(quotes), motionQuote].map(item => item.quote).join('\n') }] };
+    const pad = { p: { value: 7, ...quotes.p }, a: { value: 13, ...quotes.a }, d: { value: -17, ...quotes.d } };
+    const response = JSON.stringify({ state: { characters: [{
+        characterId: 'actor', pad, motion: 0, motionEvidence: motionQuote,
+    }] } });
+    const { sections, diagnostics } = parseJudgeResponse(response, frame);
+    assert.deepEqual(diagnostics, []);
+    const { calculation } = calculateJudgementPreview({ frame, timing: {}, sections });
+    renderJudgementCards(container, { participants, observations: sections, calculation });
+
+    const metrics = displayedMetrics(container);
+    const text = textOf(container);
+    for (const [axis, label, value, band] of [
+        ['p', '愉悦度', 7, '愉悦（轻微）'],
+        ['a', '唤醒度', 13, '高唤醒（轻微）'],
+        ['d', '掌控感', -17, '掌控感低（轻微）'],
+    ]) {
+        assert.equal(metrics[label].value, String(value));
+        assert.ok(text.includes(`${label} · ${band}`));
+        assert.ok(text.includes(`${label} · ${quotes[axis].quote}`));
+    }
+    assert.equal(metrics.运动强度.value, '0');
+    assert.ok(text.includes('运动强度 · 静止'));
+    assert.ok(text.includes(motionQuote.quote));
+    assert.doesNotMatch(text, /待试算|undefined/u);
+});
+
+test('旧 PAD 档名和共用引句可照常显示，缺失轴无伪造标签或证据', () => {
+    const container = testContainer();
+    const quote = '她惬意地靠在窗边。';
+    const row = { characterId: 'actor', pad: { p: '偏高', a: '中等', quote } };
+    const participants = [{ characterId: 'actor', name: '角色甲', modules: ['state'] }];
+    const observations = { state: { characters: [row] } };
+    renderJudgementCards(container, { participants, observations });
+    let metrics = displayedMetrics(container);
+    let text = textOf(container);
+    assert.equal(metrics.愉悦度.value, '待试算');
+    assert.equal(metrics.掌控感.value, '0');
+    assert.match(text, /愉悦度 · 偏高/u);
+    assert.match(text, /唤醒度 · 中等/u);
+    assert.doesNotMatch(text, /掌控感 ·/u);
+    assert.equal(text.split(quote).length - 1, 1);
+
+    const realtime = reduceRealtimeTurn(undefined, { observation: row });
+    renderJudgementCards(container, { participants, observations,
+        calculation: { characters: [{ characterId: 'actor', realtime }] } });
+    metrics = displayedMetrics(container);
+    text = textOf(container);
+    assert.equal(metrics.愉悦度.value, '40');
+    assert.match(text, /愉悦度 · 偏高/u);
 });

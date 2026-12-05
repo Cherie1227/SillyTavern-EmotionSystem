@@ -37,7 +37,7 @@ export function reduceEmotionAndRealtime(previous = {}, { participants, sections
         }
         if (modules.includes('state')) {
             const observations = observationsFor(sections.state, characterId)
-                .filter(row => row.pad || row.motion || row.stressDelta || row.fatigueDelta);
+                .filter(row => row.pad || row.motion != null || row.stressDelta || row.fatigueDelta);
             if (observations.length > 1) diagnostics.push({ characterId, code: 'duplicate-realtime-observation' });
             const [observation] = observations.length === 1 ? observations : [];
             if (existing?.realtime || observation) {

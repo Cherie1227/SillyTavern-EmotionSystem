@@ -104,7 +104,7 @@ test('emotion target is stripped with missing, unknown or cross-message attribut
 test('one bad state field does not retract evidenced siblings', () => {
     const result = resolve({ state: entry({
         characterId: 'actor',
-        pad: { p: '偏高', a: 80, ...observation('许秋一路奔跑') },
+        pad: { p: '偏高', a: 101, ...observation('许秋一路奔跑') },
         motion: '强烈',
         motionEvidence: observation('我替你解释。'),
         stressDelta: { amount: '12', cause: '跑动', ...observation('许秋一路奔跑') },
@@ -116,6 +116,61 @@ test('one bad state field does not retract evidenced siblings', () => {
     assert.equal(state.motion, undefined);
     assert.equal(state.stressDelta, undefined);
     assert.equal(state.fatigueDelta.amount, 8.5);
+});
+
+test('PAD readings retain exact evidence per axis and motion accepts evidenced rest', () => {
+    const current = [{ messageRef: 'a', speakerId: 'actor', text: '许秋仍有些不快。他觉得局面尽在掌控。他停下来坐着休息。' }];
+    const result = resolve({ state: entry({
+        characterId: 'actor',
+        pad: {
+            p: { value: -12, ...observation('许秋仍有些不快。') },
+            a: { value: 0, ...observation('杜撰的镇静原句。') },
+            d: { value: 83, ...observation('他觉得局面尽在掌控。') },
+        },
+        motion: 0, motionEvidence: observation('他停下来坐着休息。'),
+    }) }, { current });
+    const [state] = result.sections.state.characters;
+    assert.equal(state.pad.p, -12);
+    assert.equal(state.pad.d, 83);
+    assert.equal(state.pad.a, undefined);
+    assert.deepEqual(Object.keys(state.pad.evidenceByAxis), ['p', 'd']);
+    assert.equal(state.pad.evidenceByAxis.p.quote, '许秋仍有些不快。');
+    assert.equal(state.pad.evidenceByAxis.d.quote, '他觉得局面尽在掌控。');
+    assert.notEqual(state.pad.evidenceByAxis.p.evidenceId, state.pad.evidenceByAxis.d.evidenceId);
+    assert.equal(state.motion, 0);
+    assert.equal(state.motionEvidence.quote, '他停下来坐着休息。');
+});
+
+test('grouped PAD evidence still validates numbers and legacy labels independently of per-axis evidence', () => {
+    const shared = observation('许秋没什么特别的感觉。');
+    const current = [{ messageRef: 'a', speakerId: 'actor', text: shared.quote + '他松开了握把。' }];
+    const mixed = {
+        p: 0, a: '中等', d: { value: -21, ...observation('他松开了握把。') }, ...shared,
+    };
+    const read = pad => resolve({ state: entry({ characterId: 'actor', pad }) }, { current }).sections.state.characters[0].pad;
+    const pad = read(mixed);
+    assert.deepEqual([pad.p, pad.a, pad.d, pad.quote], [0, '中等', -21, shared.quote]);
+    assert.deepEqual(Object.keys(pad.evidenceByAxis), ['d']);
+    assert.equal(read({ ...mixed, d: { value: -21 } }).d, undefined);
+    const missingGroup = read({ ...mixed, messageRef: 'old' });
+    assert.equal(missingGroup.p, undefined);
+    assert.equal(missingGroup.d, -21);
+    assert.equal(missingGroup.quote, undefined);
+});
+
+test('out-of-range, fractional, null or string readings are dropped without inventing a value', () => {
+    const source = observation('许秋一路奔跑');
+    for (const [invalidPad, invalidMotion] of [[-101, -1], [101, 101], [1.2, 1.2], ['0', '0'], [null, null]]) {
+        const result = resolve({ state: entry({
+            characterId: 'actor', pad: { p: { value: invalidPad, ...source }, a: { value: 80, ...source } },
+            motion: invalidMotion, motionEvidence: source,
+        }) });
+        const [state] = result.sections.state.characters;
+        assert.equal(state.pad.p, undefined);
+        assert.equal(state.pad.a, 80);
+        assert.equal(state.motion, undefined);
+        assert.deepEqual(result.diagnostics.map(entry => entry.code), ['invalid-pad-dimension', 'invalid-motion']);
+    }
 });
 
 test('desire ownership, response evidence and user reply signal are independent', () => {
@@ -224,6 +279,27 @@ test('stage ledger accepts exactly one registered field and the visible stage', 
     const current = [{ ...messages[1], text: '许秋的阶段：熟悉' }];
     const result = resolve(payload, { current, ledgerEntries });
     assert.deepEqual(result.sections.external.ledgerReadings.map(item => item.stageName), ['熟悉']);
+});
+
+test('author ledger preserves a verified percentage with or without punctuation', () => {
+    const ledgerEntries = [{ characterId: 'actor', key: '攻略值' }, { characterId: 'actor', key: '紧张' }];
+    const read = (quote, rawText, { text = quote, key = '攻略值', verifyLedgerAttribution } = {}) => {
+        const current = [{ ...messages[1], text }];
+        const result = resolve({ external: { ledgerReadings: [
+            { characterId: 'actor', key, rawText, ...observation(quote) },
+        ] } }, { current, ledgerEntries, verifyLedgerAttribution });
+        return result.sections.external.ledgerReadings.map(item => item.rawText);
+    };
+    assert.deepEqual(read('许秋的攻略值 27%', '27%'), ['27%']);
+    assert.deepEqual(read('许秋的攻略值27％', '27％'), ['27％']);
+    assert.deepEqual(read('许秋的攻略值：+2.5 %', '+2.5 %'), ['+2.5 %']);
+    assert.deepEqual(read('许秋的攻略值 27%', '27'), []);
+    assert.deepEqual(read('攻略值 27%', '27%'), []);
+    assert.deepEqual(read('攻略值 27%', '27%', { verifyLedgerAttribution: () => true }), ['27%']);
+    assert.deepEqual(read('许秋的紧张 27%', '27%'), []);
+    assert.deepEqual(read('陈新的攻略值 27%', '27%'), []);
+    assert.deepEqual(read('许秋的攻略值 27%', '27%', { text: '许秋的攻略值 27%\n攻略值：31%' }), []);
+    assert.deepEqual(read('许秋的攻略值 27%', '27%', { text: '许秋的攻略值 27% 仅为示例' }), []);
 });
 
 test('unsupported personality code or unverified source cannot add a non-user vote', () => {

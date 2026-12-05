@@ -1,7 +1,7 @@
-import { bandOf } from '../bands/index.js';
 import { p } from '../params/index.js';
 import { atStrict, clamp, decay } from '../primitives/index.js';
 import { spanTierFor } from '../time/index.js';
+import { motionReadingLabel, motionReadingValue, padReadingValue } from './scales.js';
 
 const PAD_FIELDS = ['p', 'a', 'd'];
 const LOAD_FIELDS = ['stress', 'fatigue'];
@@ -12,9 +12,6 @@ export const INITIAL_REALTIME_STATE = Object.freeze({
     load: Object.freeze({ stress: 0, fatigue: 0 }),
 });
 
-// 《实时状态模块》§5.2. Convert canonical output labels to stored anchors.
-const padAnchors = new Map([-80, -40, 0, 40, 80].map(value => [bandOf('bipolar', value).text, value]));
-const motionAnchors = new Map([0, 5, 20, 45, 70, 90, 100].map(value => [bandOf('seven', value).text, value]));
 const padLadder = p('P-VITAL-12').map(({ max, band }) => ({ max, halfLife: atStrict(band, 0.5) }));
 
 export function acceptedLoadAmount(delta) {
@@ -45,8 +42,8 @@ export function reduceRealtimeTurn(previous, {
 } = {}) {
     const elapsed = deltaMinutes ?? 0;
     const tier = spanTierFor(elapsed);
-    const incomingPad = PAD_FIELDS.map(field => padAnchors.get(observation?.pad?.[field]));
-    const incomingMotion = motionAnchors.get(observation?.motion);
+    const incomingPad = PAD_FIELDS.map(field => padReadingValue(observation?.pad?.[field]));
+    const incomingMotion = motionReadingValue(observation?.motion);
     const loadAmounts = LOAD_FIELDS.map(field => loadEnabled
         ? acceptedLoadAmount(observation?.[`${field}Delta`]) : undefined);
     if (previous == null && ![...incomingPad, incomingMotion, ...loadAmounts].some(value => value !== undefined)) {
@@ -70,7 +67,17 @@ export function reduceRealtimeTurn(previous, {
 // 《实时状态模块》§4.3. These display parameters are independent of persisted state.
 export const RESTING_HEART_RATE = 72;
 const heartRange = [42, 180];
-const motionHeartDeltas = [0, 5, 12.5, 21.5, 40, 70, 95];
+// Preserve the seven calibrated targets and interpolate the increase between adjacent readings.
+const motionHeartCurve = [[0, 0], [5, 5], [20, 12.5], [45, 21.5], [70, 40], [90, 70], [100, 95]];
+
+function motionHeartDelta(value) {
+    const motion = clamp(value, 0, 100);
+    const right = motionHeartCurve.findIndex(([anchor]) => motion <= anchor);
+    if (right === 0) return 0;
+    const [low, lowDelta] = motionHeartCurve[right - 1];
+    const [high, highDelta] = motionHeartCurve[right];
+    return lowDelta + (highDelta - lowDelta) * ((motion - low) / (high - low));
+}
 
 function calculateHeartRate(state, previousHeartRate, alpha) {
     if (!Number.isFinite(alpha) || alpha < 0.25 || alpha > 0.45) {
@@ -79,7 +86,7 @@ function calculateHeartRate(state, previousHeartRate, alpha) {
     const breakdown = {
         baseline: RESTING_HEART_RATE,
         arousal: 40 * state.pad.a / 100,
-        motion: motionHeartDeltas[bandOf('seven', state.motion).tier - 1],
+        motion: motionHeartDelta(state.motion),
         load: 15 * state.load.stress / 100,
     };
     const target = Object.values(breakdown).reduce((sum, next) => sum + next, 0);
@@ -95,7 +102,7 @@ export function deriveRealtimeReadings(state, {
     previousHeartRate, heartRateAlpha, breathCoefficients,
 } = {}) {
     if (state == null) return null;
-    const readings = { energy: 100 - state.load.fatigue, motion: bandOf('seven', state.motion).text };
+    const readings = { energy: 100 - state.load.fatigue, motion: motionReadingLabel(state.motion) };
     if (heartRateAlpha !== undefined) {
         readings.heartRate = calculateHeartRate(state, previousHeartRate, heartRateAlpha);
     }

@@ -145,7 +145,19 @@ export function reducePersonalityTurn(previous, {
     characterId, turnId, storyMinute, deltaMinutes, anchors = [], observations = [], consumedKeys = [],
 }) {
     const diagnostics = [];
-    const acceptedAnchors = collectAnchors(anchors, characterId, diagnostics);
+    const hasSelector = anchor => anchor?.scope === 'conditional' && (isText(anchor.targetId) || isText(anchor.contextId));
+    const acceptedAnchors = collectAnchors(anchors.filter(anchor => !hasSelector(anchor)), characterId, diagnostics);
+    const profiles = new Map((previous?.relationshipProfiles ?? []).map(profile => [
+        JSON.stringify([profile.code, profile.targetId, profile.contextId]), profile,
+    ]));
+    for (const anchor of anchors.filter(hasSelector)) {
+        if (anchor.baselineSource !== 'card' || !isLevel(anchor.level) || !isText(anchor.quote)
+            || !isText(anchor.evidenceId) || !Object.hasOwn(volatility, anchor.code)
+            || (anchor.characterId !== undefined && anchor.characterId !== characterId)
+            || (isText(anchor.targetId) && isText(anchor.contextId))) continue;
+        const key = JSON.stringify([anchor.code, anchor.targetId, anchor.contextId]);
+        profiles.set(key, { ...anchor, baseline: 50 + p('P-PER-14') * anchor.level });
+    }
     const consumed = new Set(consumedKeys);
     const hasTurn = isText(turnId) && isText(characterId);
     const spanTier = spanTierFor(Number.isFinite(deltaMinutes) ? deltaMinutes : 0);
@@ -189,5 +201,6 @@ export function reducePersonalityTurn(previous, {
             changes.push(change);
         }
     }
-    return { state: { facets }, changes, diagnostics, consumedKeys: [...consumed] };
+    return { state: { facets, ...(profiles.size && { relationshipProfiles: [...profiles.values()] }) },
+        changes, diagnostics, consumedKeys: [...consumed] };
 }

@@ -29,6 +29,10 @@ const DIAGNOSTIC_LABELS = {
     'unverified-relationship-attribution': '证据未能确认关系指向当前玩家',
     'unverified-relationship-candidate': '关系候选引用未通过校验',
     'wrong-relationship-target': '关系对象与当前玩家不一致',
+    'missing-relationship-initialization': '缺少可核验的关系阶段和组内位置',
+    'duplicate-relationship-fact': '该项关系事实已计入',
+    'incomplete-relationship-history': '关系历史不完整',
+    'invalid-personality-condition': '卡片引句未明确支持该对象或场景',
     'unverified-personality-source': '人格观察的交互来源未能确认',
     'target-specific-personality-observation': '该观察只针对特定对象，已跳过人格计票',
     'conflicting-personality-fact': '同一人格事实被用于冲突维度或方向，已跳过',
@@ -90,7 +94,7 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         raw.hidden = true;
     }
 
-    function publish(result, turn, { calculation, issues = [], notices = [] } = {}) {
+    function publish(result, turn, { calculation, issues = [], notices = [], relationshipStatuses = [] } = {}) {
         if (!summary) return;
         const { roles, currentUserId, currentUserName } = turn.frame;
         const diagnostics = [...result.diagnostics, ...issues];
@@ -102,16 +106,28 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         if (accepted) {
             const { sections: observations, failedSections, truncated } = result.parsed;
             renderJudgementCards(cards, {
-                participants: roles, observations, calculation, currentUserId, currentUserName, failedSections,
+                participants: roles, observations, calculation, currentUserId, currentUserName, failedSections, relationshipStatuses,
             });
             const note = truncated ? '模型输出被截断，已保留通过校验的分区。' : '试跑已完成。';
             summary.textContent = [note, ...notices].join(' ');
             summary.dataset.level = diagnostics.length || failedSections.length || notices.length ? 'warn' : 'ok';
-            rawData.textContent = JSON.stringify({ observations, calculation, failedSections, diagnostics }, null, 2);
+            rawData.textContent = JSON.stringify({ observations, calculation, failedSections, diagnostics,
+                ...(relationshipStatuses.length && { relationshipStatuses }) }, null, 2);
             raw.hidden = false;
         } else {
-            summary.textContent = failureMessage(result.reason, diagnostics);
-            summary.dataset.level = 'error';
+            const local = relationshipStatuses.length > 0;
+            if (local) {
+                const available = new Set(relationshipStatuses.map(row => row.characterId));
+                renderJudgementCards(cards, {
+                    participants: roles.filter(row => available.has(row.characterId)).map(role => ({ ...role, modules: ['relationship'] })),
+                    currentUserId, currentUserName, relationshipStatuses,
+                });
+                rawData.textContent = JSON.stringify({ relationshipStatuses, diagnostics }, null, 2);
+                raw.hidden = false;
+            }
+            const message = result.status === 'local-preview' ? [] : [failureMessage(result.reason, diagnostics)];
+            summary.textContent = [...(local ? ['已查看本地作者资料。'] : []), ...message, ...notices].join(' ');
+            summary.dataset.level = local ? 'warn' : 'error';
         }
         const items = diagnosticLines(diagnostics).map(message => {
             const item = root.ownerDocument.createElement('li');

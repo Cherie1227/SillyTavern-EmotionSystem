@@ -2,20 +2,62 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { p } from '../../src/domain/params/index.js';
 import { deriveRealtimeReadings, reduceRealtimeTurn } from '../../src/domain/realtime/index.js';
+import { isMotionReading, isPadReading, motionReadingLabel, padReadingLabel } from '../../src/domain/realtime/scales.js';
 import { parseJudgeResponse } from '../../src/judge/response.js';
 
 const neutral = { pad: { p: 0, a: 0, d: 0 }, motion: 0, load: { stress: 0, fatigue: 0 } };
 const loadObservation = (amount, cause = '剧情中明确的负荷变化') => ({ amount, cause });
 
-test('T-VITAL-09｜PAD 五档与运动七档使用各自确定的数值锚点', () => {
+test('T-VITAL-09｜旧判定的 PAD 五档与运动七档使用原锚点，旧文字保持可读', () => {
     for (const [label, anchor] of [['很高', 80], ['偏高', 40], ['中等', 0], ['偏低', -40], ['很低', -80]]) {
         const result = reduceRealtimeTurn(null, { observation: { pad: { p: label, a: label, d: label } } });
         assert.deepEqual(result.pad, { p: anchor, a: anchor, d: anchor });
+        assert.equal(padReadingLabel('p', label), label);
     }
     for (const [label, anchor] of [
         ['无', 0], ['微弱', 5], ['背景', 20], ['中等', 45], ['明确', 70], ['强烈', 90], ['极强', 100],
     ]) {
         assert.equal(reduceRealtimeTurn(null, { observation: { motion: label } }).motion, anchor);
+        assert.equal(motionReadingLabel(label), label);
+    }
+});
+
+test('PAD 和运动接受区间内每个整数，未经观测的轴独立保留', () => {
+    for (let value = -100; value <= 100; value++) {
+        const prior = { ...neutral, pad: { p: 10.75, a: -21.25, d: 5.5 }, motion: 26 };
+        const current = { pad: { p: value }, ...(value >= 0 && { motion: value }) };
+        const result = reduceRealtimeTurn(prior, { observation: current });
+        assert.equal(isPadReading(value), true);
+        assert.equal(isMotionReading(value), value >= 0);
+        assert.deepEqual(result.pad, { p: value, a: -21.25, d: 5.5 });
+        assert.equal(result.motion, value >= 0 ? value : 26);
+    }
+    for (const invalid of [-101, 101, 4.2, '16', null, true, Infinity, NaN]) {
+        assert.equal(isPadReading(invalid), false);
+        assert.equal(isMotionReading(invalid), false);
+        assert.equal(reduceRealtimeTurn(null, { observation: { pad: { p: invalid }, motion: invalid } }), null);
+    }
+});
+
+test('九档边界含两端；PAD 的方向按轴解释，运动按身体活动量解释', () => {
+    const axes = [['p', '不悦', '愉悦'], ['a', '低唤醒', '高唤醒'], ['d', '掌控感低', '掌控感高']];
+    for (const [axis, negative, positive] of axes) {
+        for (const value of [-4, 0, 4]) assert.equal(padReadingLabel(axis, value), '接近中性');
+        for (const [low, high, label] of [[5, 19, '轻微'], [20, 44, '明显'], [45, 74, '强烈'], [75, 100, '极强']]) {
+            for (const value of [low, high]) {
+                assert.equal(padReadingLabel(axis, -value), `${negative}（${label}）`);
+                assert.equal(padReadingLabel(axis, value), `${positive}（${label}）`);
+            }
+        }
+    }
+    assert.equal(padReadingLabel('p', -19.25), '不悦（轻微）');
+    for (const [low, high, label] of [
+        [0, 0, '静止'], [1, 9, '细微动作'], [10, 19, '原地轻活动'], [20, 29, '轻量走动'],
+        [30, 49, '持续步行'], [50, 69, '较费力活动'], [70, 84, '慢跑强度'],
+        [85, 94, '高强度活动'], [95, 100, '接近极限'],
+    ]) {
+        assert.equal(motionReadingLabel(low), label);
+        assert.equal(motionReadingLabel(high), label);
     }
 });
 
@@ -41,7 +83,7 @@ test('§4.3｜时间跨段时缺失维归零并保留有证据的档位，运动
 
 test('T-VITAL-11｜空观察不会初始化；旧存量只在有效时间下推进', () => {
     assert.equal(reduceRealtimeTurn(null, { observation: { characterId: 'actor' }, deltaMinutes: 180 }), null);
-    assert.equal(reduceRealtimeTurn(null, { observation: { motion: '疾跑', pad: { p: 80 } } }), null);
+    assert.equal(reduceRealtimeTurn(null, { observation: { motion: '疾跑', pad: { p: 101 } } }), null);
     const prior = { ...neutral, pad: { p: 40, a: -40, d: 0 } };
     assert.deepEqual(reduceRealtimeTurn(prior, { deltaMinutes: null }), prior);
     assert.deepEqual(reduceRealtimeTurn(prior, { deltaMinutes: 180 }).pad, { p: 20, a: -20, d: 0 });
@@ -122,11 +164,23 @@ test('T-VITAL-05｜七个心率驱动因子校准锚点', () => {
     }
 });
 
+test('运动对推算心率的增量沿七个旧校准点插值；呼吸沿用连续运动值', () => {
+    const points = [[0, 0], [5, 5], [20, 12.5], [45, 21.5], [70, 40], [90, 70], [100, 95]];
+    for (const [motion, delta] of [...points, [7, 6], [29, 15.74], [30, 16.1], [79, 53.5], [80, 55], [99, 92.5]]) {
+        const readings = deriveRealtimeReadings({ ...neutral, motion }, {
+            heartRateAlpha: 0.35, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 },
+        });
+        assert.ok(Math.abs(readings.heartRate.breakdown.motion - delta) < 1e-9);
+        assert.ok(Math.abs(readings.heartRate.bpm - (72 + 0.35 * delta)) < 1e-9);
+        assert.equal(readings.breath, 17 + 0.16 * motion);
+    }
+});
+
 test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离', () => {
     const state = reduceRealtimeTurn(null, {
         observation: { motion: '强烈', stressDelta: loadObservation(20), fatigueDelta: loadObservation(31) },
     });
-    assert.deepEqual(deriveRealtimeReadings(state), { energy: 69, motion: '强烈' });
+    assert.deepEqual(deriveRealtimeReadings(state), { energy: 69, motion: '高强度活动' });
     const readings = deriveRealtimeReadings(state, {
         previousHeartRate: 82, heartRateAlpha: 0.35, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 },
     });
@@ -144,7 +198,7 @@ test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落', () =
     const options = { heartRateAlpha: 0.45, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 } };
     const steady = deriveRealtimeReadings(reduceRealtimeTurn(running), { ...options, previousHeartRate: 142 });
     assert.equal(steady.heartRate.bpm, 142);
-    assert.equal(steady.motion, '强烈');
+    assert.equal(steady.motion, '高强度活动');
 
     const parsed = parseJudgeResponse(JSON.stringify({
         state: { characters: [{
@@ -163,7 +217,7 @@ test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落', () =
         assert.ok(Math.abs(readings.heartRate.bpm - expected) < 1e-9);
         assert.ok(readings.heartRate.bpm < previousHeartRate);
         assert.equal(readings.breath, 17);
-        assert.equal(readings.motion, '无');
+        assert.equal(readings.motion, '静止');
         previousHeartRate = readings.heartRate.bpm;
         state = reduceRealtimeTurn(state);
     }

@@ -139,44 +139,7 @@ export function hasExplicitEmotionTarget(characterId, evidence, context) {
     });
 }
 
-const relationshipWords = {
-    liking: '好感|喜欢|喜爱|反感|不喜欢|厌弃|厌烦|lik(?:e|es|ed)|dislik(?:e|es|ed)',
-    trust: '信任|信赖|相信|不信|不信任|怀疑|trust(?:s|ed)?|distrust(?:s|ed)?',
-    respect: '尊重|敬重|敬意|不敬|蔑视|看不起|respect(?:s|ed)?|disrespect(?:s|ed)?',
-    attachment: '依恋|依赖|离不开|牵挂|attached',
-    tension: '紧张|别扭|不安|tension|tense',
-    resentment: '积怨|怨恨|怨言|记恨|心结|resent(?:s|ed|ment)?',
-};
-
-export function directlyAttributesRelationship(characterId, targetId, effect, evidence, context) {
-    const message = context.current.get(evidence.messageRef);
-    if (typeof context.verifyRelationshipTarget === 'function') {
-        return context.verifyRelationshipTarget({ characterId, targetId, effect, message }) === true;
-    }
-    const sources = ownerNames(characterId, context);
-    const targets = ownerNames(targetId, context);
-    if (!sources.length || !targets.length) return false;
-    const quote = evidence.quote.trim();
-    const offset = message.text.indexOf(quote);
-    const prefix = message.text.slice(0, offset).trimEnd();
-    const startsAfterLineBreak = message.text.slice(prefix.length, offset).includes('\n');
-    if (offset < 0 || (prefix && !/[。！？.!?;；]$/u.test(prefix) && !startsAfterLineBreak)) {
-        return false;
-    }
-    const actor = '(?:' + nameAlternatives(sources) + ')';
-    const user = '(?:' + nameAlternatives(targets) + ')';
-    const word = '(?:' + relationshipWords[effect.field] + ')';
-    // Accept only a short, explicit actor -> user form. Ambiguous narrative
-    // coreference is left to an independent trusted attribution verifier.
-    const patterns = [
-        '^' + actor + '\\s*(?:对|向)\\s*' + user + '\\s*(?:多了一分|少了一分|更|很|再次|逐渐|产生了|有了|不再)?\\s*' + word,
-        '^' + actor + '\\s*' + word + '\\s*' + user + '(?=$|[，。！？；\\s,.!?;])',
-        '^' + actor + '\\s+' + word + '\\s+' + user + '(?=$|[\\s,.!?;])',
-    ];
-    return patterns.some(pattern => new RegExp(pattern, 'u').test(quote));
-}
-
-const signedDecimal = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+const ledgerNumber = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*[%％])?$/u;
 
 export function verifyLedgerValue(reading, entry, evidence, context) {
     const message = context.current.get(evidence.messageRef);
@@ -185,8 +148,8 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
     if (hasRawText === hasStageName) return null;
     let readingValue;
     if (hasRawText) {
-        if (entry.kind === 'stage' || !nonempty(reading.rawText) || !signedDecimal.test(reading.rawText)
-            || !Number.isFinite(Number(reading.rawText))) return null;
+        const number = nonempty(reading.rawText) && ledgerNumber.exec(reading.rawText);
+        if (entry.kind === 'stage' || !number || !Number.isFinite(Number(number[1]))) return null;
         readingValue = { rawText: reading.rawText };
     } else {
         if (entry.kind !== 'stage' || !nonempty(reading.stageName)
@@ -197,14 +160,16 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
     const owners = ownerNames(reading.characterId, context);
     const key = escapeRegex(reading.key);
     const owner = owners.length ? '(?:' + nameAlternatives(owners) + ')\\s*(?:的\\s*|[·.:：]\\s*|\\s+)' : '(?!)';
-    const labeled = new RegExp('^(?:' + owner + ')?' + key + '\\s*[:：=]\\s*(.*?)\\s*$', 'u');
-    const owned = new RegExp('^' + owner + key + '\\s*[:：=]\\s*(.*?)\\s*$', 'u');
+    // Adjacent HTML labels and values can become plain whitespace during input filtering.
+    const boundary = entry.kind === 'stage' ? '(?:\\s*[:：=]\\s*|\\s+)'
+        : '(?:\\s*[:：=]\\s*|\\s+|(?=[+\\-.0-9]))';
+    const labeled = new RegExp('^(' + owner + ')?' + key + boundary + '(.*?)\\s*$', 'u');
     const quotedLine = evidence.quote.trim();
     const labeledReading = labeled.exec(quotedLine);
-    if (!labeledReading || labeledReading[1] !== value) return null;
+    if (!labeledReading || labeledReading[2] !== value) return null;
     const occurrences = message.text.split(/\r?\n/u).map(line => line.trim()).filter(line => labeled.test(line));
     if (occurrences.length !== 1 || occurrences[0] !== quotedLine) return null;
-    if (owned.test(quotedLine)) return readingValue;
+    if (labeledReading[1]) return readingValue;
     if (typeof context.verifyLedgerAttribution === 'function'
         && context.verifyLedgerAttribution({ entry, reading, message }) === true) return readingValue;
     return null;

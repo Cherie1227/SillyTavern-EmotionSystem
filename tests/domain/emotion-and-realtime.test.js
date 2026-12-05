@@ -13,6 +13,17 @@ const chatRole = {
 };
 const closeEnough = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
+test('运动单独报 0 时写入静止状态，有前值时结束运动；没有观察才沿用前值', () => {
+    const run = (previous, row) => reduceEmotionAndRealtime(previous, {
+        participants, timing: {},
+        sections: { state: { characters: row ? [{ characterId, ...row }] : [] } },
+    });
+    const moving = run(undefined, { motion: 83 });
+    assert.equal(run(moving).characters[characterId].realtime.motion, 83);
+    assert.equal(run(moving, { motion: 0 }).characters[characterId].realtime.motion, 0);
+    assert.equal(run(undefined, { motion: 0 }).characters[characterId].realtime.motion, 0);
+});
+
 test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态试算', async () => {
     const turn = buildJudgeTurn({
         chat: [
