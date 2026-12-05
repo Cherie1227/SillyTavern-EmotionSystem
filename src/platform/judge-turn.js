@@ -190,6 +190,10 @@ export function buildJudgeTurn({
     return {
         ok: true,
         targetMessageIndex,
+        timing: Object.freeze({
+            absoluteText: input.storyTimeInput,
+            elapsedText: input.targetMessage.text,
+        }),
         filterReport: { ...filterReport, contextCount: historical.length, firstContextMessageIndex: historical[0]?.messageIndex ?? null },
         diagnostics,
         guard: Object.freeze({

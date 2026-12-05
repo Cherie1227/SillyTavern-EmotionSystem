@@ -1,4 +1,5 @@
 import { callDirect } from '../api.js';
+import { reduceEmotionAndRealtime } from '../domain/emotion-and-realtime.js';
 import { createRoleSwitch, suggestRoleImport } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
@@ -165,8 +166,27 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
             if (turn.diagnostics.relationshipSkips.length) extra.push('部分关系缺少已知对象');
             if (result.parsed.failedSections.length) extra.push(`未通过校验 ${result.parsed.failedSections.length} 区`);
             if (result.diagnostics.length) extra.push(`${result.diagnostics.length} 条诊断`);
+            const observations = result.parsed.sections;
+            const display = { observations };
+            try {
+                const projected = reduceEmotionAndRealtime(undefined, {
+                    participants: turn.frame.roles, sections: observations, timing: turn.timing,
+                });
+                const characters = Object.entries(projected.characters).map(([characterId, { emotion, realtime }]) => ({
+                    characterId, emotion, realtime,
+                }));
+                if (characters.length) display.calculation = {
+                    baseline: 'initial',
+                    storyMinute: projected.clock.source === 'none' ? null : projected.clock.end,
+                    characters,
+                };
+                if (projected.diagnostics.length) extra.push(`${projected.diagnostics.length} 条试算诊断`);
+            } catch (error) {
+                console.error('[情绪系统 v2] 情绪和实时状态试算失败', error);
+                extra.push('情绪和实时状态试算失败');
+            }
             status.textContent = [`试跑完成，共发出 ${result.calls} 次请求`, ...extra].join(' · ');
-            output.textContent = JSON.stringify(result.parsed.sections, null, 2);
+            output.textContent = JSON.stringify(display, null, 2);
             output.hidden = false;
         } catch {
             if (!controller.signal.aborted && guard.isValid()) status.textContent = '判定试跑失败，请检查配置后重试。';

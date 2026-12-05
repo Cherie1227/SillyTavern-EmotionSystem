@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { reduceEmotionAndRealtime } from '../../src/domain/emotion-and-realtime.js';
+import { buildJudgeTurn } from '../../src/platform/judge-turn.js';
+import { runJudgement } from '../../src/judge/run.js';
+
+const characterId = 'char-one';
+const participants = [{ characterId, modules: ['emotion', 'state'] }];
+const chatRole = {
+    characterId,
+    characterName: '林澄',
+    modules: { emotion: { analyze: true }, state: { analyze: true } },
+};
+const closeEnough = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+
+test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态试算', async () => {
+    const turn = buildJudgeTurn({
+        chat: [
+            { name: '林澄', mes: '她昨天在门口冷笑过。' },
+            {
+                name: '林澄',
+                mes: '<!-- SDC-start | date=2026-12-05 | time=08:00 -->\n'
+                    + '林澄听见对方质疑她的工作，皱起了眉。她扶住桌沿，缓缓吸了一口气。'
+            },
+        ],
+        roles: [chatRole],
+    });
+    assert.equal(turn.ok, true);
+    assert.doesNotMatch(turn.frame.current[0].text, /SDC-start/u);
+    assert.match(turn.timing.absoluteText, /date=2026-12-05/u);
+    const result = await runJudgement(turn.frame, {
+        trigger: 'manual',
+        isCurrent: () => true,
+        call: async request => {
+            const [current] = JSON.parse(request.at(-1).content).current;
+            const messageRef = current.messageRef;
+            return { content: JSON.stringify({
+                emotion: { characters: [{ characterId, roots: [{
+                    rootId: 'anger',
+                    stimulus: [{ sourceId: '当前质疑', strength: 10, messageRef, quote: '皱起了眉' },
+                        { sourceId: '历史', strength: 95, messageRef, quote: '她昨天在门口冷笑过' }],
+                }] }] },
+                state: { characters: [{ characterId, pad: { a: '偏高', messageRef, quote: '皱起了眉' } }] },
+            }), finishReason: 'stop' };
+        },
+    });
+    assert.equal(result.status, 'accepted');
+    assert.equal(result.calls, 1);
+    const settled = reduceEmotionAndRealtime(undefined, {
+        participants: turn.frame.roles, sections: result.parsed.sections, timing: turn.timing,
+    });
+    const stored = settled.characters[characterId];
+    assert.equal(settled.clock.source, 'absolute');
+    assert.equal(settled.clock.kind, 'first');
+    assert.deepEqual(stored.emotion.roots.anger.sources.map(source => source.sourceId), ['当前质疑']);
+    closeEnough(stored.emotion.roots.anger.value, 14.2);
+    assert.equal(stored.realtime.pad.a, 40);
+});
+
+test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖单个维度', () => {
+    const first = reduceEmotionAndRealtime(undefined, {
+        participants,
+        timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },
+        sections: {
+            emotion: { characters: [{ characterId, roots: [{
+                rootId: 'anger', stimulus: [{ sourceId: '一', strength: 25, quote: '皱眉', evidenceId: 'event-a' }],
+            }] }] },
+            state: { characters: [{ characterId, pad: { p: '偏高', a: '偏高', quote: '皱眉', evidenceId: 'event-b' } }] },
+        },
+    });
+    const snapshot = structuredClone(first);
+    const input = {
+        participants,
+        timing: { absoluteText: '时间：2026年12月5日 09:00', elapsedText: '' },
+        sections: { state: { characters: [{ characterId, pad: {
+            p: '很高', quote: '眉开眼笑', evidenceId: 'event-c',
+        } }] } },
+    };
+    const next = reduceEmotionAndRealtime(first, input);
+    assert.equal(next.clock.delta, 60);
+    const original = first.characters[characterId];
+    const after = next.characters[characterId];
+    assert.ok(after.emotion.roots.anger.value < original.emotion.roots.anger.value);
+    assert.ok(after.realtime.pad.a > 0 && after.realtime.pad.a < 40);
+    assert.equal(after.realtime.pad.p, 80);
+    assert.deepEqual(first, snapshot);
+    assert.deepEqual(reduceEmotionAndRealtime(first, input), next);
+});
+
+test('无合法时间点沿用时钟高水位，未观测模块无初始状态，拒绝未授权角色', () => {
+    const first = reduceEmotionAndRealtime(undefined, {
+        participants,
+        timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },
+        sections: { state: { characters: [{ characterId, pad: { a: '很高', quote: '握紧桌角', evidenceId: 'first' } }] } },
+    });
+    const result = reduceEmotionAndRealtime(first, {
+        participants,
+        timing: { absoluteText: '角色说他们以后再见。', elapsedText: '角色说他们以后再见。' },
+        sections: { state: { characters: [{ characterId: 'not-selected', motion: '强烈' }] } },
+    });
+    assert.equal(result.clock.end, first.clock.end);
+    assert.equal(result.clock.source, 'none');
+    assert.deepEqual(result.characters, first.characters);
+    assert.equal(result.characters[characterId].emotion, undefined);
+});

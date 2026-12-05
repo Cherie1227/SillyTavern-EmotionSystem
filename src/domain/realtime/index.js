@@ -1,0 +1,104 @@
+import { bandOf } from '../bands/index.js';
+import { p } from '../params/index.js';
+import { atStrict, clamp, decay } from '../primitives/index.js';
+import { spanTierFor } from '../time/index.js';
+
+const PAD_FIELDS = ['p', 'a', 'd'];
+const LOAD_FIELDS = ['stress', 'fatigue'];
+
+// 《实时状态模块》§5.2. Convert canonical output labels to stored anchors.
+const padAnchors = new Map([-80, -40, 0, 40, 80].map(value => [bandOf('bipolar', value).text, value]));
+const motionAnchors = new Map([0, 5, 20, 45, 70, 90, 100].map(value => [bandOf('seven', value).text, value]));
+const padLadder = p('P-VITAL-12').map(({ max, band }) => ({ max, halfLife: atStrict(band, 0.5) }));
+
+function acceptedLoadAmount(delta) {
+    const cause = typeof delta?.cause === 'string' ? delta.cause.trim() : '';
+    if (!cause || [...cause].length > 20 || !Number.isFinite(delta.amount)) return undefined;
+    return clamp(Math.trunc(delta.amount), -100, 100);
+}
+
+function resolvedRecoveryAmount(amount) {
+    if (amount === undefined) return 0;
+    if (!Number.isFinite(amount) || amount < 0) throw new TypeError('已核实的负荷回落量必须是非负有限数');
+    return amount;
+}
+
+function agePad(value, elapsed, tier) {
+    if (tier === 'epoch') return 0;
+    if (tier === 'none' || value === 0) return value;
+    return Math.sign(value) * decay(Math.abs(value), 0, padLadder, elapsed, padLadder.length);
+}
+
+/**
+ * Apply an accepted D3 state observation to a single actor's stored state.
+ * elapsed time comes from the story clock. Recovery amounts, when supplied,
+ * are already resolved as points at a verified scene or sleep boundary.
+ */
+export function reduceRealtimeTurn(previous, {
+    observation, deltaMinutes = 0, loadEnabled = p('P-LOAD-10'), recovery,
+} = {}) {
+    const elapsed = deltaMinutes ?? 0;
+    const tier = spanTierFor(elapsed);
+    const incomingPad = PAD_FIELDS.map(field => padAnchors.get(observation?.pad?.[field]));
+    const incomingMotion = motionAnchors.get(observation?.motion);
+    const loadAmounts = LOAD_FIELDS.map(field => loadEnabled
+        ? acceptedLoadAmount(observation?.[`${field}Delta`]) : undefined);
+    if (previous == null && ![...incomingPad, incomingMotion, ...loadAmounts].some(value => value !== undefined)) {
+        return null;
+    }
+
+    const pad = Object.fromEntries(PAD_FIELDS.map((field, index) => [
+        field, incomingPad[index] ?? agePad(clamp(previous?.pad?.[field] ?? 0, -100, 100), elapsed, tier),
+    ]));
+    const motion = incomingMotion ?? clamp(previous?.motion ?? 0, 0, 100);
+    const load = Object.fromEntries(LOAD_FIELDS.map((field, index) => {
+        const oldValue = clamp(previous?.load?.[field] ?? 0, 0, 100);
+        if (!loadEnabled) return [field, oldValue];
+        const recoveryAmount = resolvedRecoveryAmount(recovery?.[field]);
+        const aged = clamp(oldValue - recoveryAmount, 0, 100);
+        return [field, clamp(aged + (loadAmounts[index] ?? 0), 0, 100)];
+    }));
+    return { pad, motion, load };
+}
+
+// 《实时状态模块》§4.3. These display parameters are independent of persisted state.
+const heartRest = 72;
+const heartRange = [42, 180];
+const motionHeartDeltas = [0, 5, 12.5, 21.5, 40, 70, 95];
+
+function calculateHeartRate(state, previousHeartRate, alpha) {
+    if (!Number.isFinite(alpha) || alpha < 0.25 || alpha > 0.45) {
+        throw new RangeError('心率平滑系数超出 P-VITAL-09 的范围');
+    }
+    const breakdown = {
+        baseline: heartRest,
+        arousal: 40 * state.pad.a / 100,
+        motion: motionHeartDeltas[bandOf('seven', state.motion).tier - 1],
+        load: 15 * state.load.stress / 100,
+    };
+    const target = Object.values(breakdown).reduce((sum, next) => sum + next, 0);
+    const previous = clamp(previousHeartRate ?? heartRest, ...heartRange);
+    return { bpm: clamp(previous + (target - previous) * alpha, ...heartRange), breakdown };
+}
+
+/**
+ * Panel-only projection. Callers supply selected calibration values and a
+ * preceding session reading; none of these display values belong in storage.
+ */
+export function deriveRealtimeReadings(state, {
+    previousHeartRate, heartRateAlpha, breathCoefficients,
+} = {}) {
+    if (state == null) return null;
+    const readings = { energy: 100 - state.load.fatigue, motion: bandOf('seven', state.motion).text };
+    if (heartRateAlpha !== undefined) {
+        readings.heartRate = calculateHeartRate(state, previousHeartRate, heartRateAlpha);
+    }
+    if (breathCoefficients !== undefined) {
+        const { base, arousal, motion } = breathCoefficients;
+        if (![base, arousal, motion].every(value => Number.isFinite(value) && value >= 0)) {
+            throw new TypeError('呼吸折算参数须为非负有限数');
+        }
+        readings.breath = base + arousal * (state.pad.a + 100) + motion * state.motion;
+    }
+    return readings;
+}
