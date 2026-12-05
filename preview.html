@@ -127,9 +127,7 @@ fetch('settings.html')
             if (el.id === 'emov2_trigger_regenerate') return;
             el.checked = true;
         });
-        document.getElementById('emov2_state_badge').textContent = '已启用';
         document.getElementById('emov2_api_badge').textContent = 'deepseek-chat @ api.deepseek.com';
-        document.getElementById('emov2_version').textContent = 'schema 10';
 
         // 模型列表：静态示例，看的是排版不是数据
         const modelIds = ['claude-3-5-haiku', 'claude-3-5-sonnet', 'deepseek-chat', 'deepseek-reasoner',

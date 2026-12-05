@@ -5,7 +5,6 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
     const status = root.querySelector('#emov2_role_status');
     const list = root.querySelector('#emov2_role_entries');
     let generation = 0;
-    let loaded = false;
 
     function el(tag, text) {
         const element = doc.createElement(tag);
@@ -26,12 +25,17 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
         preview.append(el('summary', '查看条目内容'), content);
         row.append(preview);
 
-        if (entry.imported || !entry.canImport) {
-            row.append(el('small', entry.imported ? '已收录' : '当前条目不可收录'));
+        if (!entry.canImport) {
+            row.append(el('small', '当前条目不可收录'));
             return row;
         }
-        const controls = el(entry.existingName ? 'details' : 'div');
-        if (entry.existingName) controls.append(el('summary', '手动指定另一角色'));
+        const addedNames = (entry.importedRoles ?? []).map(role => role.characterName);
+        const addedStatus = el('small');
+        row.append(addedStatus);
+        const controls = el('details');
+        const controlsTitle = el('summary', '收录角色');
+        controls.open = Boolean(entry.suggestedName && !entry.existingName && !addedNames.length);
+        controls.append(controlsTitle);
         const inputRow = el('div');
         inputRow.className = 'emov2-row';
         const label = el('label', '角色名');
@@ -39,50 +43,71 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
         input.type = 'text';
         input.maxLength = 80;
         input.className = 'text_pole';
-        input.value = entry.existingName ? '' : entry.suggestedName;
+        input.value = entry.existingName || addedNames.length ? '' : entry.suggestedName;
         label.append(input);
+        const profileLabel = el('label', '该角色的资料原文');
+        profileLabel.className = 'emov2-role-profile';
+        const excerpt = el('textarea');
+        excerpt.rows = 3;
+        excerpt.className = 'text_pole';
+        profileLabel.append(excerpt);
         const confirm = el('button', '确认收录');
         confirm.type = 'button';
         confirm.className = 'menu_button';
-        confirm.disabled = !input.value.trim();
-        input.addEventListener('input', () => { confirm.disabled = !input.value.trim(); });
+        function paintControls() {
+            const used = addedNames.length > 0;
+            addedStatus.textContent = used ? `已收录 ${addedNames.join('、')}` : '';
+            controlsTitle.textContent = used ? '收录另一角色' : '收录角色';
+            excerpt.placeholder = used ? '粘贴这个角色在本条目中的原文段落' : '单角色条目可留空使用全文，有多个角色时请粘贴对应段落';
+            confirm.disabled = !input.value.trim() || (used && !excerpt.value.trim());
+        }
+        paintControls();
+        input.addEventListener('input', paintControls);
+        excerpt.addEventListener('input', paintControls);
         confirm.addEventListener('click', async () => {
             const name = input.value.trim();
-            if (!name || refreshButton.disabled) return;
+            if (confirm.disabled || refreshButton.disabled) return;
             const visible = generation;
             input.disabled = true;
+            excerpt.disabled = true;
             confirm.disabled = true;
             refreshButton.disabled = true;
             try {
                 const added = await importer.confirm({
                     entryId: entry.entryId, book: entry.book, characterName: name,
                     expectedContent: entry.content, expectedSourceSignature: entry.sourceSignature,
+                    ...(excerpt.value.trim() ? { profileExcerpt: excerpt.value } : {}),
                 }, { knownCharacters: getKnownCharacters() });
                 if (visible !== generation) return;
-                confirm.textContent = '已收录';
-                status.textContent = `已收录 ${added.characterName}，当前为暂停判定。`;
+                addedNames.push(added.characterName);
+                input.value = '';
+                excerpt.value = '';
+                status.textContent = `已收录 ${added.characterName}，待首次判定。`;
                 onImported();
             } catch (error) {
                 if (visible !== generation) return;
                 status.textContent = `收录失败。 ${error.message}`;
-                input.disabled = false;
-                confirm.disabled = false;
             } finally {
-                if (visible === generation) refreshButton.disabled = false;
+                if (visible === generation) {
+                    input.disabled = false;
+                    excerpt.disabled = false;
+                    refreshButton.disabled = false;
+                    paintControls();
+                }
             }
         });
-        inputRow.append(label, confirm);
-        controls.append(inputRow);
+        inputRow.append(label);
+        controls.append(inputRow, profileLabel, confirm);
         row.append(controls);
         return row;
     }
 
-    function draw(entries) {
+    function draw(entries, books) {
         const named = entries.filter(entry => entry.suggestedName);
         const other = entries.filter(entry => !entry.suggestedName);
         list.replaceChildren();
         if (!entries.length) {
-            list.append(el('p', '当前聊天没有可查看的关联世界书条目。'));
+            list.append(el('p', books.length ? '已找到关联世界书，当前没有可显示条目。' : '当前聊天未找到关联世界书。'));
             return;
         }
         if (!named.length) list.append(el('p', '暂未找到明确姓名，可展开其他条目选择。'));
@@ -101,11 +126,13 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
         refreshButton.disabled = true;
         status.textContent = '正在读取关联世界书……';
         try {
-            const { entries, failedBooks } = await importer.list({ knownCharacters: getKnownCharacters() });
+            const { entries, books = [], loadedBooks = [], failedBooks } = await importer.list({ knownCharacters: getKnownCharacters() });
             if (visible !== generation) return;
-            draw(entries);
-            loaded = true;
-            status.textContent = failedBooks.length ? `读取失败的世界书：${failedBooks.join('、')}` : '';
+            draw(entries, books);
+            status.textContent = [
+                loadedBooks.length ? `已读取 ${loadedBooks.join('、')} · 共 ${entries.length} 条` : '',
+                failedBooks.length ? `读取失败的世界书：${failedBooks.join('、')}` : '',
+            ].filter(Boolean).join('。');
         } catch (error) {
             if (visible === generation) status.textContent = `读取失败。 ${error.message}`;
         } finally {
@@ -114,13 +141,12 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
     }
 
     disclosure.addEventListener('toggle', () => {
-        if (disclosure.open && !loaded && !refreshButton.disabled) void refresh();
+        if (disclosure.open && !refreshButton.disabled) void refresh();
     });
     refreshButton.addEventListener('click', () => void refresh());
     return {
         reset() {
             generation++;
-            loaded = false;
             disclosure.open = false;
             refreshButton.disabled = false;
             list.replaceChildren();

@@ -122,8 +122,8 @@ export function renderMatrix(container, cfg, handlers, { importedRoles } = {}) {
 
     for (const person of people) {
         const row = make('div', '', hasOverride(cfg, person.key) ? 'emov2-matrix-row' : 'emov2-matrix-row is-follow');
-        const name = make('span', person.paused ? `${person.name} · 暂停` : person.name, 'emov2-matrix-name');
-        name.title = person.name;
+        const name = make('span', person.paused ? `${person.name} · 待首次判定` : person.name, 'emov2-matrix-name');
+        name.title = name.textContent;
         row.append(name);
         for (const module of MODULES) {
             const box = make('input');

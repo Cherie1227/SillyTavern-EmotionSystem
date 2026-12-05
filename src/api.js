@@ -16,28 +16,43 @@ import { normalizeBase, sortModelIds } from './model-list.js';
 
 const GENERATE_PATH = '/api/backends/chat-completions/generate';
 const STATUS_PATH = '/api/backends/chat-completions/status';
-const DEFAULT_TIMEOUT_MS = 90_000;
+const PROBE_TIMEOUT_MS = 60_000;
 
 /** 错误分类，面板和日志要能区分"配置错"和"网络抖" */
 export class ApiError extends Error {
     constructor(kind, message, detail) {
         super(message);
         this.name = 'ApiError';
-        this.kind = kind; // config | auth | rate | network | server | parse | abort
+        this.kind = kind; // config | auth | rate | network | server | parse | abort | client-timeout
         this.detail = detail ?? null;
     }
 }
 
-/**
- * 把用户填的 base 规范成 chat/completions 端点。
- * 允许三种填法：.../v1、.../v1/、.../v1/chat/completions
- */
-function normalizeEndpoint(rawUrl) {
-    const url = String(rawUrl ?? '').trim();
-    if (!url) throw new ApiError('config', '未填写 API 地址');
-    const trimmed = url.replace(/\/+$/, '');
-    if (/\/chat\/completions$/.test(trimmed)) return trimmed;
-    return `${trimmed}/chat/completions`;
+function requireBase(rawUrl) {
+    const base = normalizeBase(rawUrl);
+    if (!base) throw new ApiError('config', '未填写 API 地址');
+    let url;
+    try { url = new URL(base); } catch { /* Report a configuration error below. */ }
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.search || url.hash) {
+        throw new ApiError('config', '请填写 HTTP 或 HTTPS 的 API 基础地址');
+    }
+    return base;
+}
+
+function requireKey(rawKey) {
+    const key = String(rawKey ?? '').trim();
+    if (!key) throw new ApiError('config', '未填写 API Key');
+    if (/[\r\n\u0000]/u.test(key)) throw new ApiError('config', 'API Key 含有无效字符');
+    return key;
+}
+
+function customConnection(base, key) {
+    return {
+        chat_completion_source: 'custom',
+        custom_url: base,
+        // SillyTavern appends its endpoint and merges this YAML-compatible map.
+        custom_include_headers: JSON.stringify({ Authorization: `Bearer ${key}` }),
+    };
 }
 
 function classifyHttp(status) {
@@ -48,72 +63,85 @@ function classifyHttp(status) {
     return 'server';
 }
 
-/**
- * 直连调用。返回结构化结果，绝不抛非 ApiError。
- * @returns {Promise<{content: string, usage: object|null, latencyMs: number, status: number}>}
- */
-export async function callDirect(cfg, messages, { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-    const endpoint = normalizeEndpoint(cfg.apiUrl);
-    const key = String(cfg.apiKey ?? '').trim();
-    if (!key) throw new ApiError('config', '未填写 API Key');
-    if (!cfg.model) throw new ApiError('config', '未填写模型名');
-
-    const body = {
-        chat_completion_source: 'custom',
-        custom_url: endpoint,
-        proxy_password: key,
-        model: cfg.model,
-        messages,
-        temperature: Number(cfg.temperature ?? 0.3),
-        max_tokens: Number(cfg.maxTokens ?? 1024),
-        stream: false,
-    };
-
+/** The deadline and user signal cover the response body as well as headers. */
+async function fetchText(url, init, { signal, timeoutMs, key }) {
+    if (signal?.aborted) throw new ApiError('abort', '请求已取消');
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new ApiError('config', '超时时间必须是非负整数');
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
-
     const startedAt = performance.now();
-    let response;
+    let expired = false;
+    const cancel = () => controller.abort();
+    const timer = timeoutMs ? setTimeout(() => { expired = true; cancel(); }, timeoutMs) : null;
+    signal?.addEventListener('abort', cancel, { once: true });
     try {
-        response = await fetch(GENERATE_PATH, {
-            method: 'POST',
-            headers: st.getRequestHeaders(),
-            body: JSON.stringify(body),
-            signal: controller.signal,
-        });
+        const response = await fetch(url, { ...init, signal: controller.signal });
+        const text = await response.text();
+        if (controller.signal.aborted) throw new ApiError('abort', '请求已取消');
+        return { response, text, latencyMs: Math.round(performance.now() - startedAt) };
     } catch (error) {
-        clearTimeout(timer);
-        if (error?.name === 'AbortError') throw new ApiError('abort', `请求超时（${Math.round(timeoutMs / 1000)}s）或已取消`);
-        throw new ApiError('network', `请求发不出去：${error?.message ?? error}`);
+        if (signal?.aborted) throw new ApiError('abort', '请求已取消');
+        if (expired) throw new ApiError('client-timeout', `请求超时（${timeoutMs} 毫秒）`);
+        // Fetch may reject after the upstream accepted and charged for the request.
+        throw new ApiError('network', `网络请求失败：${safeMessage(error?.message ?? error, key)}`, { replaySafe: false });
     } finally {
-        clearTimeout(timer);
+        if (timer !== null) clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
     }
+}
 
-    const latencyMs = Math.round(performance.now() - startedAt);
-    const text = await response.text();
+function safeMessage(message, key) {
+    const text = String(message ?? '');
+    if (!key) return text.slice(0, 300);
+    const encodedKey = JSON.stringify(key).slice(1, -1);
+    return text.split(encodedKey).join('[已隐藏]').split(key).join('[已隐藏]').slice(0, 300);
+}
 
+function readPayload({ response, text, latencyMs }, key) {
+    const { status, statusText } = response;
     if (!response.ok) {
         throw new ApiError(
-            classifyHttp(response.status),
-            `HTTP ${response.status}：${text.slice(0, 300) || response.statusText}`,
-            { status: response.status, latencyMs },
+            classifyHttp(status),
+            `HTTP ${status}：${safeMessage(text || statusText, key)}`,
+            { status, latencyMs },
         );
     }
-
-    let payload;
     try {
-        payload = JSON.parse(text);
+        return JSON.parse(text);
     } catch {
-        throw new ApiError('parse', `返回不是 JSON：${text.slice(0, 200)}`, { latencyMs });
+        throw new ApiError('parse', '返回不是 JSON', { status, latencyMs });
     }
+}
 
-    const content = payload?.choices?.[0]?.message?.content ?? payload?.choices?.[0]?.text ?? '';
-    if (!content.trim()) {
-        throw new ApiError('parse', '返回 200 但正文为空', { payload: payload?.error ?? null, latencyMs });
+/** Route OpenAI-compatible calls through the configured SillyTavern CUSTOM connection. */
+export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIMEOUT_MS, maxTokens } = {}) {
+    const base = requireBase(cfg.apiUrl);
+    const key = requireKey(cfg.apiKey);
+    const model = String(cfg.model ?? '').trim();
+    if (!model) throw new ApiError('config', '未填写模型名');
+    const body = {
+        ...customConnection(base, key), model, messages,
+        temperature: Number(cfg.temperature ?? 0.3),
+        max_tokens: Number(maxTokens ?? cfg.maxTokens ?? 1024),
+        stream: false,
+    };
+    const result = await fetchText(GENERATE_PATH, {
+        method: 'POST', headers: st.getRequestHeaders(), body: JSON.stringify(body),
+    }, { signal, timeoutMs, key });
+    const payload = readPayload(result, key);
+    const { response: { status }, latencyMs } = result;
+    // SillyTavern can relay provider failures as an error object with HTTP 200.
+    if (payload?.error) {
+        const kind = payload.quota_error ? 'rate' : 'server';
+        const message = safeMessage(payload.error.message, key);
+        throw new ApiError(kind, message || '酒馆转发返回错误', { status, latencyMs });
     }
-
-    return { content, usage: payload?.usage ?? null, latencyMs, status: response.status };
+    const choice = payload?.choices?.[0];
+    const rawContent = choice?.message?.content ?? choice?.text;
+    const content = typeof rawContent === 'string' ? rawContent : '';
+    const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason.trim().toLowerCase() : undefined;
+    if (finishReason === 'content_filter') throw new ApiError('server', '供应商过滤了本次输出', { status, latencyMs, finishReason });
+    if (!content.trim()) throw new ApiError('parse', '返回 200 但正文为空', { status, latencyMs, finishReason });
+    return { content, finishReason, usage: payload?.usage ?? null, latencyMs, status };
 }
 
 /**
@@ -138,34 +166,8 @@ export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2' } = {}) 
 
 /* ————————————————— 模型列表 ————————————————— */
 
-/** 一次带超时的取 JSON。失败一律转成 ApiError，调用方只管分类。 */
-async function fetchJson(url, init, timeoutMs) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
-    try {
-        response = await fetch(url, { ...init, signal: controller.signal, cache: 'no-cache' });
-    } catch (error) {
-        if (error?.name === 'AbortError') {
-            throw new ApiError('abort', `超时（${Math.round(timeoutMs / 1000)}s）`);
-        }
-        throw new ApiError('network', `请求发不出去：${error?.message ?? error}`);
-    } finally {
-        clearTimeout(timer);
-    }
-    const text = await response.text();
-    if (!response.ok) {
-        throw new ApiError(
-            classifyHttp(response.status),
-            `HTTP ${response.status}：${text.slice(0, 200) || response.statusText}`,
-            { status: response.status },
-        );
-    }
-    try {
-        return JSON.parse(text);
-    } catch {
-        throw new ApiError('parse', `返回不是 JSON：${text.slice(0, 200)}`);
-    }
+async function fetchJson(url, init, timeoutMs, key) {
+    return readPayload(await fetchText(url, { ...init, cache: 'no-cache' }, { timeoutMs, key }), key);
 }
 
 /**
@@ -177,9 +179,7 @@ function extractModelIds(payload) {
         : Array.isArray(payload?.data) ? payload.data
             : Array.isArray(payload?.models) ? payload.models
                 : null;
-    if (!rows) {
-        throw new ApiError('parse', `返回里没有模型表：${JSON.stringify(payload).slice(0, 200)}`);
-    }
+    if (!rows) throw new ApiError('parse', '返回里没有模型表');
     const ids = rows
         .map((row) => (typeof row === 'string' ? row : row?.id ?? row?.name ?? row?.model ?? ''))
         .filter((id) => typeof id === 'string' && id.trim());
@@ -192,14 +192,8 @@ async function fetchModelsViaSt(base, key, timeoutMs) {
     const payload = await fetchJson(STATUS_PATH, {
         method: 'POST',
         headers: st.getRequestHeaders(),
-        body: JSON.stringify({
-            reverse_proxy: '',
-            proxy_password: key,
-            chat_completion_source: 'custom',
-            custom_url: base,
-            custom_include_headers: '',
-        }),
-    }, timeoutMs);
+        body: JSON.stringify(customConnection(base, key)),
+    }, timeoutMs, key);
     return extractModelIds(payload);
 }
 
@@ -208,7 +202,7 @@ async function fetchModelsDirect(base, key, timeoutMs) {
     const payload = await fetchJson(`${base}/models`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${key}` },
-    }, timeoutMs);
+    }, timeoutMs, key);
     return extractModelIds(payload);
 }
 
@@ -217,14 +211,12 @@ async function fetchModelsDirect(base, key, timeoutMs) {
  * 主路径失败就换兜底，两条都失败才报错——报错里带两条路径各自的原因。
  * @returns {Promise<{ids: string[], source: 'st'|'direct', latencyMs: number, base: string}>}
  */
-export async function fetchModels(cfg, { timeoutMs = 15_000 } = {}) {
+export async function fetchModels(cfg, { timeoutMs = PROBE_TIMEOUT_MS } = {}) {
     if (cfg?.apiMode === 'quiet') {
         throw new ApiError('config', '沿用酒馆当前连接时不知道该拉哪个端点的模型，先把「判定用 API」切到自己填');
     }
-    const base = normalizeBase(cfg?.apiUrl);
-    if (!base) throw new ApiError('config', '未填写 API 地址');
-    const key = String(cfg?.apiKey ?? '').trim();
-    if (!key) throw new ApiError('config', '未填写 API Key');
+    const base = requireBase(cfg?.apiUrl);
+    const key = requireKey(cfg?.apiKey);
 
     const attempts = [
         ['st', () => fetchModelsViaSt(base, key, timeoutMs)],

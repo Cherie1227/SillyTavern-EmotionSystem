@@ -13,7 +13,7 @@ import { saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQ
 import { eventSource, event_types } from '../../../../scripts/events.js';
 
 import { bindSt } from './src/st.js';
-import { MODULE_KEY, SCHEMA_VERSION, readSettings, writeSettings, checkApiConfig } from './src/settings.js';
+import { readSettings, writeSettings, checkApiConfig } from './src/settings.js';
 import { callModel, fetchModels, ApiError } from './src/api.js';
 import { normalizeBase } from './src/model-list.js';
 import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile, findProfile } from './src/profiles.js';
@@ -21,6 +21,8 @@ import { listParticipants, renderMatrix } from './src/panel/roster.js';
 import { renderModelList, describeModelCache, fillProfileSelect } from './src/panel/pickers.js';
 import { bindInputPanel } from './src/panel/intake.js';
 import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
+import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
+import { bindJudgementPanel } from './src/panel/judgement.js';
 import { installEventHooks } from './src/platform/events.js';
 import { associatedWorldbookNames, createWorldbookRoleImporter, readWorldbookRoles } from './src/platform/role-import.js';
 
@@ -36,6 +38,7 @@ bindSt({
 
 const MODULE_DIR = new URL('.', import.meta.url);
 const LOG_LIMIT = 200;
+const readWorldbookHost = () => import('../../../../scripts/world-info.js').catch(() => null);
 
 /** 面板控件 → 设置字段。checkbox 用 checked，其余用 value。 */
 const BINDINGS = [
@@ -97,7 +100,6 @@ function paint() {
     redrawModelPicker();
     redrawProfiles();
     paintApiBadge();
-    paintStateBadge();
 }
 
 function paintApiBadge() {
@@ -106,13 +108,6 @@ function paintApiBadge() {
     const { ok, message } = checkApiConfig(cfg);
     badge.textContent = message;
     badge.className = `emov2-badge ${ok ? 'ok' : 'warn'}`;
-}
-
-function paintStateBadge() {
-    const badge = document.getElementById('emov2_state_badge');
-    if (!badge) return;
-    badge.textContent = cfg.enabled ? '已启用' : '已关闭';
-    badge.className = `emov2-badge ${cfg.enabled ? 'ok' : ''}`;
 }
 
 function persist(patch) {
@@ -147,7 +142,6 @@ function bindInputs() {
     });
 
     document.getElementById('emov2_test_api')?.addEventListener('click', () => void testApi());
-    document.getElementById('emov2_run_once')?.addEventListener('click', () => void runJudgeOnce());
 
     document.getElementById('emov2_model_search')?.addEventListener('input', (event) => {
         modelQuery = event.target.value;
@@ -310,6 +304,17 @@ function redrawMatrix() {
     }, { importedRoles: readWorldbookRoles() });
 }
 
+function listJudgementParticipants() {
+    const importedRoles = readWorldbookRoles();
+    const byRoleId = new Map(importedRoles.map(role => [role.characterId, role.profile]));
+    const cards = new Map((getContext().characters ?? []).filter(Boolean).map(card => [card.avatar, card.data ?? card]));
+    return listParticipants({ importedRoles }).map(person => {
+        const card = cards.get(person.key);
+        const materials = person.kind === 'npc' ? [byRoleId.get(person.key)] : [card?.description, card?.personality];
+        return { ...person, materials: materials.filter(value => typeof value === 'string' && value.trim()) };
+    });
+}
+
 async function testApi() {
     const badge = document.getElementById('emov2_api_badge');
     if (badge) {
@@ -321,7 +326,7 @@ async function testApi() {
         const result = await callModel(cfg, [
             { role: 'system', content: 'You are a terse test endpoint. Reply with exactly: OK' },
             { role: 'user', content: 'ping' },
-        ], { timeoutMs: 30_000 });
+        ], { timeoutMs: 60_000 });
         log('ok', `连接正常 · ${result.latencyMs}ms · 返回「${result.content.slice(0, 60)}」`);
         if (result.usage) log('info', `用量 ${JSON.stringify(result.usage)}`);
         if (badge) {
@@ -335,25 +340,6 @@ async function testApi() {
             badge.textContent = `失败·${kind}`;
             badge.className = 'emov2-badge err';
         }
-    }
-}
-
-/**
- * 跑一次判定的最小闭环。
- * 现在只验证"能拿到结构化返回"这一件事；
- * 提示词拼装与结果落盘在 L2/L6 落地后替换这里。
- */
-async function runJudgeOnce() {
-    log('info', '手动判定：本轮尚未接入状态层，只验证调用链路');
-    try {
-        const result = await callModel(cfg, [
-            { role: 'system', content: 'Reply with a compact JSON object only, no prose.' },
-            { role: 'user', content: 'Return {"ok":true,"note":"pipeline-alive"}' },
-        ], { timeoutMs: 45_000 });
-        log('ok', `链路通 · ${result.latencyMs}ms · ${result.content.slice(0, 160)}`);
-    } catch (error) {
-        const kind = error instanceof ApiError ? error.kind : 'unknown';
-        log('err', `[${kind}] ${error?.message ?? error}`);
     }
 }
 
@@ -381,15 +367,13 @@ async function mount() {
     const wrapper = document.createElement('div');
     wrapper.id = 'emov2_panel';
     wrapper.innerHTML = html;
-    host.appendChild(wrapper);
+    mountPanelSurface(wrapper, host);
+    bindPanelViews(wrapper);
 
     cfg = readSettings(extension_settings);
     writeSettings(extension_settings, {});
     cfg = readSettings(extension_settings);
     saveSettingsDebounced();
-
-    const versionEl = document.getElementById('emov2_version');
-    if (versionEl) versionEl.textContent = `schema ${SCHEMA_VERSION}`;
 
     bindInputs();
     const inputPanel = bindInputPanel(wrapper, {
@@ -397,35 +381,59 @@ async function mount() {
         getContext,
         saveRules: rules => persist({ preprocessRules: rules }),
     });
+    const judgementPanel = bindJudgementPanel(wrapper, {
+        getConfig: () => cfg,
+        getContext,
+        getParticipants: listJudgementParticipants,
+        async loadPersonaAvatar() {
+            const personas = await import('../../../../scripts/personas.js').catch(() => null);
+            return context => context.userAvatar || context.user_avatar || personas?.user_avatar || '';
+        },
+    });
     const rolePanel = bindWorldbookRolePanel(wrapper, {
         importer: createWorldbookRoleImporter({
             async getAssociatedBooks(context) {
-                const worldbook = await import('../../../../scripts/world-info.js').catch(() => null);
+                const worldbook = await readWorldbookHost();
                 return associatedWorldbookNames(context, {
-                    globalSelect: worldbook?.selected_world_info,
-                    charLore: worldbook?.world_info?.charLore,
+                    globalSelect: worldbook?.selected_world_info ?? context.worldInfoSettings?.globalSelect,
+                    charLore: worldbook?.world_info?.charLore ?? context.worldInfoSettings?.charLore,
                 });
+            },
+            async loadBook(name, context) {
+                if (typeof context.loadWorldInfo === 'function') return context.loadWorldInfo(name);
+                return (await readWorldbookHost())?.loadWorldInfo?.(name);
             },
         }),
         getKnownCharacters: () => listParticipants(),
-        onImported: redrawMatrix,
+        onImported() {
+            redrawMatrix();
+            judgementPanel.refreshRoles();
+        },
     });
     const resetChatViews = () => {
         inputPanel.clearPreview();
         rolePanel.reset();
+        judgementPanel.resetChat();
         redrawMatrix();
+    };
+    const invalidatePreviews = () => {
+        inputPanel.clearPreview();
+        judgementPanel.invalidate();
     };
     installEventHooks({
         CHAT_CHANGED: resetChatViews,
         CHAT_LOADED: resetChatViews,
         CHAT_DELETED: resetChatViews,
-        MESSAGE_EDITED: inputPanel.clearPreview,
-        MESSAGE_DELETED: inputPanel.clearPreview,
-        MESSAGE_SWIPED: inputPanel.clearPreview,
+        MESSAGE_EDITED: invalidatePreviews,
+        MESSAGE_DELETED: invalidatePreviews,
+        MESSAGE_SWIPED: invalidatePreviews,
+        MESSAGE_SWIPE_DELETED: invalidatePreviews,
+        MESSAGE_SENT: judgementPanel.invalidate,
+        MESSAGE_RECEIVED: judgementPanel.invalidate,
+        GENERATION_STARTED: judgementPanel.invalidate,
     });
     paint();
     redrawMatrix();
-    log('info', `面板已加载（${MODULE_KEY}，schema ${SCHEMA_VERSION}）`);
     const status = checkApiConfig(cfg);
     log(status.ok ? 'ok' : 'warn', `判定 API：${status.message}`);
 }

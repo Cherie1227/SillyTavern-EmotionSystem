@@ -1,0 +1,420 @@
+import { p } from '../domain/params/index.js';
+import { clamp } from '../domain/primitives/index.js';
+import { readJudgeJson } from './response-json.js';
+import {
+    directlyAttributesRelationship, exactEvidence, hasExplicitEmotionTarget,
+    indexCurrentMessages, isRecord, nonempty, relationshipCandidate, verifyLedgerValue,
+} from './response-evidence.js';
+
+export const JUDGE_MODULES = Object.freeze(['emotion', 'desire', 'state', 'relationship', 'personality']);
+
+const emotionRoots = new Set([
+    'anger', 'disgust', 'contempt', 'envy', 'sadness', 'disappointment', 'loneliness', 'resignation',
+    'fear', 'anxiety', 'joy', 'relief', 'pride', 'hope', 'attraction', 'shame', 'guilt',
+]);
+const desireCategories = new Set([
+    '亲近／融合', '情欲', '被认可', '被需要', '好奇／探知', 'giveTake', '支配／控制',
+    '占有／排他', '保护', '报复／惩罚', '自我惩罚', '逃避', '求证', '施虐／以痛为乐',
+]);
+const responses = new Set(['acted', 'restrained', 'deferred', 'none', 'opportunity', 'unmet']);
+const actionResponses = new Set(['acted', 'restrained', 'deferred']);
+const outcomes = new Set(['success', 'failure', 'partial', 'unknown']);
+const padWords = new Set(['很高', '偏高', '中等', '偏低', '很低']);
+const motionWords = new Set(['极强', '强烈', '明确', '中等', '背景', '微弱', '无']);
+const relationFields = new Set(['liking', 'trust', 'respect', 'attachment', 'tension', 'resentment']);
+const relationGrades = new Set(['light', 'meaningful', 'major', 'decisive']);
+const personalityCodes = p('P-PER-01');
+const boundedList = value => Array.isArray(value) ? value : [];
+const sign = value => value === 1 || value === -1;
+
+function collect(value, check, report) {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) {
+        report('invalid-list');
+        return [];
+    }
+    return value.map(check).filter(Boolean);
+}
+
+function strengthOf(value, report) {
+    if (!Number.isFinite(value)) {
+        report('invalid-strength');
+        return null;
+    }
+    const normalized = clamp(Math.trunc(value), 0, 100);
+    if (normalized !== value) report('normalized-strength');
+    return normalized;
+}
+
+function normalizeEmotionalSource(source, context, kind) {
+    if (!isRecord(source) || !nonempty(source.sourceId)) return context.report('invalid-emotion-source');
+    const evidence = exactEvidence(source, context);
+    const strength = strengthOf(source.strength, context.report);
+    if (!evidence || strength === null) return null;
+    const result = { sourceId: source.sourceId, strength, ...evidence };
+    if (kind === 'stimulus') {
+        const relevance = source.relevance === undefined ? p('P-EMO-06') : source.relevance;
+        if (!Number.isFinite(relevance)) return context.report('invalid-relevance');
+        result.relevance = clamp(relevance, 0, 1);
+        if (result.relevance !== relevance) context.report('normalized-relevance');
+    }
+    if (source.targetId !== undefined || source.targetEvidence !== undefined) {
+        const targetEvidence = nonempty(source.targetId) && isRecord(source.targetEvidence)
+            ? exactEvidence(source.targetEvidence, context) : null;
+        if (targetEvidence?.messageRef === evidence.messageRef
+            && hasExplicitEmotionTarget(source.targetId, targetEvidence, context)) {
+            result.targetId = source.targetId;
+            result.targetEvidence = targetEvidence;
+        } else {
+            context.report('unverified-emotion-target');
+        }
+    }
+    return result;
+}
+
+function normalizeEmotion(character, context) {
+    const roots = collect(character.roots, root => {
+        if (!emotionRoots.has(root?.rootId)) return context.report('invalid-emotion-root');
+        const stimulus = root.rootId === 'relief' ? []
+            : collect(root.stimulus, source => normalizeEmotionalSource(source, context, 'stimulus'), context.report);
+        if (root.rootId === 'relief' && boundedList(root.stimulus).length) context.report('independent-relief');
+        const repair = collect(root.repair, source => normalizeEmotionalSource(source, context, 'repair'), context.report);
+        return stimulus.length || repair.length ? { rootId: root.rootId, stimulus, repair } : null;
+    }, context.report);
+    return { roots };
+}
+
+function desireIdentity(record) {
+    if (!desireCategories.has(record.rootCategory) || !nonempty(record.target)) return null;
+    if (record.rootCategory === 'giveTake' ? !sign(record.polarity) : record.polarity !== 0) return null;
+    return { rootCategory: record.rootCategory, target: record.target, polarity: record.polarity };
+}
+
+function normalizeCandidate(record, context) {
+    if (!isRecord(record) || !emotionRoots.has(record.rootId)) return context.report('invalid-desire-candidate');
+    const identity = desireIdentity(record);
+    if (!identity) return context.report('invalid-desire-candidate');
+    const evidence = exactEvidence(record, context);
+    return evidence ? { ...identity, rootId: record.rootId, ...evidence } : null;
+}
+
+function normalizeMeasuredEvent(record, event, context) {
+    if (!isRecord(record)) return context.report('invalid-' + event);
+    if (event === 'drive-delta' && !sign(record.direction)) return context.report('invalid-drive-direction');
+    if (event === 'outcome' && !outcomes.has(record.status)) return context.report('invalid-outcome-status');
+    const strength = strengthOf(record.strength, context.report);
+    const evidence = exactEvidence(record, context);
+    if (strength === null || !evidence) return null;
+    return {
+        ...(event === 'drive-delta' ? { direction: record.direction } : { status: record.status }),
+        strength, ...evidence,
+    };
+}
+
+function normalizeReplySignal(signal, characterId, desire, context) {
+    if (signal?.kind === 'none') return { kind: 'none' };
+    if (!isRecord(signal)) return context.report('invalid-reply-signal');
+    const evidence = exactEvidence(signal, context);
+    if (!evidence) return null;
+    const message = context.current.get(evidence.messageRef);
+    if (message.isUser !== true || (nonempty(message.speakerId) && message.speakerId !== context.currentUserId)) {
+        return context.report('wrong-reply-source');
+    }
+    if (signal.kind === 'opportunityChange') {
+        if (signal.before !== 'blocked' || signal.after !== 'available'
+            || context.verifyOpportunityChange?.({ characterId, desire, signal, message }) !== true) {
+            return context.report('unverified-opportunity-change');
+        }
+        return { kind: signal.kind, before: signal.before, after: signal.after, ...evidence };
+    }
+    if (['newRoot', 'rootDelta'].includes(signal.kind) && emotionRoots.has(signal.rootId)) {
+        return { kind: signal.kind, rootId: signal.rootId, ...evidence };
+    }
+    return context.report('invalid-reply-signal');
+}
+
+function normalizeDesire(record, characterId, context) {
+    if (!isRecord(record)) return context.report('invalid-desire');
+    let identity;
+    if (Object.hasOwn(record, 'id')) {
+        const matches = context.existingDesires.filter(item => item.id === record.id && item.characterId === characterId);
+        if (matches.length !== 1 || !nonempty(record.id)) return context.report('unregistered-desire');
+        const existingCategory = matches[0].rootCategory;
+        if (record.rootCategory !== undefined && (record.rootCategory !== existingCategory
+            || !desireCategories.has(record.rootCategory))) return context.report('desire-category-mismatch');
+        identity = { id: record.id };
+        if (desireCategories.has(existingCategory)) identity.rootCategory = existingCategory;
+    } else {
+        const newIdentity = desireIdentity(record);
+        if (!newIdentity || !nonempty(record.type) || [...record.type].length > p('P-INJ-07')) {
+            return context.report('invalid-new-desire');
+        }
+        const evidence = exactEvidence(record, context);
+        if (!evidence) return null;
+        identity = { ...newIdentity, type: record.type, ...evidence };
+    }
+    const result = {
+        ...identity,
+        response: 'none',
+        readiness: 0,
+        silenceKind: 'none',
+    };
+    if (record.driveDelta !== undefined) {
+        const driveDelta = normalizeMeasuredEvent(record.driveDelta, 'drive-delta', context);
+        if (driveDelta) result.driveDelta = driveDelta;
+    }
+    if (record.outcome !== undefined) {
+        const outcome = normalizeMeasuredEvent(record.outcome, 'outcome', context);
+        if (outcome) result.outcome = outcome;
+    }
+    if (record.response !== undefined && record.response !== 'none') {
+        if (responses.has(record.response)) {
+            const evidence = exactEvidence(record.responseEvidence, context);
+            if (evidence) {
+                result.response = record.response;
+                result.responseEvidence = evidence;
+            }
+        } else context.report('invalid-desire-response');
+    }
+    if (Number.isFinite(record.readiness)) {
+        const evidence = exactEvidence(record.readinessEvidence, context);
+        if (evidence) {
+            result.readiness = clamp(record.readiness, 0, 1);
+            result.readinessEvidence = evidence;
+            if (result.readiness !== record.readiness) context.report('normalized-readiness');
+        }
+    } else if (record.readiness !== undefined) context.report('invalid-readiness');
+    if (record.replySignal !== undefined) {
+        const replySignal = normalizeReplySignal(record.replySignal, characterId, result, context);
+        if (replySignal) result.replySignal = replySignal;
+    }
+    if (!actionResponses.has(result.response) && record.silenceKind === 'restrained') {
+        const evidence = exactEvidence(record.silenceEvidence ?? record.responseEvidence, context);
+        if (evidence && context.verifyRestraint?.({
+            characterId, desire: result, evidence, message: context.current.get(evidence.messageRef),
+        }) === true) {
+            result.silenceKind = 'restrained';
+            result.silenceEvidence = evidence;
+        } else context.report('unverified-silence-restraint');
+    } else if (!actionResponses.has(result.response) && record.silenceKind === 'ignored') {
+        if (context.complete && !context.truncated && context.forcedDesires.some(item =>
+            item.characterId === characterId && nonempty(result.id) && item.id === result.id)) {
+            result.silenceKind = 'ignored';
+        } else context.report('unverified-silence-ignored');
+    } else if (record.silenceKind !== undefined && !['none', 'ignored', 'restrained'].includes(record.silenceKind)) {
+        context.report('invalid-silence-kind');
+    }
+    return result;
+}
+
+function normalizeDesires(character, context) {
+    return {
+        inferredCandidates: collect(character.inferredCandidates, record => normalizeCandidate(record, context), context.report),
+        desires: collect(character.desires, record => normalizeDesire(record, character.characterId, context), context.report),
+    };
+}
+
+function normalizeState(character, context) {
+    const result = {};
+    if (character.pad !== undefined) {
+        if (!isRecord(character.pad)) context.report('invalid-pad');
+        else {
+            const dimensions = {};
+            for (const dimension of ['p', 'a', 'd']) {
+                const word = character.pad[dimension];
+                if (padWords.has(word)) dimensions[dimension] = word;
+                else if (word !== undefined) context.report('invalid-pad-dimension');
+            }
+            if (Object.keys(dimensions).length) {
+                const evidence = exactEvidence(character.pad, context);
+                if (evidence) result.pad = { ...dimensions, ...evidence };
+            }
+        }
+    }
+    if (character.motion !== undefined) {
+        if (motionWords.has(character.motion)) {
+            const evidence = exactEvidence(character.motionEvidence, context);
+            if (evidence) Object.assign(result, { motion: character.motion, motionEvidence: evidence });
+        } else context.report('invalid-motion');
+    }
+    for (const field of ['stressDelta', 'fatigueDelta']) {
+        const delta = character[field];
+        if (delta === undefined) continue;
+        if (!isRecord(delta) || !Number.isFinite(delta.amount) || !nonempty(delta.cause)) {
+            context.report('invalid-state-delta');
+            continue;
+        }
+        const evidence = exactEvidence(delta, context);
+        if (evidence) result[field] = { amount: delta.amount, cause: delta.cause, ...evidence };
+    }
+    return result;
+}
+
+function normalizeRelationship(character, context) {
+    const { characterId, targetId } = character;
+    if (!nonempty(targetId) || targetId !== context.currentUserId || characterId === targetId) {
+        return context.report('wrong-relationship-target');
+    }
+    const effects = collect(character.effects, effect => {
+        if (!isRecord(effect) || !relationFields.has(effect.field) || !sign(effect.direction)
+            || !nonempty(effect.matter) || (effect.grade !== undefined && !relationGrades.has(effect.grade))
+            || (effect.targetId !== undefined && effect.targetId !== targetId)) {
+            return context.report('invalid-relationship-effect');
+        }
+        const strength = strengthOf(effect.strength, context.report);
+        if (strength === null) return null;
+        let evidence;
+        if (effect.messageRef !== undefined || effect.quote !== undefined) {
+            evidence = exactEvidence(effect, context);
+            if (!evidence) return null;
+        }
+        let candidate;
+        if (effect.candidateRef !== undefined) {
+            if (!nonempty(effect.candidateRef)) return context.report('unverified-relationship-candidate');
+            candidate = relationshipCandidate(effect, characterId, targetId, context);
+            if (!candidate) return context.report('unverified-relationship-candidate');
+        } else if (!evidence || !directlyAttributesRelationship(characterId, targetId, effect, evidence, context)) {
+            return context.report('unverified-relationship-attribution');
+        }
+        const result = {
+            field: effect.field, direction: effect.direction, strength, matter: effect.matter,
+            ...evidence, ...candidate,
+        };
+        if (effect.grade !== undefined) result.grade = effect.grade;
+        if (typeof context.verifyRelationshipCorroboration === 'function') {
+            const corroboration = context.verifyRelationshipCorroboration({ characterId, targetId, effect, evidence, candidate });
+            if (Array.isArray(corroboration) && corroboration.length) result.corroboration = corroboration;
+        }
+        return result;
+    }, context.report);
+    return { targetId, effects };
+}
+
+function normalizePersonality(character, context) {
+    const observations = collect(character.observations, record => {
+        if (!isRecord(record) || typeof record.code !== 'string' || !Object.hasOwn(personalityCodes, record.code)
+            || !sign(record.direction) || !nonempty(record.contextId) || record.sourceType !== 'present') {
+            return context.report('invalid-personality-observation');
+        }
+        const evidence = exactEvidence(record, context);
+        if (!evidence) return null;
+        const message = context.current.get(evidence.messageRef);
+        const result = {
+            code: record.code, direction: record.direction, contextId: record.contextId, sourceType: 'present', ...evidence,
+        };
+        const sourceTag = context.verifyPersonalitySource?.({ characterId: character.characterId, record, message });
+        if (sourceTag === 'user' || sourceTag === 'nonUser') result.sourceTag = sourceTag;
+        else if (record.sourceTag === 'user' && message.isUser === true) result.sourceTag = 'user';
+        else if (record.sourceTag !== undefined) context.report('unverified-personality-source');
+        return result;
+    }, context.report);
+    return { observations };
+}
+
+const normalizeCharacter = {
+    emotion: normalizeEmotion,
+    desire: normalizeDesires,
+    state: normalizeState,
+    relationship: normalizeRelationship,
+    personality: normalizePersonality,
+};
+
+function normalizeLedger(reading, context) {
+    if (!isRecord(reading) || !nonempty(reading.key) || !context.authorized.has(reading.characterId)) {
+        return context.report('unauthorized-ledger-reading');
+    }
+    const matches = context.ledgerEntries.filter(entry => entry.characterId === reading.characterId
+        && entry.key === reading.key && entry.enabled !== false);
+    if (matches.length !== 1) return context.report('unregistered-ledger-key');
+    const evidence = exactEvidence(reading, context);
+    if (!evidence) return null;
+    const value = verifyLedgerValue(reading, matches[0], evidence, context);
+    if (!value) return context.report('unverified-ledger-value');
+    return { characterId: reading.characterId, key: reading.key, ...value, ...evidence };
+}
+
+function normalizeSection(key, raw, context) {
+    const wrapper = key === 'external' ? 'ledgerReadings' : 'characters';
+    if (Array.isArray(raw) && raw.length === 0) return { [wrapper]: [] };
+    if (!isRecord(raw) || !Array.isArray(raw[wrapper])) return null;
+    if (key === 'external') {
+        return { ledgerReadings: raw.ledgerReadings.map(reading => normalizeLedger(reading, context)).filter(Boolean) };
+    }
+    const characters = raw.characters.map(character => {
+        if (!isRecord(character)) return context.report('invalid-character-record');
+        const { characterId } = character;
+        if (!context.authorized.get(characterId)?.has(key)) return context.report('unauthorized-character');
+        const normalized = normalizeCharacter[key](character, context);
+        return normalized ? { characterId, ...normalized } : null;
+    }).filter(Boolean);
+    return { characters };
+}
+
+/** Validate response nominations against the same immutable input used in the request. */
+export function parseJudgeResponse(content, options = {}) {
+    const finishReason = options.finishReason?.trim?.().toLowerCase();
+    const roles = boundedList(options.roles).filter(role => nonempty(role?.characterId));
+    const ledgerEntries = boundedList(options.ledgerEntries).filter(isRecord);
+    const authorized = new Map();
+    for (const { characterId, modules } of roles) {
+        const permitted = authorized.get(characterId) ?? new Set();
+        for (const key of boundedList(modules)) {
+            if (JUDGE_MODULES.includes(key)) permitted.add(key);
+        }
+        authorized.set(characterId, permitted);
+    }
+    const requested = JUDGE_MODULES.filter(key => [...authorized.values()].some(modules => modules.has(key)));
+    if (ledgerEntries.some(entry => entry.enabled !== false && authorized.has(entry.characterId) && nonempty(entry.key))) {
+        requested.push('external');
+    }
+    const truncated = finishReason === 'length';
+    const sections = {};
+    const failedSections = [];
+    const diagnostics = [];
+    const result = { ok: false, sections, failedSections, diagnostics, truncated };
+
+    if (finishReason && finishReason !== 'stop' && !truncated) {
+        diagnostics.push({ code: 'unsupported-finish-reason', finishReason });
+        failedSections.push(...requested);
+        return result;
+    }
+    const parsed = readJudgeJson(content, truncated);
+    if (!parsed) {
+        diagnostics.push({ code: truncated ? 'truncated-response' : 'invalid-response-json' });
+        failedSections.push(...requested);
+        return result;
+    }
+    if (truncated) diagnostics.push({ code: 'truncated-response', finishReason: 'length' });
+    if (parsed.changed && (parsed.complete || parsed.members.size > 0)) {
+        diagnostics.push({ code: 'response-format-violation' });
+    }
+    for (const key of parsed.members.keys()) {
+        if (key !== 'rationale' && !requested.includes(key)) diagnostics.push({ code: 'unauthorized-section', section: key });
+    }
+    const context = {
+        ...options, roles, authorized, ledgerEntries, truncated, complete: parsed.complete,
+        current: indexCurrentMessages(boundedList(options.current)),
+        existingDesires: boundedList(options.existingDesires).filter(isRecord),
+        forcedDesires: boundedList(options.forcedDesires).filter(isRecord),
+        knownTargets: boundedList(options.knownTargets).filter(isRecord),
+        relationshipCandidates: boundedList(options.relationshipCandidates).filter(isRecord),
+    };
+    for (const key of requested) {
+        const report = code => {
+            diagnostics.push({ code, section: key });
+            return null;
+        };
+        let section;
+        if (parsed.duplicateKeys.has(key)) report('duplicate-section');
+        else if (parsed.members.has(key)) {
+            section = normalizeSection(key, parsed.members.get(key), { ...context, report });
+            if (!section) report('invalid-section');
+        } else if (parsed.complete) {
+            section = key === 'external' ? { ledgerReadings: [] } : { characters: [] };
+        } else report('missing-truncated-section');
+        if (section) sections[key] = section;
+        else failedSections.push(key);
+    }
+    result.ok = Object.keys(sections).length > 0 || (parsed.complete && requested.length === 0);
+    return result;
+}

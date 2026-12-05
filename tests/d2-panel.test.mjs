@@ -102,7 +102,7 @@ test('世界书候选面板只在确认后提交用户填的姓名和看到的�
     await saving;
     assert.deepEqual(calls, [{ entryId: '夜巡档案', book: '测试书', characterName: '唐宁',
         expectedContent: '条目正文', expectedSourceSignature: 'rev1' }]);
-    assert.match(get('role_status').textContent, /暂停判定/u);
+    assert.match(get('role_status').textContent, /待首次判定/u);
 });
 
 test('角色名单仅包括登记角色和已确认收录的角色', () => {

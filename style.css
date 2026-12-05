@@ -7,6 +7,101 @@
     padding-block: 8px;
 }
 
+.emov2-dialog {
+    box-sizing: border-box;
+    width: min(760px, calc(100vw - 24px));
+    max-height: min(790px, calc(100vh - 32px));
+    max-height: min(790px, calc(100dvh - 32px));
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 12px;
+    color: var(--SmartThemeBodyColor);
+    background: var(--SmartThemeBlurTintColor, Canvas);
+    background: color-mix(in srgb, var(--SmartThemeBlurTintColor, Canvas) 94%, Canvas);
+}
+
+.emov2-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.emov2-dialog::backdrop {
+    background: rgb(0 0 0 / 52%);
+}
+
+.emov2-dialog-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+}
+
+.emov2-dialog-header h2 {
+    margin: 0;
+    font-size: 1.2em;
+}
+
+.emov2-dialog-close {
+    min-height: 36px;
+}
+
+.emov2-dialog-body {
+    min-height: 0;
+    padding: 0 16px 14px;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.emov2-dialog .inline-drawer-header {
+    display: none;
+}
+
+.emov2-dialog .inline-drawer-content {
+    display: block !important;
+}
+
+.emov2-tabs:not([hidden]) {
+    display: flex;
+    gap: 8px;
+    margin: 6px 0 12px;
+}
+
+.emov2-tabs [aria-selected="true"] {
+    border-color: var(--SmartThemeQuoteColor);
+    font-weight: 600;
+}
+
+.emov2-dialog [role="tabpanel"][hidden] {
+    display: none;
+}
+
+.emov2-wand-button {
+    box-sizing: border-box;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.emov2-preview-roster {
+    min-width: 0;
+    margin-inline: 0;
+    border: 1px solid var(--SmartThemeBorderColor);
+}
+
+.emov2-preview-roster .checkbox_label {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .emov2-row {
     display: flex;
     align-items: center;
@@ -35,7 +130,7 @@
 }
 
 /* 按钮文字在窄屏会被压成竖排 */
-.menu_button {
+.emov2-settings .menu_button {
     white-space: nowrap;
     flex: 0 0 auto;
 }
@@ -208,7 +303,7 @@
 .emov2-matrix-head,
 .emov2-matrix-row {
     display: grid;
-    grid-template-columns: minmax(4.5em, 1fr) repeat(5, 2.1em);
+    grid-template-columns: minmax(0, 1fr) repeat(6, clamp(1.45rem, 6vw, 2rem)) 1.7rem;
     align-items: center;
     gap: 2px;
     padding: 3px 0;
@@ -238,6 +333,13 @@
     margin: 0 auto;
 }
 
+.emov2-matrix-row > .menu_button {
+    min-width: 0;
+    width: 100%;
+    margin: 0;
+    padding-inline: 0;
+}
+
 .emov2-matrix-row.is-follow .emov2-matrix-name {
     opacity: 0.6;
 }
@@ -264,4 +366,16 @@
 .emov2-role-entry > small {
     display: block;
     overflow-wrap: anywhere;
+}
+
+.emov2-role-profile {
+    display: grid;
+    gap: 4px;
+    margin-block: 6px;
+}
+
+.emov2-role-profile textarea {
+    box-sizing: border-box;
+    width: 100%;
+    resize: vertical;
 }

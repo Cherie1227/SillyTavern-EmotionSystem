@@ -1,0 +1,182 @@
+import { p } from '../domain/params/index.js';
+import { MIN_JUDGE_BODY_LENGTH } from '../input/window.js';
+import { buildJudgeRequest } from './request.js';
+import { JUDGE_MODULES, parseJudgeResponse } from './response.js';
+import { readJudgeJson, stripJudgeResponseEnvelope } from './response-json.js';
+
+const SCOUT_MAX_TOKENS = 200;
+const FAILED_FINISH_REASONS = new Set(['content_filter', 'tool_calls', 'function_call']);
+const RETRYABLE_KINDS = new Set(['network', 'network-error', 'client-timeout']);
+const FAILURE_KINDS = new Set([
+    ...RETRYABLE_KINDS, 'abort', 'auth', 'rate', 'config', 'server', 'parse',
+    'cancelled', 'http-error', 'incomplete-response', 'invalid-response', 'upstream-error',
+]);
+
+function freezeFrame(value, seen = new WeakSet()) {
+    if (!value || typeof value !== 'object' || seen.has(value)) return value;
+    seen.add(value);
+    for (const child of Object.values(value)) freezeFrame(child, seen);
+    return Object.freeze(value);
+}
+
+function validCurrent(current) {
+    if (!Array.isArray(current) || !current.length) return false;
+    const refs = new Set();
+    for (const item of current) {
+        if (typeof item?.messageRef !== 'string' || !item.messageRef.trim() || refs.has(item.messageRef)
+            || typeof item.text !== 'string' || !item.text.trim()) return false;
+        refs.add(item.messageRef);
+    }
+    return true;
+}
+
+function normalizeRoles(frame) {
+    const userId = typeof frame.currentUserId === 'string' && frame.currentUserId.trim() && frame.currentUserId !== '__user__'
+        ? frame.currentUserId : null;
+    const seen = new Set();
+    const result = [];
+    for (const role of Array.isArray(frame.roles) ? frame.roles : []) {
+        if (typeof role?.characterId !== 'string' || !role.characterId.trim()
+            || seen.has(role.characterId) || !Array.isArray(role.modules)) continue;
+        seen.add(role.characterId);
+        const modules = JUDGE_MODULES.filter(module => role.modules.includes(module)
+            && (module !== 'relationship' || Boolean(userId && role.characterId !== userId && role.characterId !== '__user__')));
+        if (modules.length) result.push({ ...role, modules });
+    }
+    return result;
+}
+
+function parseScout(content, roles, diagnostics) {
+    const envelope = stripJudgeResponseEnvelope(content);
+    if (envelope.changed) diagnostics.push({ code: 'format-violation', stage: 'scout' });
+    const root = readJudgeJson(content, false);
+    const candidates = root?.members.get('candidates');
+    if (!Array.isArray(candidates) || root.members.size !== 1 || root.duplicateKeys.size) return null;
+
+    const allowed = new Map(roles.map(role => [role.characterId, role.modules]));
+    const chosen = new Map();
+    for (const candidate of candidates) {
+        if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)
+            || Object.keys(candidate).length !== 2 || !Object.hasOwn(candidate, 'characterId')
+            || !Array.isArray(candidate.modules) || !candidate.modules.length) {
+            diagnostics.push({ code: 'invalid-scout-candidate', stage: 'scout' });
+            continue;
+        }
+        const { characterId, modules } = candidate;
+        if (!allowed.has(characterId)) {
+            diagnostics.push({ code: 'unauthorized-scout-role', stage: 'scout' });
+            continue;
+        }
+        if (!chosen.has(characterId)) chosen.set(characterId, new Set());
+        for (const module of modules) {
+            if (allowed.get(characterId).includes(module)) chosen.get(characterId).add(module);
+            else diagnostics.push({ code: 'unauthorized-scout-module', stage: 'scout' });
+        }
+    }
+
+    const focus = roles.map(({ characterId, modules }) => ({
+        characterId, modules: modules.filter(module => chosen.get(characterId)?.has(module)),
+    })).filter(role => role.modules.length);
+    // An explicit empty list is a valid no-change result. Discarded garbage alone cannot assert that.
+    return candidates.length && !focus.length ? null : focus;
+}
+
+function exceptionKind(error) {
+    if (error?.name === 'AbortError') return 'abort';
+    return FAILURE_KINDS.has(error?.kind) ? error.kind : 'transport';
+}
+
+function finishReasonOf(response) {
+    return typeof response?.finishReason === 'string' ? response.finishReason.trim().toLowerCase() : undefined;
+}
+
+/**
+ * Runs one immutable evidence frame. The host checks latest-floor validity and commits accepted observations separately.
+ * call(messages, { stage, maxTokens, timeoutMs, signal }) returns { content, finishReason? }.
+ */
+export async function runJudgement(frame, {
+    call,
+    decode = parseJudgeResponse,
+    mode = p('P-CALL-02'),
+    trigger = 'automatic',
+    maxTokens = p('P-CALL-01'),
+    timeoutMs = p('P-CALL-04'),
+    signal,
+    isCurrent = () => trigger === 'automatic',
+} = {}) {
+    if (mode !== 'single' && mode !== 'two-stage') throw new RangeError('无效的判定模式');
+    if (trigger !== 'automatic' && trigger !== 'manual') throw new RangeError('无效的判定入口');
+    if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) throw new RangeError('判定输出上限必须是正整数');
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new RangeError('判定超时必须是非负整数');
+
+    let calls = 0;
+    let retried = false;
+    const diagnostics = [];
+    const result = (status, extra = {}) => ({ status, calls, diagnostics: [...diagnostics], ...extra });
+    const availability = () => signal?.aborted ? 'cancelled' : !isCurrent() ? 'stale' : null;
+    const blocked = availability();
+    if (blocked) return result(blocked);
+
+    const input = structuredClone(frame ?? {});
+    const snapshot = freezeFrame({ ...input, roles: normalizeRoles(input) });
+    if (!validCurrent(snapshot.current)) return result('skipped', { reason: 'invalid-current' });
+    const newest = snapshot.current.at(-1);
+    if (newest.isUser || snapshot.hasMinimumBody === false || [...newest.text].length < MIN_JUDGE_BODY_LENGTH) {
+        return result('skipped', { reason: 'ineligible-body' });
+    }
+    if (!snapshot.roles.length) return result('skipped', { reason: 'empty-roster' });
+    if (typeof call !== 'function') throw new TypeError('缺少判定 API');
+
+    async function send(stage, focus) {
+        const messages = buildJudgeRequest(snapshot, { stage, focus });
+        const options = Object.freeze({ stage, signal, timeoutMs, maxTokens: stage === 'scout' ? SCOUT_MAX_TOKENS : maxTokens });
+        while (true) {
+            const before = availability();
+            if (before) return { blocked: before };
+            try {
+                calls++;
+                const response = await call(messages, options);
+                return { blocked: availability(), response };
+            } catch (error) {
+                const after = availability();
+                if (after) return { blocked: after };
+                const kind = exceptionKind(error);
+                if (retried || !RETRYABLE_KINDS.has(kind) || error?.detail?.replaySafe === false) return { error: kind };
+                retried = true;
+                diagnostics.push({ code: 'network-retry', stage, kind });
+            }
+        }
+    }
+
+    let focus;
+    if (trigger === 'automatic' && mode === 'two-stage') {
+        const scout = await send('scout');
+        if (scout.blocked) return result(scout.blocked);
+        if (scout.error) return result('failed', { reason: scout.error, stage: 'scout' });
+        const scoutFinish = finishReasonOf(scout.response);
+        if (scoutFinish && scoutFinish !== 'stop') {
+            return result('failed', { reason: 'scout-incomplete', stage: 'scout' });
+        }
+        focus = parseScout(scout.response?.content, snapshot.roles, diagnostics);
+        if (!focus) return result('failed', { reason: 'invalid-scout', stage: 'scout' });
+        if (!focus.length) return result('no-change');
+    }
+
+    const detail = await send('detail', focus);
+    if (detail.blocked) return result(detail.blocked);
+    if (detail.error) return result('failed', { reason: detail.error, stage: 'detail' });
+    const content = detail.response?.content;
+    const finishReason = finishReasonOf(detail.response);
+    if (FAILED_FINISH_REASONS.has(finishReason)) return result('failed', { reason: 'detail-incomplete', stage: 'detail' });
+
+    const scoped = focus ? snapshot.roles.flatMap(role => {
+        const selected = focus.find(item => item.characterId === role.characterId);
+        return selected ? [{ ...role, modules: selected.modules }] : [];
+    }) : snapshot.roles;
+    const parsed = await decode(content, freezeFrame({ ...snapshot, roles: scoped, finishReason }));
+    const afterDecoding = availability();
+    if (afterDecoding) return result(afterDecoding);
+    diagnostics.push(...(parsed?.diagnostics ?? []));
+    return parsed?.ok ? result('accepted', { parsed })
+        : result('failed', { reason: 'invalid-detail', stage: 'detail', parsed });
+}

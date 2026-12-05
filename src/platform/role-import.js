@@ -2,19 +2,28 @@ import { prepareWorldbookRole, worldbookImportCandidates, worldbookRoleRows } fr
 import { chatMetadata, ctx, makeGuard, readRoot, ROOT_KEY } from './context.js';
 
 const ROLE_KEY = 'worldbookRoles';
+const EMBEDDED_SOURCE = 'character-card-lore';
 
-function activeCards(context) {
+function activeCardEntries(context) {
     const cards = Array.isArray(context.characters) ? context.characters : [];
     if (context.groupId != null && context.groupId !== '') {
         const group = context.groups?.find(row => String(row.id) === String(context.groupId));
         const members = new Set(group?.members ?? []);
-        return cards.filter(card => members.has(card?.avatar));
+        return [...cards.entries()].filter(([, card]) => members.has(card?.avatar));
     }
     return context.characterId != null && context.characterId !== '' && cards[context.characterId]
-        ? [cards[context.characterId]] : [];
+        ? [[context.characterId, cards[context.characterId]]] : [];
+}
+
+function activeCards(context) {
+    return activeCardEntries(context).map(([, card]) => card);
 }
 
 const strings = (values) => Array.isArray(values) ? values.map(value => typeof value === 'string' ? value.trim() : '').filter(Boolean) : [];
+
+function primaryWorldbook(card) {
+    return strings([card.data?.extensions?.world])[0];
+}
 
 export function associatedWorldbookNames(context, settings = context.worldInfoSettings ?? {}) {
     const cards = activeCards(context);
@@ -27,9 +36,39 @@ export function associatedWorldbookNames(context, settings = context.worldInfoSe
         ...cards.flatMap(card => {
             const filename = String(card.avatar ?? '').replace(/\.[^./]+$/, '');
             const otherBooks = extras.find(row => row?.name === filename)?.extraBooks;
-            return [card.data?.extensions?.world, ...strings(otherBooks)];
+            return [primaryWorldbook(card), ...strings(otherBooks)];
         }),
     ]))];
+}
+
+function embeddedBookName(card) {
+    const [name] = strings([card.data?.character_book?.name]);
+    const identity = card.name || card.data?.name || card.avatar;
+    return name ? name + '（' + identity + ' · 角色卡内嵌）' : identity + '（角色卡内嵌）';
+}
+
+function embeddedBookRows(card) {
+    const entries = card.data.character_book.entries;
+    if (!Array.isArray(entries)) throw new Error('角色卡内嵌世界书没有可读取的条目。');
+    const portable = entries.map(entry => entry && typeof entry === 'object' && {
+        ...entry, uid: entry.id, title: entry.title ?? entry.name, disable: !entry.enabled,
+    });
+    const book = embeddedBookName(card);
+    return worldbookRoleRows(card.avatar, { entries: portable }).map(entry => ({
+        ...entry,
+        book,
+        entryId: JSON.stringify([EMBEDDED_SOURCE, ...JSON.parse(entry.entryId)]),
+    }));
+}
+
+function embeddedAvatar(entryId) {
+    try {
+        const ref = JSON.parse(entryId);
+        return Array.isArray(ref) && ref.length === 3 && ref[0] === EMBEDDED_SOURCE && typeof ref[1] === 'string'
+            ? ref[1] : null;
+    } catch {
+        return null;
+    }
 }
 
 function sourceCharacters(context, knownCharacters) {
@@ -92,29 +131,99 @@ export function createWorldbookRoleImporter({
         return [...new Set([...associatedWorldbookNames(context), ...strings(extra)])];
     }
 
+    async function standaloneBookRows(name, context) {
+        const data = await loadBook(name, context);
+        const entries = worldbookRoleRows(name, data);
+        // The host returns an empty entries object even for a missing file.
+        const knownNames = context.getWorldInfoNames?.();
+        if (Object.keys(data.entries).length === 0 && Array.isArray(knownNames) && !knownNames.includes(name)) {
+            throw new Error('找不到当前关联的世界书文件。');
+        }
+        return entries;
+    }
+
+    async function fullCard(context, index, card, guard) {
+        verifyChat(guard);
+        if (card.shallow !== true || card.data?.character_book || typeof context.unshallowCharacter !== 'function') return card;
+        await context.unshallowCharacter(String(index));
+        verifyChat(guard);
+        return activeCards(ctx()).find(active => active.avatar === card.avatar);
+    }
+
     async function list({ knownCharacters = [] } = {}) {
         const guard = makeGuard();
         const context = ctx();
         const books = await bookNames(context);
         verifyChat(guard);
-        const results = await Promise.allSettled(books.map(async book => worldbookRoleRows(book, await loadBook(book, context))));
+        const results = await Promise.allSettled(books.map(book => standaloneBookRows(book, context)));
         verifyChat(guard);
         const entries = [];
+        const loadedBooks = [];
         const failedBooks = [];
         results.forEach((result, index) => {
-            if (result.status === 'fulfilled') entries.push(...result.value);
-            else failedBooks.push(books[index]);
+            if (result.status === 'fulfilled') {
+                loadedBooks.push(books[index]);
+                entries.push(...result.value);
+            } else failedBooks.push(books[index]);
         });
-        return { entries: worldbookImportCandidates(entries, sourceCharacters(ctx(), knownCharacters), readWorldbookRoles()), failedBooks };
+        const standaloneLoaded = new Set(loadedBooks);
+        const current = ctx();
+        const cardSources = activeCardEntries(current).filter(([, card]) =>
+            card.avatar && !standaloneLoaded.has(primaryWorldbook(card)));
+        const embedded = await Promise.allSettled(cardSources.map(([index, card]) => fullCard(current, index, card, guard)));
+        verifyChat(guard);
+        embedded.forEach((result, index) => {
+            if (result.status === 'rejected') {
+                failedBooks.push(embeddedBookName(cardSources[index][1]));
+                return;
+            }
+            const card = result.value;
+            if (!card?.data?.character_book || standaloneLoaded.has(primaryWorldbook(card))) return;
+            const book = embeddedBookName(card);
+            books.push(book);
+            try {
+                entries.push(...embeddedBookRows(card));
+                loadedBooks.push(book);
+            } catch {
+                failedBooks.push(book);
+            }
+        });
+        return {
+            entries: worldbookImportCandidates(entries, sourceCharacters(ctx(), knownCharacters), readWorldbookRoles()),
+            books, loadedBooks, failedBooks,
+        };
+    }
+
+    async function loadConfirmedRows(book, entryId, context, guard) {
+        const avatar = embeddedAvatar(entryId);
+        if (!avatar) {
+            if (!(await bookNames(context)).includes(book)) throw new Error('这本世界书已不关联当前聊天。');
+            verifyChat(guard);
+            return standaloneBookRows(book, context);
+        }
+        const source = activeCardEntries(context).find(([, card]) => card.avatar === avatar);
+        const card = source && await fullCard(context, ...source, guard);
+        if (!card?.data?.character_book || embeddedBookName(card) !== book) {
+            throw new Error('这本世界书已不关联当前聊天。');
+        }
+        const primary = primaryWorldbook(card);
+        if (primary) {
+            const available = await standaloneBookRows(primary, ctx()).then(() => true, () => false);
+            verifyChat(guard);
+            if (available) throw new Error('这本内嵌世界书已不关联当前聊天，请刷新后使用已绑定的世界书。');
+        }
+        const latest = activeCards(ctx()).find(active => active.avatar === avatar);
+        if (!latest?.data?.character_book || embeddedBookName(latest) !== book || primaryWorldbook(latest) !== primary) {
+            throw new Error('这本世界书已不关联当前聊天。');
+        }
+        return embeddedBookRows(latest);
     }
 
     async function saveConfirmed(request, knownCharacters, guard) {
         verifyChat(guard);
         const context = ctx();
-        const { book, entryId, characterName, expectedContent, expectedSourceSignature } = request;
-        if (!(await bookNames(context)).includes(book)) throw new Error('这本世界书已不关联当前聊天。');
-        verifyChat(guard);
-        const entries = worldbookRoleRows(book, await loadBook(book, context));
+        const { book, entryId, characterName, expectedContent, expectedSourceSignature, profileExcerpt } = request;
+        const entries = await loadConfirmedRows(book, entryId, context, guard);
         verifyChat(guard);
         const matches = entries.filter(entry => entry.entryId === entryId);
         const entry = matches[0];
@@ -130,7 +239,9 @@ export function createWorldbookRoleImporter({
             throw new Error('当前聊天的情绪系统存档格式异常。');
         }
         const current = ctx();
-        const role = prepareWorldbookRole(entry, characterName, sourceCharacters(current, knownCharacters), readWorldbookRoles());
+        const role = prepareWorldbookRole(
+            entry, characterName, sourceCharacters(current, knownCharacters), readWorldbookRoles(), { profileExcerpt },
+        );
         const root = readRoot({ create: true });
         const previous = root[ROLE_KEY];
         const updated = [...(Array.isArray(previous) ? previous : []), role];
@@ -150,7 +261,8 @@ export function createWorldbookRoleImporter({
 
     function confirm(request, { knownCharacters = [] } = {}) {
         const guard = makeGuard();
-        const result = pending.then(() => saveConfirmed(request, knownCharacters, guard));
+        const confirmedRequest = { ...request };
+        const result = pending.then(() => saveConfirmed(confirmedRequest, knownCharacters, guard));
         pending = result.catch(() => {});
         return result;
     }

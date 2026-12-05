@@ -16,8 +16,11 @@ const ROOT = path.dirname(fileURLToPath(new URL('../index.js', import.meta.url))
 /** 不由 settings.html 提供的 id：一个是酒馆的宿主容器，一个是我们运行时自己建的 */
 const RUNTIME_IDS = new Set([
     'emov2_panel',
+    'emov2_enabled',
     'extensions_settings2',
     'extensions_settings',
+    'extensionsMenu',
+    'extensionsMenuButton',
 ]);
 
 async function read(rel) {
@@ -62,18 +65,21 @@ function collectDeclaredIds(html) {
     return declared;
 }
 
-const [entry, roster, pickers, intake, worldbook, html] = await Promise.all([
+const [entry, roster, pickers, intake, worldbook, judgement, surface, html] = await Promise.all([
     read('index.js'),
     read('src/panel/roster.js'),
     read('src/panel/pickers.js'),
     read('src/panel/intake.js'),
     read('src/panel/worldbook-roles.js'),
+    read('src/panel/judgement.js'),
+    read('src/panel/surface.js'),
     read('settings.html'),
 ]);
 
 const used = collectUsedIds([
     ['index.js', entry], ['src/panel/roster.js', roster], ['src/panel/pickers.js', pickers],
     ['src/panel/intake.js', intake], ['src/panel/worldbook-roles.js', worldbook],
+    ['src/panel/judgement.js', judgement], ['src/panel/surface.js', surface],
 ]);
 const declared = collectDeclaredIds(html);
 

@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     apiKey: '',
     model: '',
     temperature: 0.3,
-    maxTokens: 1024,
+    maxTokens: p('P-CALL-01'),
 
     // ——— 判定调度 ———
     judgeEnabled: true,
@@ -90,7 +90,7 @@ export function withDefaults(raw) {
     base.emotionTopN = clampInt(base.emotionTopN, 1, 3, 4);
     base.desireTopN = clampInt(base.desireTopN, 1, 3, 2);
     base.temperature = clampNum(base.temperature, 0, 2, 0.3);
-    base.maxTokens = clampInt(base.maxTokens, 64, 32768, 1024);
+    base.maxTokens = clampInt(base.maxTokens, 64, 32768, DEFAULT_SETTINGS.maxTokens);
     base.preprocessRules = normalizePreprocessRules(base.preprocessRules);
     return base;
 }
@@ -132,5 +132,11 @@ export function checkApiConfig(cfg) {
     if (!String(cfg.apiKey ?? '').trim()) missing.push('API Key');
     if (!String(cfg.model ?? '').trim()) missing.push('模型名');
     if (missing.length) return { ok: false, message: `还缺：${missing.join('、')}` };
-    return { ok: true, message: `${cfg.model} @ ${new URL(cfg.apiUrl).host}` };
+    try {
+        const endpoint = new URL(cfg.apiUrl);
+        if (!['https:', 'http:'].includes(endpoint.protocol)) return { ok: false, message: 'API 地址须用 HTTP 或 HTTPS' };
+        return { ok: true, message: `${cfg.model} @ ${endpoint.host}` };
+    } catch {
+        return { ok: false, message: 'API 地址格式无效' };
+    }
 }

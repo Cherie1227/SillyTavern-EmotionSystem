@@ -47,12 +47,13 @@ function setup({ entries = [], saveMetadata, loadBook, getAssociatedBooks } = {}
     };
 }
 
-const confirmed = (entry, characterName = entry.suggestedName) => ({
+const confirmed = (entry, characterName = entry.suggestedName, profileExcerpt) => ({
     book: entry.book,
     entryId: entry.entryId,
     characterName,
     expectedContent: entry.content,
     expectedSourceSignature: entry.sourceSignature,
+    profileExcerpt,
 });
 
 test('关联世界书覆盖聊天、角色卡、全局、人设和群组卡片，不扫描未绑定名称', () => {
@@ -75,6 +76,99 @@ test('关联世界书覆盖聊天、角色卡、全局、人设和群组卡片�
     };
     assert.deepEqual(associatedWorldbookNames(context, settings),
         ['聊天书', '全局书', '另一全局', '人设书', '角色甲', '甲补充', '角色乙']);
+});
+
+test('从当前 SillyTavern 角色主绑定和附加绑定列出条目，与条目标题是否写人名无关', async () => {
+    const fixture = setup({
+        getAssociatedBooks: context => associatedWorldbookNames(context, {
+            charLore: [{ name: 'lin', extraBooks: ['附加书'] }],
+        }),
+    });
+    delete fixture.current.chatMetadata.world_info;
+    fixture.current.characterId = '0';
+    fixture.current.characters[0].data.extensions = { world: '主世界书' };
+    fixture.current.getWorldInfoNames = () => ['主世界书', '附加书', '未关联书'];
+    fixture.books.set('主世界书', { entries: { 7: loreEntry(7, '第七场', '姓名：周远') } });
+    fixture.books.set('附加书', { entries: { 7: loreEntry(7, '补充背景', '每天深夜回城。') } });
+    fixture.books.set('未关联书', { entries: { 7: loreEntry(7, '无关人物', '姓名：李方') } });
+
+    const { entries, books, loadedBooks, failedBooks } = await fixture.importer.list();
+    assert.deepEqual(entries.map(({ book, title, suggestedName }) => [book, title, suggestedName]), [
+        ['主世界书', '第七场', '周远'], ['附加书', '补充背景', ''],
+    ]);
+    assert.deepEqual(books, ['主世界书', '附加书']);
+    assert.deepEqual(loadedBooks, books);
+    assert.deepEqual(failedBooks, []);
+    assert.equal(fixture.saves(), 0);
+});
+
+test('主世界书文件不存在时回读角色卡内嵌书，并保留读取失败的文件名', async () => {
+    const fixture = setup();
+    delete fixture.current.chatMetadata.world_info;
+    fixture.current.characters[0].data.extensions = { world: '没有导入的世界书' };
+    fixture.current.characters[0].data.character_book = {
+        name: '卡面设定',
+        entries: [
+            { keys: ['夜班'], enabled: true, comment: '第七场', content: '姓名：周远' },
+            { id: 4, keys: [], enabled: false, comment: '禁用项', content: '姓名：程远' },
+        ],
+    };
+    // SillyTavern reports HTTP success with an empty placeholder for a missing file.
+    fixture.current.getWorldInfoNames = () => [];
+    fixture.books.set('没有导入的世界书', { entries: {} });
+
+    const { entries, books, loadedBooks, failedBooks } = await fixture.importer.list();
+    assert.deepEqual(entries.map(({ title, suggestedName, canImport }) => [title, suggestedName, canImport]), [
+        ['第七场', '周远', true], ['禁用项', '程远', false],
+    ]);
+    assert.deepEqual(books, ['没有导入的世界书', entries[0].book]);
+    assert.deepEqual(loadedBooks, [entries[0].book]);
+    assert.deepEqual(failedBooks, ['没有导入的世界书']);
+    const embedded = fixture.current.characters[0].data.character_book;
+    assert.equal(Object.hasOwn(embedded.entries[0], 'id'), false);
+    assert.equal(fixture.saves(), 0);
+    const role = await fixture.importer.confirm(confirmed(entries[0]));
+    assert.equal(role.sourceEntryId, entries[0].entryId);
+    assert.equal(role.profile, '姓名：周远');
+    assert.equal(Object.hasOwn(embedded.entries[0], 'id'), false);
+
+    fixture.current.getWorldInfoNames = () => ['没有导入的世界书'];
+    const updated = await fixture.importer.list();
+    assert.deepEqual(updated.entries, []);
+    assert.deepEqual(updated.loadedBooks, ['没有导入的世界书']);
+    await assert.rejects(fixture.importer.confirm(confirmed(entries[0])), /不关联/);
+});
+
+test('未绑定独立世界书的群组简略卡片只加载当前成员，内嵌条目不因同名合并', async () => {
+    const fixture = setup();
+    const sharedBook = name => ({
+        name: '世界书',
+        entries: [{ id: 0, keys: [], enabled: true, content: '姓名：' + name }],
+    });
+    const { current } = fixture;
+    current.chatMetadata = {};
+    current.characterId = undefined;
+    current.groupId = 'group-1';
+    current.groups = [{ id: 'group-1', members: ['a.png', 'b.png'] }];
+    current.characters = [
+        { avatar: 'a.png', name: '聊天角色', shallow: true, data: { extensions: { world: '' } } },
+        { avatar: 'b.png', name: '聊天角色', data: { character_book: sharedBook('江遥') } },
+        { avatar: 'c.png', name: '未加入角色', shallow: true, data: { extensions: { world: '' } } },
+    ];
+    const hydrated = [];
+    current.unshallowCharacter = async index => {
+        hydrated.push(String(index));
+        assert.equal(String(index), '0');
+        current.characters[index] = { ...current.characters[index], shallow: false,
+            data: { character_book: sharedBook('苏星') } };
+    };
+
+    const { entries, failedBooks } = await fixture.importer.list();
+    assert.deepEqual(hydrated, ['0']);
+    assert.deepEqual(failedBooks, []);
+    assert.deepEqual(entries.map(({ suggestedName }) => suggestedName), ['苏星', '江遥']);
+    assert.notEqual(entries[0].entryId, entries[1].entryId);
+    assert.equal((await fixture.importer.confirm(confirmed(entries[1]))).characterName, '江遥');
 });
 
 test('确认前只读。明确姓名和已知别名作建议，到处出现的人名与正则词不视为身份', async () => {
@@ -106,14 +200,15 @@ test('书籍读取失败单独反馈，其余条目仍可预览', async () => {
     assert.equal(fixture.saves(), 0);
 });
 
-test('手填名字后才保存且默认暂停，已确认的同一条目不能另名重复收录', async () => {
-    const fixture = setup({ entries: [loreEntry(0, '未明确姓名的条目', '她曾是一名勘察员')] });
+test('旧版整条收录继续保留，复用条目时必须提供独立摘录', async () => {
+    const fullBody = '她曾是一名勘察员。\n阿城负责城建档案。';
+    const fixture = setup({ entries: [loreEntry(0, '未明确姓名的条目', fullBody)] });
     fixture.current.chatMetadata[ROOT_KEY] = { inputFrame: { id: 1 } };
     const [row] = (await fixture.importer.list()).entries;
     await assert.rejects(fixture.importer.confirm(confirmed(row)), /填写/);
     const role = await fixture.importer.confirm(confirmed(row, '  夏桥  '));
     assert.equal(role.characterId, 'npc:夏桥');
-    assert.equal(role.profile, '她曾是一名勘察员');
+    assert.equal(role.profile, fullBody);
     assert.equal(role.trackingEnabled, false);
     assert.ok(Object.values(role.modules).every(module => module.analyze === false && module.inject === false));
     assert.deepEqual(fixture.current.chatMetadata[ROOT_KEY], { inputFrame: { id: 1 }, worldbookRoles: [role] });
@@ -123,8 +218,62 @@ test('手填名字后才保存且默认暂停，已确认的同一条目不能�
     roles[0].modules.emotion.inject = true;
     assert.equal(readWorldbookRoles()[0].modules.emotion.inject, false, '对读取副本的改动不能泄漏至存档');
     assert.equal((await fixture.importer.list()).entries[0].imported, true);
-    await assert.rejects(fixture.importer.confirm(confirmed(row, '别名收录')), /已收录/);
+    await assert.rejects(fixture.importer.confirm(confirmed(row, '别名收录')), /选取.*原文/);
     assert.equal(fixture.saves(), 1);
+    const priorRole = readWorldbookRoles()[0];
+    const appended = await fixture.importer.confirm(confirmed(row, '阿城', '阿城负责城建档案。'));
+    assert.deepEqual(readWorldbookRoles(), [priorRole, appended]);
+    assert.equal(readWorldbookRoles()[0].profile, fullBody);
+    assert.equal(fixture.saves(), 2);
+});
+
+test('同一条目可为不同角色逐个确认，依序保存各自的摘录', async () => {
+    const firstExcerpt = '姓名：夏桥\n她曾是一名勘察员。';
+    const secondExcerpt = '姓名：孙襄\n他在图书馆工作。';
+    const fullBody = firstExcerpt + '\n\n' + secondExcerpt;
+    const fixture = setup({ entries: [loreEntry(1, '同行者', fullBody)] });
+    const [row] = (await fixture.importer.list()).entries;
+    const first = confirmed(row, '夏桥', firstExcerpt);
+    const second = confirmed(row, '孙襄', secondExcerpt);
+    const firstSave = fixture.importer.confirm(first);
+    const secondSave = fixture.importer.confirm(second);
+    // UI controls can change while the first save finishes; a queued confirmed
+    // role must use the name and excerpt captured at its own confirmation.
+    second.characterName = '第三人';
+    second.profileExcerpt = firstExcerpt;
+    const roles = await Promise.all([firstSave, secondSave]);
+
+    assert.deepEqual(roles.map(role => [role.characterName, role.profile, role.sourceEntryId]), [
+        ['夏桥', firstExcerpt, row.entryId], ['孙襄', secondExcerpt, row.entryId],
+    ]);
+    assert.deepEqual(readWorldbookRoles(), roles);
+    assert.equal(fixture.books.get('人物书').entries[1].content, fullBody);
+    assert.equal(fixture.saves(), 2);
+});
+
+test('已收录的名称、别名和相同摘录不能再次收录，新增摘录必须逐字连续', async () => {
+    const fixture = setup({ entries: [loreEntry(1, '同行者', '夏桥在测绘。 \n孙襄在打理图书馆。')] });
+    const [row] = (await fixture.importer.list()).entries;
+    await fixture.importer.confirm(confirmed(row, '夏桥', '夏桥在测绘。'));
+    for (const excerpt of [undefined, '', ' \n ']) {
+        await assert.rejects(fixture.importer.confirm(confirmed(row, '孙襄', excerpt)), /选取.*原文/);
+    }
+    for (const excerpt of ['孙襄在测绘。', '孙襄在工作。', 12]) {
+        await assert.rejects(fixture.importer.confirm(confirmed(row, '孙襄', excerpt)), /连续原文/);
+    }
+    await assert.rejects(fixture.importer.confirm(confirmed(row, '孙襄', '夏桥在测绘。')), /已被.*收录/);
+    await assert.rejects(fixture.importer.confirm(confirmed(row, '孙襄', '夏桥在测绘。 ')), /已被.*收录/);
+    await assert.rejects(fixture.importer.confirm(confirmed(row, ' 夏桥 ', '孙襄在打理图书馆。')), /已有同名/);
+    await assert.rejects(fixture.importer.confirm(confirmed(row, '阿澄', '孙襄在打理图书馆。')), /已有同名/);
+    assert.equal(fixture.saves(), 1);
+
+    // A changed entry needs fresh user confirmation even if the selected text survived.
+    fixture.books.get('人物书').entries[1].content += '新补充的故事。';
+    await assert.rejects(fixture.importer.confirm(confirmed(row, '孙襄', '孙襄在打理图书馆。')), /有改动/);
+    const [updatedRow] = (await fixture.importer.list()).entries;
+    const role = await fixture.importer.confirm(confirmed(updatedRow, '孙襄', '孙襄在打理图书馆。'));
+    assert.equal(role.profile, '孙襄在打理图书馆。');
+    assert.equal(fixture.saves(), 2);
 });
 
 test('禁用和记忆条目仍显示但不能导入，卡片和用户同名不会被重复创建', async () => {

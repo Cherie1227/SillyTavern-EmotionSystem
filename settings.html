@@ -5,21 +5,46 @@
             <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
-
+            <div id="emov2_tabs" class="emov2-tabs" role="tablist" aria-label="看板页面" hidden>
+                <button type="button" class="menu_button" id="emov2_tab_roles" role="tab" aria-controls="emov2_view_roles">角色与判定</button>
+                <button type="button" class="menu_button" id="emov2_tab_settings" role="tab" aria-controls="emov2_view_settings">设置</button>
+            </div>
+            <section id="emov2_view_roles" role="tabpanel" aria-labelledby="emov2_tab_roles">
             <div class="emov2-row">
-                <label class="checkbox_label" for="emov2_enabled">
-                    <input type="checkbox" id="emov2_enabled">
-                    <span>启用</span>
-                </label>
-                <span class="emov2-badge" id="emov2_state_badge">未初始化</span>
-                <span class="emov2-count" id="emov2_version"></span>
+                <strong>模块注入</strong>
+                <span class="emov2-count" id="emov2_matrix_count"></span>
+            </div>
+            <div class="emov2-matrix" id="emov2_matrix"></div>
+            <div class="emov2-matrix-foot">
+                <div class="menu_button" id="emov2_matrix_reset">全部跟随全局</div>
+                <div class="menu_button" id="emov2_matrix_refresh">刷新角色</div>
             </div>
 
-            <div class="emov2-sep"></div>
+            <details id="emov2_role_import">
+                <summary>收录世界书人物</summary>
+                <button type="button" class="menu_button" id="emov2_role_import_refresh">刷新关联世界书</button>
+                <p id="emov2_role_status" class="emov2-hint" role="status"></p>
+                <div id="emov2_role_entries"></div>
+            </details>
 
-            <!-- ——— 方案 ——— -->
+            <div class="emov2-sep"></div>
+            <details id="emov2_judge_preview">
+                <summary>最新一楼判定试跑</summary>
+                <p class="emov2-hint">使用独立 API 试跑最新一楼，结果仅供查看。</p>
+                <fieldset class="emov2-preview-roster">
+                    <legend>本次角色</legend>
+                    <div id="emov2_judge_roles" class="emov2-row"></div>
+                </fieldset>
+                <div class="emov2-actions">
+                    <button type="button" class="menu_button" id="emov2_run_once">判定最新一楼</button>
+                    <button type="button" class="menu_button" id="emov2_judge_cancel" disabled>取消</button>
+                </div>
+                <p id="emov2_judge_result" class="emov2-hint" role="status"></p>
+                <pre id="emov2_judge_observations" class="emov2-readable-preview" hidden></pre>
+            </details>
+            </section>
+            <section id="emov2_view_settings" role="tabpanel" aria-labelledby="emov2_tab_settings">
             <div class="emov2-subhead">方案</div>
-            <p class="emov2-hint">两套互相独立：换模型方案不会动注入设定，换设定方案不会动 API。切方案只改下面填的东西，不影响存档。</p>
 
             <div class="emov2-row">
                 <label for="emov2_model_profile">模型方案</label>
@@ -43,15 +68,13 @@
 
             <div class="emov2-sep"></div>
 
-            <!-- ——— 判定 API ——— -->
             <div class="emov2-row">
-                <label for="emov2_api_mode">判定用 API</label>
+                <label for="emov2_api_mode">API 连接</label>
                 <select id="emov2_api_mode">
-                    <option value="direct">面板自配（独立于酒馆连接）</option>
-                    <option value="quiet">沿用酒馆当前连接</option>
+                    <option value="direct">独立 API</option>
+                    <option value="quiet">酒馆当前连接（仅测试）</option>
                 </select>
             </div>
-            <p class="emov2-hint">判定请求和角色回复是两件事。这里配一套便宜的模型专门跑判定，不影响角色用哪个模型。选「沿用酒馆当前连接」则零配置。</p>
 
             <div id="emov2_direct_fields">
                 <div class="emov2-row">
@@ -83,7 +106,6 @@
                     <label for="emov2_max_tokens">输出上限</label>
                     <input type="number" id="emov2_max_tokens" class="text_pole" min="64" max="32768" step="64">
                 </div>
-                <p class="emov2-hint">输出上限按词元算，不是字符。判定返回的是固定结构的短 JSON，1024 够用；如果日志里出现「截断」，先加这个数再看。</p>
             </div>
 
             <div class="emov2-actions">
@@ -96,7 +118,6 @@
 
             <div class="emov2-sep"></div>
 
-            <!-- ——— 判定调度 ——— -->
             <div class="emov2-row">
                 <label class="checkbox_label" for="emov2_judge_enabled">
                     <input type="checkbox" id="emov2_judge_enabled">
@@ -114,7 +135,6 @@
                 <label for="emov2_context_window">读取楼数</label>
                 <input type="number" id="emov2_context_window" class="text_pole" min="4" max="40" step="1">
             </div>
-            <p class="emov2-hint">读取楼数按目标之前的楼位计算。隐藏和过滤后为空的楼直接跳过，语境只供理解指代。角色数上限用于后续判定，超额名单按在场和关系优先级筛选。</p>
 
             <details>
                 <summary>正文预处理与试读</summary>
@@ -133,9 +153,8 @@
                 <pre id="emov2_input_body" class="emov2-readable-preview" hidden></pre>
             </details>
 
-            <div class="emov2-sep"></div>
+<div class="emov2-sep"></div>
 
-            <!-- ——— 注入 ——— -->
             <div class="emov2-row">
                 <label class="checkbox_label" for="emov2_inject_enabled">
                     <input type="checkbox" id="emov2_inject_enabled">
@@ -144,7 +163,6 @@
                 <label for="emov2_depth">注入深度</label>
                 <input type="number" id="emov2_depth" class="text_pole" min="0" max="12" step="1">
             </div>
-            <p class="emov2-hint">注入深度是「倒数第几条」，不是楼层号——每轮自动跟着对话往前滚动。填 2 表示插在倒数第 2 条之前。填 0 时，如果最后一条是助手消息（重新生成场景），内容会落到生成点之后而不生效。</p>
 
             <div class="emov2-row">
                 <label>注入哪几个模块</label>
@@ -173,7 +191,6 @@
                     <span>作者玩法</span>
                 </label>
             </div>
-            <p class="emov2-hint">这里只控制「写不写进提示词」，不影响数值计算——关掉某个模块，角色照样在后台产生对应状态，只是模型看不见。<br>「作者玩法」默认不勾，因为它是可选分区：勾上只是给总闸通电，具体哪个玩法要不要注入，还由那张卡自己的账本开关决定（两层都开才注入）。</p>
 
             <div class="emov2-row">
                 <label for="emov2_emotion_topn">情绪显示条数</label>
@@ -181,42 +198,18 @@
                 <label for="emov2_desire_topn">欲望显示条数</label>
                 <input type="number" id="emov2_desire_topn" class="text_pole" min="1" max="3" step="1">
             </div>
-            <p class="emov2-hint">改这个数不会让角色少产生情绪——每轮的情绪是全量算完的，这里只决定给模型看几条最强的。两个数各自独立计数。</p>
 
             <div class="emov2-sep"></div>
 
-            <!-- ——— 按角色覆盖 ——— -->
-            <div class="emov2-row">
-                <label>按角色覆盖</label>
-                <span class="emov2-count" id="emov2_matrix_count"></span>
-            </div>
-            <p class="emov2-hint">上面那一排是「全局默认」。这里可以给单个角色单独关掉某个模块——比如旁白 NPC 不需要注入人格，或者某个角色卡自带了情绪描写，不想被注入抢戏。不动的格子就跟随全局。</p>
-            <div class="emov2-matrix" id="emov2_matrix"></div>
-            <div class="emov2-matrix-foot">
-                <div class="menu_button" id="emov2_matrix_reset">全部跟随全局</div>
-                <div class="menu_button" id="emov2_matrix_refresh">刷新角色</div>
-            </div>
-
-            <details id="emov2_role_import">
-                <summary>收录世界书人物</summary>
-                <p class="emov2-hint">优先显示有明确姓名线索的条目。其余条目可以展开并手填角色名，确认后仅保存到当前聊天。</p>
-                <button type="button" class="menu_button" id="emov2_role_import_refresh">重新读取关联世界书</button>
-                <p id="emov2_role_status" class="emov2-hint" role="status"></p>
-                <div id="emov2_role_entries"></div>
-            </details>
-
-            <div class="emov2-sep"></div>
-
-            <!-- ——— 调试 ——— -->
             <div class="emov2-row">
                 <label class="checkbox_label" for="emov2_debug_log">
                     <input type="checkbox" id="emov2_debug_log">
                     <span>记录日志</span>
                 </label>
                 <div class="menu_button" id="emov2_clear_log">清空</div>
-                <div class="menu_button" id="emov2_run_once">检查判定通路</div>
             </div>
             <div class="emov2-log" id="emov2_log"></div>
+            </section>
         </div>
     </div>
 </div>
