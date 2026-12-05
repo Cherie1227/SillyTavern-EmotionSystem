@@ -12,6 +12,7 @@
  */
 
 import { st } from '../st.js';
+import { invalidateAnalysis } from './context.js';
 
 /** 哪些事件意味着"当前分析作废" */
 const INVALIDATING = [
@@ -39,8 +40,8 @@ export function installEventHooks(handlers = {}) {
     for (const [name, callback] of Object.entries(handlers)) {
         const eventName = st.eventTypes?.[name] ?? name;
         const wrapped = (...args) => {
-            if (INVALIDATING.includes(name)) invalidateAnalysis();
             try {
+                if (INVALIDATING.includes(name)) invalidateAnalysis();
                 callback(...args);
             } catch (error) {
                 console.error(`[情绪系统 v2] 事件 ${name} 处理失败`, error);

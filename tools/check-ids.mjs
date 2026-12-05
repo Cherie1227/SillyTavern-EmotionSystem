@@ -41,6 +41,9 @@ function collectUsedIds(sources) {
         for (const match of text.matchAll(/getElementById\(\s*['"`]([\w-]+)['"`]\s*\)/g)) {
             add(match[1], file);
         }
+        for (const match of text.matchAll(/querySelector\(\s*['"`]#([\w-]+)['"`]\s*\)/g)) {
+            add(match[1], file);
+        }
         // 只认带 emov2_ 前缀的字面量，避免把普通字符串当 id
         for (const match of text.matchAll(/['"`](emov2_[\w-]+)['"`]/g)) {
             add(match[1], file);
@@ -59,14 +62,19 @@ function collectDeclaredIds(html) {
     return declared;
 }
 
-const [entry, roster, pickers, html] = await Promise.all([
+const [entry, roster, pickers, intake, worldbook, html] = await Promise.all([
     read('index.js'),
     read('src/panel/roster.js'),
     read('src/panel/pickers.js'),
+    read('src/panel/intake.js'),
+    read('src/panel/worldbook-roles.js'),
     read('settings.html'),
 ]);
 
-const used = collectUsedIds([['index.js', entry], ['src/panel/roster.js', roster], ['src/panel/pickers.js', pickers]]);
+const used = collectUsedIds([
+    ['index.js', entry], ['src/panel/roster.js', roster], ['src/panel/pickers.js', pickers],
+    ['src/panel/intake.js', intake], ['src/panel/worldbook-roles.js', worldbook],
+]);
 const declared = collectDeclaredIds(html);
 
 const missing = [...used].filter(([id]) => !declared.has(id) && !RUNTIME_IDS.has(id));

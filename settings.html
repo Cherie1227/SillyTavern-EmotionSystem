@@ -114,7 +114,24 @@
                 <label for="emov2_context_window">读取楼数</label>
                 <input type="number" id="emov2_context_window" class="text_pole" min="4" max="40" step="1">
             </div>
-            <p class="emov2-hint">「单次判定角色数」是唯一的省钱旋钮：一次请求里同时判几个角色。调小只是分几次请求，不会让任何角色被跳过。<br>「读取楼数」只用于理解指代（「他还」指谁），不产生证据、不参与数值计算——判定用的证据永远只有本轮新说的话。这个数是初始值，实测后可以调。</p>
+            <p class="emov2-hint">读取楼数按目标之前的楼位计算。隐藏和过滤后为空的楼直接跳过，语境只供理解指代。角色数上限用于后续判定，超额名单按在场和关系优先级筛选。</p>
+
+            <details>
+                <summary>正文预处理与试读</summary>
+                <p class="emov2-hint">折叠块内容按普通正文处理。需要排除时，按标签名添加排除规则并填写 <code>details</code>。</p>
+                <label class="checkbox_label" for="emov2_exclude_updates">
+                    <input type="checkbox" id="emov2_exclude_updates">
+                    <span>排除变量更新块</span>
+                </label>
+                <div id="emov2_input_rules"></div>
+                <div class="emov2-row">
+                    <button type="button" class="menu_button" id="emov2_input_rule_add">添加规则</button>
+                    <button type="button" class="menu_button" id="emov2_input_rules_save">保存规则</button>
+                    <button type="button" class="menu_button" id="emov2_input_preview">试读当前角色正文</button>
+                </div>
+                <p id="emov2_input_status" class="emov2-hint" role="status"></p>
+                <pre id="emov2_input_body" class="emov2-readable-preview" hidden></pre>
+            </details>
 
             <div class="emov2-sep"></div>
 
@@ -180,6 +197,14 @@
                 <div class="menu_button" id="emov2_matrix_refresh">刷新角色</div>
             </div>
 
+            <details id="emov2_role_import">
+                <summary>收录世界书人物</summary>
+                <p class="emov2-hint">优先显示有明确姓名线索的条目。其余条目可以展开并手填角色名，确认后仅保存到当前聊天。</p>
+                <button type="button" class="menu_button" id="emov2_role_import_refresh">重新读取关联世界书</button>
+                <p id="emov2_role_status" class="emov2-hint" role="status"></p>
+                <div id="emov2_role_entries"></div>
+            </details>
+
             <div class="emov2-sep"></div>
 
             <!-- ——— 调试 ——— -->
@@ -189,7 +214,7 @@
                     <span>记录日志</span>
                 </label>
                 <div class="menu_button" id="emov2_clear_log">清空</div>
-                <div class="menu_button" id="emov2_run_once">跑一次判定</div>
+                <div class="menu_button" id="emov2_run_once">检查判定通路</div>
             </div>
             <div class="emov2-log" id="emov2_log"></div>
         </div>

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "情绪系统 v2 — SillyTavern 扩展。package.json 只服务本地测试与语法检查，酒馆不读它。",
   "scripts": {
-    "test": "node --test tests/anchor.test.mjs",
+    "test": "node --test",
     "check": "node --check index.js && node --check src/api.js && node --check src/settings.js && node --check src/platform/context.js && node --check src/platform/anchor.js"
   }
 }

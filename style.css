@@ -248,3 +248,20 @@
     flex-wrap: wrap;
     margin-top: 6px;
 }
+.emov2-readable-preview {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 15rem;
+    overflow: auto;
+}
+
+.emov2-role-entry {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+}
+
+.emov2-role-entry > strong,
+.emov2-role-entry > small {
+    display: block;
+    overflow-wrap: anywhere;
+}

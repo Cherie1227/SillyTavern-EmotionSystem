@@ -27,44 +27,41 @@ const USER_KEY = '__user__';
 
 /**
  * 当前聊天里"可能会被分析"的角色。
- * 三个来源：用户自己、当前角色卡或群成员、正文里出现过的其他名字。
+ * 来源是用户人设、当前角色卡或群成员，以及已确认的聊天角色。
  */
-export function listParticipants() {
+export function listParticipants({ importedRoles = [] } = {}) {
     const ctx = st.getContext?.();
     if (!ctx) return [];
 
     const out = [];
     const seen = new Set();
 
-    const push = (key, name, kind) => {
+    const push = (key, name, kind, aliases = [], paused = false) => {
         if (!key || seen.has(key)) return;
         seen.add(key);
-        out.push({ key, name: name || key, kind });
+        out.push({ key, name: name || key, kind, aliases, paused });
+    };
+    const aliasesOf = card => {
+        const nickname = card?.data?.nickname ?? card?.nickname;
+        return typeof nickname === 'string' && nickname.trim() ? [nickname.trim()] : [];
     };
 
     push(USER_KEY, ctx.name1 || '你', 'user');
 
-    if (ctx.groupId) {
+    if (ctx.groupId != null && ctx.groupId !== '') {
         const group = ctx.groups?.find((g) => String(g.id) === String(ctx.groupId));
         for (const avatar of group?.members ?? []) {
             const card = ctx.characters?.find((c) => c.avatar === avatar);
-            push(avatar, card?.name ?? String(avatar).replace(/\.png$/i, ''), 'char');
+            push(avatar, card?.name ?? String(avatar).replace(/\.png$/i, ''), 'char', aliasesOf(card));
         }
     } else {
-        const index = Number(ctx.characterId);
+        const index = ctx.characterId == null || ctx.characterId === '' ? NaN : Number(ctx.characterId);
         const card = Number.isInteger(index) ? ctx.characters?.[index] : null;
-        if (card?.avatar) push(card.avatar, card.name, 'char');
+        if (card?.avatar) push(card.avatar, card.name, 'char', aliasesOf(card));
     }
 
-    // 正文里出现过的说话人（NPC）。只扫最近 30 条，避免长聊天拖慢面板。
-    const chat = Array.isArray(ctx.chat) ? ctx.chat.slice(-30) : [];
-    const known = new Set(out.map((x) => x.name));
-    for (const message of chat) {
-        const name = String(message?.name ?? '').trim();
-        if (!name || known.has(name)) continue;
-        if (message.is_system) continue;
-        known.add(name);
-        push(`name:${name}`, name, 'npc');
+    for (const role of importedRoles) {
+        push(role.characterId, role.characterName, 'npc', role.aliases, role.trackingEnabled !== true);
     }
 
     return out;
@@ -74,6 +71,7 @@ export function listParticipants() {
 export function resolveSwitch(cfg, characterKey, moduleKey) {
     const overrides = cfg.characterModuleOverrides?.[characterKey];
     if (overrides && moduleKey in overrides) return Boolean(overrides[moduleKey]);
+    if (characterKey === USER_KEY) return false;
     return Boolean(cfg[moduleKey]);
 }
 
@@ -88,9 +86,16 @@ export function hasOverride(cfg, characterKey) {
  * @param {object} cfg 当前设置
  * @param {{onToggle:(characterKey:string, moduleKey:string, next:boolean)=>void, onReset:(characterKey:string)=>void}} handlers
  */
-export function renderMatrix(container, cfg, handlers) {
+export function renderMatrix(container, cfg, handlers, { importedRoles } = {}) {
     if (!container) return;
-    const people = listParticipants();
+    const people = listParticipants({ importedRoles });
+    const doc = container.ownerDocument;
+    const make = (tag, text, className) => {
+        const element = doc.createElement(tag);
+        if (text) element.textContent = text;
+        if (className) element.className = className;
+        return element;
+    };
 
     const countEl = document.getElementById('emov2_matrix_count');
     if (countEl) {
@@ -101,42 +106,41 @@ export function renderMatrix(container, cfg, handlers) {
     }
 
     if (people.length === 0) {
-        container.innerHTML = '<p class="emov2-hint">当前没有可识别的角色。打开一个聊天后再刷新。</p>';
+        container.replaceChildren(make('p', '当前没有可识别的角色。打开一个聊天后再刷新。', 'emov2-hint'));
         return;
     }
 
-    const head = [
-        '<div class="emov2-matrix-head">',
-        '<span>角色</span>',
-        ...MODULES.map((m) => `<span title="${m.title}">${m.label}</span>`),
-        '<span></span>',
-        '</div>',
-    ].join('');
+    const head = make('div', '', 'emov2-matrix-head');
+    head.append(make('span', '角色'));
+    for (const module of MODULES) {
+        const cell = make('span', module.label);
+        cell.title = module.title;
+        head.append(cell);
+    }
+    head.append(make('span'));
+    container.replaceChildren(head);
 
-    const rows = people.map((person) => {
-        const cells = MODULES.map((m) => {
-            const checked = resolveSwitch(cfg, person.key, m.key);
-            return `<input type="checkbox" data-person="${person.key}" data-module="${m.key}" ${checked ? 'checked' : ''} title="${person.name} · ${m.title}">`;
-        }).join('');
-        const follow = hasOverride(cfg, person.key) ? '' : ' is-follow';
-        return [
-            `<div class="emov2-matrix-row${follow}">`,
-            `<span class="emov2-matrix-name" title="${person.name}">${person.name}</span>`,
-            cells,
-            `<span class="menu_button" data-reset="${person.key}" title="清除这个角色的单独设置">✕</span>`,
-            '</div>',
-        ].join('');
-    }).join('');
-
-    container.innerHTML = head + rows;
-
-    container.querySelectorAll('input[type=checkbox]').forEach((box) => {
-        box.addEventListener('change', () => {
-            handlers.onToggle(box.dataset.person, box.dataset.module, box.checked);
-        });
-    });
-
-    container.querySelectorAll('[data-reset]').forEach((button) => {
-        button.addEventListener('click', () => handlers.onReset(button.dataset.reset));
-    });
+    for (const person of people) {
+        const row = make('div', '', hasOverride(cfg, person.key) ? 'emov2-matrix-row' : 'emov2-matrix-row is-follow');
+        const name = make('span', person.paused ? `${person.name} · 暂停` : person.name, 'emov2-matrix-name');
+        name.title = person.name;
+        row.append(name);
+        for (const module of MODULES) {
+            const box = make('input');
+            box.type = 'checkbox';
+            box.checked = !person.paused && resolveSwitch(cfg, person.key, module.key);
+            box.disabled = person.paused;
+            box.title = person.paused ? '需先完成该模块的一次分析' : `${person.name} · ${module.title}`;
+            box.setAttribute('aria-label', `${person.name} · ${module.title}`);
+            box.addEventListener('change', () => handlers.onToggle(person.key, module.key, box.checked));
+            row.append(box);
+        }
+        const reset = make('button', '✕', 'menu_button');
+        reset.type = 'button';
+        reset.title = '清除此角色的单独设置';
+        reset.disabled = !hasOverride(cfg, person.key);
+        reset.addEventListener('click', () => handlers.onReset(person.key));
+        row.append(reset);
+        container.append(row);
+    }
 }

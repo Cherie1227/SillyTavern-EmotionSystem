@@ -17,8 +17,12 @@ import { MODULE_KEY, SCHEMA_VERSION, readSettings, writeSettings, checkApiConfig
 import { callModel, fetchModels, ApiError } from './src/api.js';
 import { normalizeBase } from './src/model-list.js';
 import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile, findProfile } from './src/profiles.js';
-import { renderMatrix } from './src/panel/roster.js';
+import { listParticipants, renderMatrix } from './src/panel/roster.js';
 import { renderModelList, describeModelCache, fillProfileSelect } from './src/panel/pickers.js';
+import { bindInputPanel } from './src/panel/intake.js';
+import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
+import { installEventHooks } from './src/platform/events.js';
+import { associatedWorldbookNames, createWorldbookRoleImporter, readWorldbookRoles } from './src/platform/role-import.js';
 
 bindSt({
     getContext,
@@ -46,6 +50,7 @@ const BINDINGS = [
     ['emov2_trigger_regenerate', 'triggerOnRegenerate', 'bool'],
     ['emov2_max_chars', 'maxCharactersPerCall', 'num'],
     ['emov2_context_window', 'contextWindow', 'num'],
+    ['emov2_exclude_updates', 'excludeVariableUpdates', 'bool'],
     ['emov2_inject_enabled', 'injectEnabled', 'bool'],
     ['emov2_depth', 'injectionDepth', 'num'],
     ['emov2_inject_emotion', 'injectEmotion', 'bool'],
@@ -302,7 +307,7 @@ function redrawMatrix() {
             persist({ characterModuleOverrides: overrides });
             redrawMatrix();
         },
-    });
+    }, { importedRoles: readWorldbookRoles() });
 }
 
 async function testApi() {
@@ -387,6 +392,37 @@ async function mount() {
     if (versionEl) versionEl.textContent = `schema ${SCHEMA_VERSION}`;
 
     bindInputs();
+    const inputPanel = bindInputPanel(wrapper, {
+        getConfig: () => cfg,
+        getContext,
+        saveRules: rules => persist({ preprocessRules: rules }),
+    });
+    const rolePanel = bindWorldbookRolePanel(wrapper, {
+        importer: createWorldbookRoleImporter({
+            async getAssociatedBooks(context) {
+                const worldbook = await import('../../../../scripts/world-info.js').catch(() => null);
+                return associatedWorldbookNames(context, {
+                    globalSelect: worldbook?.selected_world_info,
+                    charLore: worldbook?.world_info?.charLore,
+                });
+            },
+        }),
+        getKnownCharacters: () => listParticipants(),
+        onImported: redrawMatrix,
+    });
+    const resetChatViews = () => {
+        inputPanel.clearPreview();
+        rolePanel.reset();
+        redrawMatrix();
+    };
+    installEventHooks({
+        CHAT_CHANGED: resetChatViews,
+        CHAT_LOADED: resetChatViews,
+        CHAT_DELETED: resetChatViews,
+        MESSAGE_EDITED: inputPanel.clearPreview,
+        MESSAGE_DELETED: inputPanel.clearPreview,
+        MESSAGE_SWIPED: inputPanel.clearPreview,
+    });
     paint();
     redrawMatrix();
     log('info', `面板已加载（${MODULE_KEY}，schema ${SCHEMA_VERSION}）`);

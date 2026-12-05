@@ -6,6 +6,9 @@
  * STORAGE_KEY 已按重构口径换成 v2：旧数据物理保留、不读、不迁移、不给映射表。
  */
 
+import { p } from './domain/params/index.js';
+import { normalizePreprocessRules } from './input/filter.js';
+
 export const MODULE_KEY = 'emotion_system_v2';
 export const SCHEMA_VERSION = 10;
 
@@ -23,13 +26,15 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
     // ——— 判定调度 ———
     judgeEnabled: true,
-    maxCharactersPerCall: 3,      // P-JUDGE-02
-    contextWindow: 12,            // P-INP-01，面板 4–40
+    maxCharactersPerCall: p('P-JUDGE-02'),
+    contextWindow: p('P-INP-01'), // 面板 4–40
     triggerOnRegenerate: false,
+    preprocessRules: [],
+    excludeVariableUpdates: true,
 
     // ——— 注入 ———
     injectEnabled: true,
-    injectionDepth: 2,            // P-INP-02，倒数第几条
+    injectionDepth: p('P-INP-02'), // 倒数第几条
     injectEmotion: true,          // P-INJ-20
     injectDesire: true,           // P-INJ-21
     injectRelationship: true,     // P-INJ-22
@@ -79,13 +84,14 @@ export function withDefaults(raw) {
         base[key] = value;
     }
     // 数值型夹取：面板能填任何数，运行时按规范量程收口
-    base.maxCharactersPerCall = clampInt(base.maxCharactersPerCall, 1, 5, 3);
-    base.contextWindow = clampInt(base.contextWindow, 4, 40, 12);
-    base.injectionDepth = clampInt(base.injectionDepth, 0, 12, 2);
+    base.maxCharactersPerCall = clampInt(base.maxCharactersPerCall, 1, 5, DEFAULT_SETTINGS.maxCharactersPerCall);
+    base.contextWindow = clampInt(base.contextWindow, 4, 40, DEFAULT_SETTINGS.contextWindow);
+    base.injectionDepth = clampInt(base.injectionDepth, 0, 12, DEFAULT_SETTINGS.injectionDepth);
     base.emotionTopN = clampInt(base.emotionTopN, 1, 3, 4);
     base.desireTopN = clampInt(base.desireTopN, 1, 3, 2);
     base.temperature = clampNum(base.temperature, 0, 2, 0.3);
     base.maxTokens = clampInt(base.maxTokens, 64, 32768, 1024);
+    base.preprocessRules = normalizePreprocessRules(base.preprocessRules);
     return base;
 }
 
