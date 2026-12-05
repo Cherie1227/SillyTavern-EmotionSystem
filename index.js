@@ -14,8 +14,11 @@ import { eventSource, event_types } from '../../../../scripts/events.js';
 
 import { bindSt } from './src/st.js';
 import { MODULE_KEY, SCHEMA_VERSION, readSettings, writeSettings, checkApiConfig } from './src/settings.js';
-import { callModel, ApiError } from './src/api.js';
+import { callModel, fetchModels, ApiError } from './src/api.js';
+import { normalizeBase } from './src/model-list.js';
+import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile, findProfile } from './src/profiles.js';
 import { renderMatrix } from './src/panel/roster.js';
+import { renderModelList, describeModelCache, fillProfileSelect } from './src/panel/pickers.js';
 
 bindSt({
     getContext,
@@ -58,6 +61,9 @@ const BINDINGS = [
 
 let cfg = null;
 
+/** 模型搜索词。不落盘——它只是当下的过滤器，下次进来重新开始 */
+let modelQuery = '';
+
 /* ————————————————— 日志 ————————————————— */
 
 export function log(level, message) {
@@ -83,6 +89,8 @@ function paint() {
     }
     const directBox = document.getElementById('emov2_direct_fields');
     if (directBox) directBox.style.display = cfg.apiMode === 'quiet' ? 'none' : '';
+    redrawModelPicker();
+    redrawProfiles();
     paintApiBadge();
     paintStateBadge();
 }
@@ -103,8 +111,15 @@ function paintStateBadge() {
 }
 
 function persist(patch) {
-    cfg = { ...cfg, ...patch };
-    writeSettings(extension_settings, patch);
+    let next = patch;
+    // 端点一换，旧模型表就没意义了——不同家的模型名不通用。
+    // 放在这里而不是 apiUrl 的输入回调里，是因为「切方案」也会换端点。
+    const cache = { ...cfg, ...patch }.modelCache;
+    const base = normalizeBase({ ...cfg, ...patch }.apiUrl);
+    if (cache?.endpoint && cache.endpoint !== base) {
+        next = { ...patch, modelCache: { endpoint: '', fetchedAt: 0, ids: [] } };
+    }
+    writeSettings(extension_settings, next);
     cfg = readSettings(extension_settings);
     saveSettingsDebounced();
     paint();
@@ -129,6 +144,15 @@ function bindInputs() {
     document.getElementById('emov2_test_api')?.addEventListener('click', () => void testApi());
     document.getElementById('emov2_run_once')?.addEventListener('click', () => void runJudgeOnce());
 
+    document.getElementById('emov2_model_search')?.addEventListener('input', (event) => {
+        modelQuery = event.target.value;
+        redrawModelPicker();
+    });
+    document.getElementById('emov2_model_fetch')?.addEventListener('click', () => void fetchModelList());
+
+    bindProfileBlock('emov2_model_profile', modelProfileActions);
+    bindProfileBlock('emov2_setting_profile', settingProfileActions);
+
     document.getElementById('emov2_matrix_reset')?.addEventListener('click', () => {
         persist({ characterModuleOverrides: {} });
         redrawMatrix();
@@ -141,7 +165,126 @@ function bindInputs() {
     });
 }
 
+/** 下拉 + 三个按钮：存到当前 / 另存为 / 删除 */
+function bindProfileBlock(id, actions) {
+    document.getElementById(id)?.addEventListener('change', (event) => actions.load(event.target.value));
+    document.getElementById(`${id}_save`)?.addEventListener('click', () => actions.saveToCurrent());
+    document.getElementById(`${id}_saveas`)?.addEventListener('click', () => actions.saveAsNew());
+    document.getElementById(`${id}_remove`)?.addEventListener('click', () => actions.remove());
+}
+
 /* ————————————————— 动作 ————————————————— */
+
+/* ————————————————— 模型列表 ————————————————— */
+
+function modelIds() {
+    return Array.isArray(cfg.modelCache?.ids) ? cfg.modelCache.ids : [];
+}
+
+function redrawModelPicker() {
+    const list = document.getElementById('emov2_model_list');
+    if (!list) return;
+    renderModelList(list, modelIds(), modelQuery, cfg.model, (id) => {
+        persist({ model: id });
+        log('info', `模型已选：${id}`);
+    });
+    const status = document.getElementById('emov2_model_status');
+    if (status) status.textContent = describeModelCache(cfg.modelCache, modelQuery);
+}
+
+async function fetchModelList() {
+    const button = document.getElementById('emov2_model_fetch');
+    const label = button?.querySelector('span');
+    const original = label?.textContent ?? '拉取';
+    if (label) label.textContent = '拉取中…';
+    button?.classList.add('emov2-busy');
+
+    log('info', `拉取模型表：${normalizeBase(cfg.apiUrl) || '(未填地址)'}`);
+    try {
+        const result = await fetchModels(cfg);
+        persist({ modelCache: { endpoint: result.base, fetchedAt: Date.now(), ids: result.ids } });
+        log('ok', `拉到 ${result.ids.length} 个模型 · ${result.source === 'st' ? '酒馆转发' : '直连'} · ${result.latencyMs}ms`);
+        // 名字还空着就顺手填第一个，省掉手机上多点一次
+        if (!cfg.model) {
+            const first = result.ids[0];
+            if (first) {
+                persist({ model: first });
+                log('info', `模型名原本空着，已填入排序第一的 ${first}`);
+            }
+        }
+    } catch (error) {
+        const kind = error instanceof ApiError ? error.kind : 'unknown';
+        log('err', `[${kind}] ${error?.message ?? error}`);
+    } finally {
+        if (label) label.textContent = original;
+        button?.classList.remove('emov2-busy');
+    }
+}
+
+/* ————————————————— 方案 ————————————————— */
+
+function redrawProfiles() {
+    fillProfileSelect(document.getElementById('emov2_model_profile'), cfg.modelProfiles, cfg.activeModelProfile, '（未保存任何模型方案）');
+    fillProfileSelect(document.getElementById('emov2_setting_profile'), cfg.settingProfiles, cfg.activeSettingProfile, '（未保存任何设定方案）');
+}
+
+/**
+ * 两套方案的六个动作长得一样，只差字段表和键名，所以只写一份。
+ * spec = { listKey, activeKey, fields, label }
+ */
+function makeProfileActions(spec) {
+    const current = () => findProfile(cfg[spec.listKey], cfg[spec.activeKey]);
+
+    function saveToCurrent() {
+        const profile = current();
+        if (!profile) return saveAsNew();
+        persist({ [spec.listKey]: upsertProfile(cfg[spec.listKey], profile.name, pickFields(cfg, spec.fields)) });
+        log('ok', `${spec.label}「${profile.name}」已更新`);
+    }
+
+    function saveAsNew() {
+        const suggested = cfg[spec.activeKey] || '';
+        const input = window.prompt(`给这套${spec.label}起个名字`, suggested);
+        if (input === null) return;
+        const name = input.trim();
+        if (!name) {
+            log('warn', '名字空着，没有保存');
+            return;
+        }
+        persist({
+            [spec.listKey]: upsertProfile(cfg[spec.listKey], name, pickFields(cfg, spec.fields)),
+            [spec.activeKey]: name,
+        });
+        log('ok', `${spec.label}「${name}」已保存`);
+    }
+
+    function load(name) {
+        const profile = findProfile(cfg[spec.listKey], name);
+        if (!profile) {
+            persist({ [spec.activeKey]: '' });
+            return;
+        }
+        // 只覆盖该方案管的字段，另一套原样保留——这就是"两套独立"的落地
+        persist({ ...pickFields(profile, spec.fields), [spec.activeKey]: profile.name });
+        log('info', `已切到${spec.label}「${profile.name}」`);
+    }
+
+    function remove() {
+        const name = cfg[spec.activeKey];
+        if (!name) {
+            log('warn', `没有选中${spec.label}`);
+            return;
+        }
+        if (!window.confirm(`删除${spec.label}「${name}」？当前的填写内容不会变。`)) return;
+        persist({ [spec.listKey]: removeProfile(cfg[spec.listKey], name), [spec.activeKey]: '' });
+        log('info', `${spec.label}「${name}」已删除，当前设定原样保留`);
+    }
+
+    return { saveToCurrent, saveAsNew, load, remove };
+}
+
+const modelProfileActions = makeProfileActions({ listKey: 'modelProfiles', activeKey: 'activeModelProfile', fields: MODEL_FIELDS, label: '模型方案' });
+const settingProfileActions = makeProfileActions({ listKey: 'settingProfiles', activeKey: 'activeSettingProfile', fields: SETTING_FIELDS, label: '设定方案' });
 
 /* ————————————————— 角色矩阵 ————————————————— */
 

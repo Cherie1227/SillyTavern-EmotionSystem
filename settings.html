@@ -17,6 +17,32 @@
 
             <div class="emov2-sep"></div>
 
+            <!-- ——— 方案 ——— -->
+            <div class="emov2-subhead">方案</div>
+            <p class="emov2-hint">两套互相独立：换模型方案不会动注入设定，换设定方案不会动 API。切方案只改下面填的东西，不影响存档。</p>
+
+            <div class="emov2-row">
+                <label for="emov2_model_profile">模型方案</label>
+                <select id="emov2_model_profile" class="text_pole"></select>
+            </div>
+            <div class="emov2-actions">
+                <div class="menu_button" id="emov2_model_profile_save">存到当前</div>
+                <div class="menu_button" id="emov2_model_profile_saveas">另存为</div>
+                <div class="menu_button" id="emov2_model_profile_remove">删除</div>
+            </div>
+
+            <div class="emov2-row">
+                <label for="emov2_setting_profile">设定方案</label>
+                <select id="emov2_setting_profile" class="text_pole"></select>
+            </div>
+            <div class="emov2-actions">
+                <div class="menu_button" id="emov2_setting_profile_save">存到当前</div>
+                <div class="menu_button" id="emov2_setting_profile_saveas">另存为</div>
+                <div class="menu_button" id="emov2_setting_profile_remove">删除</div>
+            </div>
+
+            <div class="emov2-sep"></div>
+
             <!-- ——— 判定 API ——— -->
             <div class="emov2-row">
                 <label for="emov2_api_mode">判定用 API</label>
@@ -39,6 +65,17 @@
                 <div class="emov2-row">
                     <label for="emov2_model">模型名</label>
                     <input type="text" id="emov2_model" class="text_pole" placeholder="deepseek-chat">
+                </div>
+                <div class="emov2-model-picker">
+                    <div class="emov2-row">
+                        <input type="text" id="emov2_model_search" class="text_pole" placeholder="搜索模型…">
+                        <div class="menu_button menu_button_icon" id="emov2_model_fetch">
+                            <i class="fa-solid fa-cloud-arrow-down"></i>
+                            <span>拉取</span>
+                        </div>
+                    </div>
+                    <div class="emov2-count" id="emov2_model_status">还没拉取过</div>
+                    <div class="emov2-model-list" id="emov2_model_list"></div>
                 </div>
                 <div class="emov2-row">
                     <label for="emov2_temperature">温度</label>

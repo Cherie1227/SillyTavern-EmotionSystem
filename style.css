@@ -118,6 +118,58 @@
     background: var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
 }
 
+.emov2-subhead {
+    font-weight: 600;
+    margin-block: 6px 2px;
+}
+
+/* —— 模型列表 —— */
+
+.emov2-model-picker {
+    margin-block: 4px 8px;
+}
+
+.emov2-model-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 12em;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+    border-radius: 6px;
+    background: var(--black30a, rgba(0, 0, 0, 0.15));
+}
+
+.emov2-model-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 4px 8px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.9em;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.emov2-model-item:hover {
+    background: var(--white20a, rgba(255, 255, 255, 0.12));
+}
+
+.emov2-model-item.active {
+    background: var(--SmartThemeQuoteColor, rgba(120, 160, 255, 0.35));
+    font-weight: 600;
+}
+
+.emov2-busy {
+    opacity: 0.6;
+    pointer-events: none;
+}
+
 /* —— 窄屏：一个控件一行，标签占满，不再左右抢宽度 —— */
 @media (max-width: 560px) {
     .emov2-row {
