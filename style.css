@@ -22,10 +22,26 @@
 
 .emov2-row input[type="text"],
 .emov2-row input[type="password"],
-.emov2-row input[type="number"],
 .emov2-row select {
     flex: 1 1 10em;
     min-width: 0;
+}
+
+/* 数字框不该吃满整行：手机上它会把同一行的标签挤到下面去 */
+.emov2-row input[type="number"] {
+    flex: 0 0 6em;
+    min-width: 0;
+    text-align: center;
+}
+
+/* 按钮文字在窄屏会被压成竖排 */
+.menu_button {
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+.emov2-row > label:not(:first-child) {
+    flex: 0 0 auto;
 }
 
 .emov2-hint {
@@ -100,4 +116,83 @@
     height: 1px;
     margin-block: 10px;
     background: var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+}
+
+/* —— 窄屏：一个控件一行，标签占满，不再左右抢宽度 —— */
+@media (max-width: 560px) {
+    .emov2-row {
+        align-items: stretch;
+        gap: 6px;
+    }
+
+    .emov2-row > label:first-child {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .emov2-row input[type="text"],
+    .emov2-row input[type="password"],
+    .emov2-row select {
+        flex: 1 1 100%;
+    }
+
+    .emov2-row input[type="number"] {
+        flex: 0 0 6em;
+    }
+
+    .emov2-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+
+/* —— 角色 × 模块 矩阵 —— */
+.emov2-matrix {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.emov2-matrix-head,
+.emov2-matrix-row {
+    display: grid;
+    grid-template-columns: minmax(4.5em, 1fr) repeat(5, 2.1em);
+    align-items: center;
+    gap: 2px;
+    padding: 3px 0;
+}
+
+.emov2-matrix-head {
+    font-size: 0.75em;
+    opacity: 0.7;
+    text-align: center;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+    padding-bottom: 4px;
+}
+
+.emov2-matrix-head > span:first-child,
+.emov2-matrix-name {
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.emov2-matrix-name {
+    font-size: 0.85em;
+}
+
+.emov2-matrix-row input[type="checkbox"] {
+    margin: 0 auto;
+}
+
+.emov2-matrix-row.is-follow .emov2-matrix-name {
+    opacity: 0.6;
+}
+
+.emov2-matrix-foot {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 6px;
 }

@@ -114,8 +114,12 @@
                     <input type="checkbox" id="emov2_inject_body">
                     <span>身体状态</span>
                 </label>
+                <label class="checkbox_label" for="emov2_inject_author">
+                    <input type="checkbox" id="emov2_inject_author">
+                    <span>作者玩法</span>
+                </label>
             </div>
-            <p class="emov2-hint">这里只控制「写不写进提示词」，不影响数值计算——关掉某个模块，角色照样在后台产生对应状态，只是模型看不见。</p>
+            <p class="emov2-hint">这里只控制「写不写进提示词」，不影响数值计算——关掉某个模块，角色照样在后台产生对应状态，只是模型看不见。<br>「作者玩法」默认不勾，因为它是可选分区：勾上只是给总闸通电，具体哪个玩法要不要注入，还由那张卡自己的账本开关决定（两层都开才注入）。</p>
 
             <div class="emov2-row">
                 <label for="emov2_emotion_topn">情绪显示条数</label>
@@ -124,6 +128,20 @@
                 <input type="number" id="emov2_desire_topn" class="text_pole" min="1" max="3" step="1">
             </div>
             <p class="emov2-hint">改这个数不会让角色少产生情绪——每轮的情绪是全量算完的，这里只决定给模型看几条最强的。两个数各自独立计数。</p>
+
+            <div class="emov2-sep"></div>
+
+            <!-- ——— 按角色覆盖 ——— -->
+            <div class="emov2-row">
+                <label>按角色覆盖</label>
+                <span class="emov2-count" id="emov2_matrix_count"></span>
+            </div>
+            <p class="emov2-hint">上面那一排是「全局默认」。这里可以给单个角色单独关掉某个模块——比如旁白 NPC 不需要注入人格，或者某个角色卡自带了情绪描写，不想被注入抢戏。不动的格子就跟随全局。</p>
+            <div class="emov2-matrix" id="emov2_matrix"></div>
+            <div class="emov2-matrix-foot">
+                <div class="menu_button" id="emov2_matrix_reset">全部跟随全局</div>
+                <div class="menu_button" id="emov2_matrix_refresh">刷新角色</div>
+            </div>
 
             <div class="emov2-sep"></div>
 

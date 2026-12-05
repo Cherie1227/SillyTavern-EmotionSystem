@@ -15,6 +15,7 @@ import { eventSource, event_types } from '../../../../scripts/events.js';
 import { bindSt } from './src/st.js';
 import { MODULE_KEY, SCHEMA_VERSION, readSettings, writeSettings, checkApiConfig } from './src/settings.js';
 import { callModel, ApiError } from './src/api.js';
+import { renderMatrix } from './src/panel/roster.js';
 
 bindSt({
     getContext,
@@ -49,6 +50,7 @@ const BINDINGS = [
     ['emov2_inject_relationship', 'injectRelationship', 'bool'],
     ['emov2_inject_personality', 'injectPersonality', 'bool'],
     ['emov2_inject_body', 'injectBodyState', 'bool'],
+    ['emov2_inject_author', 'authorGameInject', 'bool'],
     ['emov2_emotion_topn', 'emotionTopN', 'num'],
     ['emov2_desire_topn', 'desireTopN', 'num'],
     ['emov2_debug_log', 'debugLog', 'bool'],
@@ -126,9 +128,39 @@ function bindInputs() {
 
     document.getElementById('emov2_test_api')?.addEventListener('click', () => void testApi());
     document.getElementById('emov2_run_once')?.addEventListener('click', () => void runJudgeOnce());
+
+    document.getElementById('emov2_matrix_reset')?.addEventListener('click', () => {
+        persist({ characterModuleOverrides: {} });
+        redrawMatrix();
+        log('info', '已清除所有角色的单独设置，全部跟随全局');
+    });
+
+    document.getElementById('emov2_matrix_refresh')?.addEventListener('click', () => {
+        redrawMatrix();
+        log('info', '角色列表已刷新');
+    });
 }
 
 /* ————————————————— 动作 ————————————————— */
+
+/* ————————————————— 角色矩阵 ————————————————— */
+
+function redrawMatrix() {
+    renderMatrix(document.getElementById('emov2_matrix'), cfg, {
+        onToggle(characterKey, moduleKey, next) {
+            const overrides = { ...(cfg.characterModuleOverrides ?? {}) };
+            overrides[characterKey] = { ...(overrides[characterKey] ?? {}), [moduleKey]: next };
+            persist({ characterModuleOverrides: overrides });
+            redrawMatrix();
+        },
+        onReset(characterKey) {
+            const overrides = { ...(cfg.characterModuleOverrides ?? {}) };
+            delete overrides[characterKey];
+            persist({ characterModuleOverrides: overrides });
+            redrawMatrix();
+        },
+    });
+}
 
 async function testApi() {
     const badge = document.getElementById('emov2_api_badge');
@@ -213,6 +245,7 @@ async function mount() {
 
     bindInputs();
     paint();
+    redrawMatrix();
     log('info', `面板已加载（${MODULE_KEY}，schema ${SCHEMA_VERSION}）`);
     const status = checkApiConfig(cfg);
     log(status.ok ? 'ok' : 'warn', `判定 API：${status.message}`);

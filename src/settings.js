@@ -38,6 +38,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
     emotionTopN: 4,               // P-INJ-02
     desireTopN: 2,                // P-INJ-04
 
+    // ——— 按角色覆盖（全局配置，不进存档、不参与重放哈希）———
+    // key = 角色卡 avatar 文件名（稳定）；value = { injectEmotion?, injectDesire?, ... }
+    // 缺省键 = 跟随全局。用户角色用 '__user__'。
+    characterModuleOverrides: {},
+
+    // ——— 作者玩法 ———
+    authorGameInject: false,      // P-INJ-17（ledger.inject），默认关闭
+
     // ——— 首次启用只问一次，写进存档后不可改 ———
     initMode: null,               // 'fromNow' | 'backfill'
 
