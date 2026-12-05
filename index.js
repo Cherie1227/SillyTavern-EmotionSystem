@@ -3,12 +3,28 @@
  *
  * 本文件只做装配：挂面板、绑事件、写日志。
  * 业务逻辑一律进 src/，保持这里可以在五分钟内读完。
+ *
+ * 唯一允许 import 酒馆模块的地方就是这里。src/ 下所有文件通过 src/st.js 拿接口，
+ * 因为每多一层子目录相对路径就要多一个 `..`，算错时浏览器只说"加载失败: [object Event]"。
  */
 
-import { extension_settings } from '../../../extensions.js';
-import { saveSettingsDebounced } from '../../../../script.js';
+import { extension_settings, getContext } from '../../../extensions.js';
+import { saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt } from '../../../../script.js';
+import { eventSource, event_types } from '../../../../scripts/events.js';
+
+import { bindSt } from './src/st.js';
 import { MODULE_KEY, SCHEMA_VERSION, readSettings, writeSettings, checkApiConfig } from './src/settings.js';
 import { callModel, ApiError } from './src/api.js';
+
+bindSt({
+    getContext,
+    saveSettings: saveSettingsDebounced,
+    setExtensionPrompt,
+    getRequestHeaders,
+    generateQuietPrompt,
+    eventSource,
+    eventTypes: event_types,
+});
 
 const MODULE_DIR = new URL('.', import.meta.url);
 const LOG_LIMIT = 200;

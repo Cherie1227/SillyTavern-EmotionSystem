@@ -11,7 +11,7 @@
  * 兜底 quiet：沿用酒馆当前连接，零配置，面板上一键切换。
  */
 
-import { getRequestHeaders } from '../../../../script.js';
+import { st } from './st.js';
 
 const GENERATE_PATH = '/api/backends/chat-completions/generate';
 const DEFAULT_TIMEOUT_MS = 90_000;
@@ -76,7 +76,7 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = DEFAULT_TI
     try {
         response = await fetch(GENERATE_PATH, {
             method: 'POST',
-            headers: getRequestHeaders(),
+            headers: st.getRequestHeaders(),
             body: JSON.stringify(body),
             signal: controller.signal,
         });
@@ -119,7 +119,10 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = DEFAULT_TI
  * 动态 import，这样 quiet 用不到时不引入一大坨。
  */
 export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2' } = {}) {
-    const { generateQuietPrompt } = await import('../../../../script.js');
+    const generateQuietPrompt = st.generateQuietPrompt;
+    if (typeof generateQuietPrompt !== 'function') {
+        throw new ApiError('config', '酒馆接口 generateQuietPrompt 不可用');
+    }
     const startedAt = performance.now();
     let content;
     try {

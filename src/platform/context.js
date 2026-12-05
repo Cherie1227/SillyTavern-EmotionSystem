@@ -9,7 +9,7 @@
  *   只比 identity：同聊天内重新生成时 identity 没变 → 旧回调覆盖新结果
  */
 
-import { getContext } from '../../../../extensions.js';
+import { st } from '../st.js';
 
 export const ROOT_KEY = 'emotion_system_v2';
 
@@ -30,7 +30,7 @@ export function currentSession() {
  * 不缓存：缓存住就会在切走再切回时给出过期值。
  */
 export function chatIdentity() {
-    const ctx = getContext();
+    const ctx = st.getContext();
     return [ctx.groupId ?? '', ctx.characterId ?? '', ctx.chatId ?? ''].join('|');
 }
 
@@ -43,18 +43,18 @@ export function makeGuard() {
 
 /** 活跃上下文（活对象，改它等于改酒馆状态，慎用） */
 export function ctx() {
-    return getContext();
+    return st.getContext();
 }
 
 /** 当前 chat 数组（活引用） */
 export function chatArray() {
-    const c = getContext();
+    const c = st.getContext();
     return Array.isArray(c.chat) ? c.chat : [];
 }
 
 /** chat_metadata（活引用，随聊天文件走，删聊天即无） */
 export function chatMetadata() {
-    const c = getContext();
+    const c = st.getContext();
     return c.chatMetadata ?? null;
 }
 
@@ -74,7 +74,7 @@ export function dropRoot() {
 
 /** 为日志准备的短标识，便于人核对 */
 export function describeIdentity() {
-    const ctx = getContext();
+    const ctx = st.getContext();
     const kind = ctx.groupId ? '群聊' : '单人';
     return `${kind}·${ctx.name2 || ctx.name1 || '?'}·chat=${ctx.chatId ?? '-'}`;
 }

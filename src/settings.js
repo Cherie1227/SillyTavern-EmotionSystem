@@ -54,9 +54,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
     modelCache: { endpoint: '', fetchedAt: 0, ids: [] },
 });
 
+/** 深拷贝。不用 structuredClone：手机端的 WebView 版本可能太旧 */
+function cloneDefaults() {
+    return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+}
+
 /** 深合并默认值，防老配置缺字段导致 undefined 扩散 */
 export function withDefaults(raw) {
-    const base = structuredClone(DEFAULT_SETTINGS);
+    const base = cloneDefaults();
     if (!raw || typeof raw !== 'object') return base;
     for (const [key, value] of Object.entries(raw)) {
         if (!(key in base)) continue;

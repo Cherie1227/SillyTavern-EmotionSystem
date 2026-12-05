@@ -12,9 +12,11 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const TOKEN_FILE = 'D:/系统/.git-token';
-const cwd = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+// 必须用 fileURLToPath：.pathname 会把中文目录名编成 %E7%B3%BB…，作为 cwd 会直接 ENOENT
+const cwd = fileURLToPath(new URL('..', import.meta.url));
 
 const rawUrl = (process.argv[2] ?? '').trim();
 if (!rawUrl) {
