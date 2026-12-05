@@ -45,3 +45,13 @@ test('重名且没有头像时不猜测角色，也不把整个角色库加入�
     const result = discoverCandidates({ characters: duplicated, characterId: null, chat: [{ name: '角色 A', mes: '正文' }] });
     assert.deepEqual(result, []);
 });
+
+test('角色识别遍历全量聊天，语境窗口小不丢较早出场的角色', () => {
+    const chat = [
+        message,
+        { name: '角色 C', mes: '有效正文', is_user: false, original_avatar: 'C.png' },
+        { name: '角色 A', mes: '已隐藏的正文', is_system: true, original_avatar: 'A.png' },
+    ];
+    const result = discoverCandidates({ characters: roster, chat, historyLength: 1 });
+    assert.deepEqual(result.map(item => item.characterId), ['C.png', 'B.png']);
+});

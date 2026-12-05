@@ -11,6 +11,15 @@ const fact = (anchorQuote, reactionQuote = '') => ({ evidenceId: 'one', type: 'p
     subjectId: id, awareness: 'self', anchorQuote, reactionQuote, connection: '' });
 const proof = (evidenceQuote, fields) => ({ evidenceId: 'one', evidenceQuote, ...fields });
 
+test('R-CLK-04｜判定证据入口拦截假设中的时长，数实物不干扰真实时长', () => {
+    const minutesFrom = timeQuote => verifyAppraisalEvidence({
+        turnId, characters: [], timeQuote, storyTimeAdvanceMinutes: 20,
+    }, { targetText: timeQuote }).storyTimeAdvanceMinutes;
+    assert.equal(minutesFrom('若是过了二十分钟，她就会出门。'), 0);
+    assert.equal(minutesFrom('纸盒里还剩三块糕，过了二十分钟她吃完了。'), 20);
+    assert.equal(minutesFrom('过了二十分钟，她收起了书。'), 20);
+});
+
 test('原样核对同一事实的两条有序证据，并用当事人明确的轻度感受结算', () => {
     const event = '余理把晾好的样布叠好。';
     const reaction = '她有一点高兴。';

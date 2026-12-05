@@ -39,13 +39,54 @@ function normalizeEntry(entry, defaultBook = '', defaultUid) {
         content: String(entry.content ?? '').trim() };
 }
 
-function bookEntries(book, data) {
+function bookEntries(book, data, normalize = normalizeEntry) {
     if (!data?.entries || typeof data.entries !== 'object') return [];
-    return Object.entries(data.entries).map(([uid, entry]) => normalizeEntry(entry, book, uid)).filter(Boolean);
+    return Object.entries(data.entries).map(([uid, entry]) => normalize(entry, book, uid)).filter(Boolean);
 }
 
 export function worldbookRows(book, data) {
     return bookEntries(book, data).map(({ content, keys, ...row }) => row);
+}
+
+const dateDigits = '[0-9〇零一二三四五六七八九十两]';
+const declaredDate = new RegExp(
+    `^(?:${dateDigits}{1,4}年(?:${dateDigits}{1,3}月(?:${dateDigits}{1,3}[日号])?)?|${dateDigits}{1,3}月${dateDigits}{1,3}[日号])$`,
+    'u',
+);
+
+function declaredCharacterName(content) {
+    let name = '';
+    const fields = /^[ \t\u3000]*(?:角色名|姓名)[ \t\u3000]*[：:][ \t\u3000]*([^\r\n]*)$/gmu;
+    for (const [, field] of content.matchAll(fields)) {
+        const candidate = field.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+        if (!candidate || candidate.length > 80
+            || !/^[\p{L}\p{M}\p{N} .·・'’_-]+$/u.test(candidate) || !/\p{L}/u.test(candidate)
+            || declaredDate.test(candidate)) return '';
+        if (name && name.toLocaleLowerCase('en-US') !== candidate.toLocaleLowerCase('en-US')) return '';
+        name ||= candidate;
+    }
+    return name;
+}
+
+export function worldbookRoleRows(book, data) {
+    return bookEntries(book, data, (entry, requestedBook, uid) => {
+        const row = normalizeEntry(entry, requestedBook, uid);
+        if (!row) return null;
+        const bookName = String(requestedBook || row.book);
+        const rawKeys = entry.key ?? entry.keys;
+        const keys = Array.isArray(rawKeys)
+            ? rawKeys.filter(key => typeof key === 'string').map(key => key.trim()).filter(Boolean)
+            : [];
+        return {
+            ...row,
+            book: bookName,
+            entryId: worldEntryId(bookName, row.uid),
+            keys,
+            sourceType: identifySource(entry, row.title, keys),
+            keysAreRegex: entry.keysAreRegex === true || entry.use_regex === true || entry.useRegex === true || entry.isRegex === true,
+            declaredName: declaredCharacterName(row.content),
+        };
+    });
 }
 
 export function prepareWorldActivations(entries) {

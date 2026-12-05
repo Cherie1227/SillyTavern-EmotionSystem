@@ -38,6 +38,15 @@ test('悬浮面板和设置模板没有重复 ID，普通设置字段都有默�
     assert.match(renderer, /root\(\)\?\.querySelectorAll\('\[data-setting\]'\)/);
 });
 
+test('世界书收录保留其他条目和用户填写名称后的确认入口', () => {
+    for (const id of ['emotion-system-world-import', 'emotion-system-world-import-refresh', 'emotion-system-world-import-status']) {
+        assert.match(panel, new RegExp(`id="${id}"`));
+    }
+    assert.match(renderer, /其他条目/);
+    assert.match(renderer, /确认收录/);
+    assert.match(renderer, /onImportWorldCharacter\(\{\s*entryId: entry\.entryId, book, characterName, expectedContent: entry\.content/);
+});
+
 test('多套 API 方案与密钥偏好控件完整，密钥不走普通设置持久化', () => {
     for (const id of [
         'emotion-system-api-profile', 'emotion-system-api-profile-new', 'emotion-system-api-profile-save',
@@ -86,8 +95,7 @@ test('标签名快捷规则和本地试过滤已接入面板', () => {
     assert.match(renderer, /function renderPreprocessPreview\(\)/);
     assert.match(renderer, /emotion-system-preprocess-format/);
     assert.match(renderer, /addEventListener\('input', renderPreprocessPreview\)/);
-    assert.ok(DEFAULT_SETTINGS.judgePreprocessRules.every((rule) => rule.format === 'tag'));
-    assert.deepEqual(DEFAULT_SETTINGS.judgePreprocessRules.map((rule) => rule.pattern), ['content', 'secrets', 'pocket_status', '摘要']);
+    assert.deepEqual(DEFAULT_SETTINGS.judgePreprocessRules, []);
 });
 
 test('更新保护提供滚动备份、文件导入导出和安全恢复入口', () => {

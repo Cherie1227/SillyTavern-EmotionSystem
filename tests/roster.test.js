@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildCharacterRoster, createWorldCharacter, synchronizeCharacterRoster, userRosterEntry } from '../core/roster.js';
 import { createCharacterState, createChatState } from '../core/state.js';
 import { normalizeAppraisal } from '../core/schema.js';
+import * as worldbooks from '../core/worldbooks.js';
 
 const cards = [{ characterId: 'A.png', characterName: '角色 A', profile: '克制', characterKind: 'card' }];
 const worldInfoEntries = [{ entryId: '7', title: '酒馆老板', content: '经营街角酒馆，重视承诺' }];
@@ -59,9 +60,75 @@ test('世界书只有明确收录才建立角色，保留条目来源且不重�
     assert.equal(character.characterId, 'npc:酒馆老板');
     assert.equal(character.profileSource, 'world');
     assert.equal(character.sourceEntryId, '7');
+    assert.equal(character.trackingEnabled, true);
     state.characters[character.characterId] = character;
     assert.throws(() => createWorldCharacter(state, '7', worldInfoEntries), /已有同名角色/);
     assert.throws(() => createWorldCharacter(state, 'missing', worldInfoEntries), /已失效/);
+});
+
+test('世界书人物读取保留完整内容与关键词，条目标识使用实际读取的书', () => {
+    const content = '人物资料'.repeat(100) + '\n角色名：米拉';
+    const keys = Array.from({ length: 23 }, (_, i) => `称谓${i}`);
+    const data = { entries: { 7: { book: '旧来源', comment: '档案标题', key: keys, use_regex: true, content } } };
+    assert.deepEqual(worldbooks.worldbookRoleRows('当前世界书', data), [{
+        book: '当前世界书', uid: '7', entryId: worldbooks.worldEntryId('当前世界书', '7'),
+        title: '档案标题', keys, sourceType: 'world', disabled: false, content,
+        keysAreRegex: true, declaredName: '米拉',
+    }]);
+    const [preview] = worldbooks.worldbookRows('当前世界书', data);
+    assert.deepEqual(preview, {
+        book: '旧来源', uid: '7', entryId: worldbooks.worldEntryId('旧来源', '7'),
+        title: '档案标题', sourceType: 'world', disabled: false,
+    });
+});
+
+test('标题和普通正文仅作条目，明确而单一的姓名字段才给人物提示', () => {
+    const cases = [
+        ['人物档案\r\n 姓名: Ａｎａ·兰\r\n　角色名：Ana·兰', 'Ana·兰'],
+        ['档案\n角色名：三月七', '三月七'],
+        ['角色名：甲\n姓名：乙', ''],
+        ['日期资料\n姓名：2026年12月5日', ''],
+        ['日期资料\n姓名：二〇二六年十二月五日', ''],
+        ['日期资料\n姓名：2026-12-05', ''],
+        ['叙述说姓名：甲在附近。', ''],
+        ['姓名：<strong>甲</strong>', ''],
+        [`姓名：${'长'.repeat(81)}`, ''],
+    ];
+    const data = { entries: Object.fromEntries(cases.map(([content], i) => [i, { title: '标题', content }])) };
+    assert.deepEqual(worldbooks.worldbookRoleRows('书', data).map(row => row.declaredName), cases.map(([, name]) => name));
+});
+
+test('确认手填姓名可将世界书角色暂停后保存，仍按相同条目找到资料', () => {
+    const state = createChatState();
+    const sources = [{ entryId: 'row:7', title: '山间旅店', content: '主人经营山间旅店', sourceType: 'world' }];
+    const paused = createWorldCharacter(state, 'row:7', sources, { characterName: ' 叶 行 ', trackingEnabled: false });
+    assert.equal(paused.characterId, 'npc:叶 行');
+    assert.equal(paused.characterName, '叶 行');
+    assert.equal(paused.profile, sources[0].content);
+    assert.equal(paused.sourceEntryId, 'row:7');
+    assert.equal(paused.trackingEnabled, false);
+    assert.deepEqual(state.characters, {});
+    state.characters[paused.characterId] = paused;
+    const roster = buildCharacterRoster({ state, worldInfoEntries: sources });
+    assert.equal(roster.worldEntries[0].matchedCharacterId, paused.characterId);
+    assert.throws(() => createWorldCharacter(state, 'row:7', sources, { characterName: '另一名称' }), /条目已收录/);
+});
+
+test('确认建档复核当前角色卡、人设、停用状态、条目来源和重复 UID', () => {
+    const state = createChatState();
+    const source = { entryId: 'row:7', title: '档案', content: '资料', sourceType: 'world' };
+    const knownCharacters = [
+        { characterName: 'Ｍｉｒａ', characterId: 'card-a', characterKind: 'card' },
+        userRosterEntry({ name: '旅人', avatar: 'persona.png' }),
+    ];
+    for (const characterName of ['mira', '旅人']) {
+        assert.throws(() => createWorldCharacter(state, source.entryId, [source], { characterName, knownCharacters }), /已有同名角色/);
+    }
+    assert.throws(() => createWorldCharacter(state, source.entryId, [source, { ...source }]), /不唯一/);
+    assert.throws(() => createWorldCharacter(state, source.entryId, [{ ...source, disabled: true }]), /停用/);
+    assert.throws(() => createWorldCharacter(state, source.entryId, [{ ...source, sourceType: 'anima-history' }]), /不能收录/);
+    assert.throws(() => createWorldCharacter(state, source.entryId, [source], { characterName: ' ' }), /请填写/);
+    assert.throws(() => createWorldCharacter(state, source.entryId, [source], { characterName: '甲\n乙' }), /一行文本/);
 });
 
 test('同一用户人设 ID 稳定，关闭追踪的已有状态仍保留', () => {

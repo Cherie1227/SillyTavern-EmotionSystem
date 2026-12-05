@@ -1,6 +1,6 @@
 import { clone } from './state.js';
 import { createTurnId } from './prompt.js';
-import { buildJudgeInput } from './judge-input.js';
+import { buildJudgeInput, SAVED_READABLE_HISTORY_MODE } from './judge-input.js';
 import { runPersonalityAnalysis } from './personality-workflow.js';
 import { runRelationshipAnalysis } from './relationship-workflow.js';
 
@@ -32,7 +32,9 @@ export async function rejudgeObservationModules(state, {turnId,messageIndex,modu
     const frame = state.affectHistory?.frames?.[journal?.frameKey];
     const local = { ...host, getState:() => draft, save:async () => {},
         input:index => frame ? buildJudgeInput({chat:host.chat(),targetMessageIndex:index,
-            historyLength:frame.historyLength,preprocessRules:frame.preprocessRules}) : host.input(index),
+            historyLength: frame.historyLength, historyMode: frame.historyMode ?? SAVED_READABLE_HISTORY_MODE,
+            preprocessRules: frame.preprocessRules, preprocessingVersion: frame.preprocessingVersion ?? 'v1',
+            excludeVariableUpdates: frame.excludeVariableUpdates, ...host.preprocessOptions?.(frame) }) : host.input(index),
         getEntry:id => {
             const live = host.getEntry(id) || draft.characters[id];
             if (!live || live.trackingEnabled === false) return live;

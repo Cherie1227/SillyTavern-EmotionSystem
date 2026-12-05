@@ -370,8 +370,10 @@
                 <div id="emotion-system-roster-list" class="emotion-system-roster-list"></div>
             </section>
 
-            <details class="emotion-system-card es-settings-disclosure"><summary>收录世界书人物</summary><div class="es-settings-content">
-                <p class="emotion-system-card-note">世界书可能包含地点、规则和物品，因此不会自动全部当作角色。确认标题是人物后，再收录其档案与零值状态。</p>
+            <details id="emotion-system-world-import" class="emotion-system-card es-settings-disclosure"><summary>收录世界书人物</summary><div class="es-settings-content">
+                <p class="emotion-system-card-note">有姓名线索的条目优先显示。其他条目可展开查看，填写角色名后确认收录。</p>
+                <div class="emotion-system-inline-buttons"><button id="emotion-system-world-import-refresh" class="menu_button" type="button">重新读取关联世界书</button></div>
+                <div id="emotion-system-world-import-status" class="emotion-system-api-status" role="status"></div>
                 <div id="emotion-system-world-list" class="emotion-system-world-list"></div>
             </div></details>
 
@@ -452,7 +454,8 @@
                     <p class="emotion-system-card-note">标签名模式直接填 content，多个标签用逗号分隔；“提取”读取标签内部，“排除”删除整个配对区块。高级正则仍可使用；HTML 注释、脚本和样式始终移除。</p>
                     <div id="emotion-system-preprocess-rules" class="emotion-system-preprocess-rules"></div>
                     <div class="emotion-system-inline-buttons"><button id="emotion-system-preprocess-add" class="menu_button" type="button">添加规则</button><button id="emotion-system-preprocess-reset" class="menu_button" type="button">恢复默认规则</button></div>
-                    <div id="emotion-system-preprocess-status" class="emotion-system-api-status" role="status">标签名不需要尖括号；正则支持 /正则/flags 和裸正则。规则失焦后保存，输入时即可试过滤。</div>
+                    <div id="emotion-system-preprocess-status" class="emotion-system-api-status" role="status">标签名不需要尖括号。规则失焦后保存，输入时可试过滤。</div>
+                    <label><input data-setting="excludeVariableUpdates" type="checkbox" />过滤变量更新块</label>
                     <div class="emotion-system-preprocess-preview">
                         <label for="emotion-system-preprocess-sample">粘贴一段正文试过滤<textarea id="emotion-system-preprocess-sample" rows="5" spellcheck="false" placeholder="例如：<content>保留这段正文<secrets>排除这段秘密</secrets></content>"></textarea></label>
                         <pre id="emotion-system-preprocess-output" class="emotion-system-preprocess-output">粘贴正文后，这里会立即显示过滤结果。</pre>
@@ -531,7 +534,7 @@
                 <label class="checkbox_label" for="emotion-system-auto-relationship"><input id="emotion-system-auto-relationship" data-setting="relationshipAutoAnalysis" type="checkbox" /><span><strong>随正文自动分析角色与玩家的关系</strong><small>关闭后仍可在关系页手动分析</small></span></label>
                 <label class="checkbox_label" for="emotion-system-track-npcs"><input id="emotion-system-track-npcs" data-setting="trackNarrativeNpcs" type="checkbox" /><span><strong>追踪正文中有名字或稳定称谓的 NPC</strong><small>只处理实际参与事件的 NPC</small></span></label>
                 <div class="emotion-system-form-grid">
-                    <label for="emotion-system-history">判定读取的最近消息数<input id="emotion-system-history" data-setting="historyLength" type="number" min="4" max="40" step="1" /><small>包含最新目标正文，旧楼只作背景</small></label>
+                    <label for="emotion-system-history">判定参考的前置楼数<input id="emotion-system-history" data-setting="historyLength" type="number" min="4" max="40" step="1" /><small>按楼位往前取，隐藏或空楼跳过，读取的旧楼只供理解语境。</small></label>
                     <label for="emotion-system-max-updated">每轮更新角色上限<input id="emotion-system-max-updated" data-setting="maxUpdatedCharacters" type="number" min="1" max="20" step="1" /><small>只结算实际受影响者，不会凑人数；不限制单角色更新项目数</small></label>
                     <label for="emotion-system-half-life">PAD 剧情时间半衰期（分钟）<input id="emotion-system-half-life" data-setting="padHalfLifeMinutes" type="number" min="1" max="10080" step="1" /><small>不使用现实离线时间</small></label>
                 </div>

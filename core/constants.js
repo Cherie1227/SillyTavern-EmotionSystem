@@ -1,4 +1,5 @@
 import { DEFAULT_API_TIMEOUT_MS } from './api-profiles.js';
+import { p } from '../src/domain/params/index.js';
 
 export const STORAGE_KEY = 'emotion_system_v1';
 export const SCHEMA_VERSION = 2;
@@ -10,14 +11,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     injectionEnabled: true,
     injectHabits: true,
     trackNarrativeNpcs: true,
-    historyLength: 12,
+    historyLength: p('P-INP-01'),
     maxUpdatedCharacters: 4,
-    judgePreprocessRules: [
-        { id: 'extract-content', mode: 'extract', format: 'tag', pattern: 'content', enabled: true },
-        { id: 'exclude-secrets', mode: 'exclude', format: 'tag', pattern: 'secrets', enabled: true },
-        { id: 'exclude-pocket-status', mode: 'exclude', format: 'tag', pattern: 'pocket_status', enabled: true },
-        { id: 'exclude-summary', mode: 'exclude', format: 'tag', pattern: '摘要', enabled: true },
-    ],
+    judgePreprocessRules: [],
+    excludeVariableUpdates: true,
     injectionDepth: 2,
     maxInjectedCharacters: 3,
     maxInjectedEmotions: 4,

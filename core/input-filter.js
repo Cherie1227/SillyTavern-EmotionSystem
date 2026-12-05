@@ -100,9 +100,14 @@ function normalizePlainText(value) {
 }
 
 // Machine envelopes are excluded before user extraction rules can strip their origin.
-export function stripMachineBlocks(input) {
-    const raw = String(input || '').replace(/&lt;(\/?(?:角色状态集|ANIMA_(?:Chat_History|Knowledge)_Container)(?:\s[^<>]*?)?)&gt;/giu, '<$1>');
-    const tokens = /<(\/?)(角色状态集|ANIMA_(?:Chat_History|Knowledge)_Container)(?=[\s/>])[^>]*>|\[(\/|END_)?(ANIMA_(?:Chat_History|Knowledge)_Container)(_END)?\]|<\/?content(?=[\s/>])[^>]*>/giu;
+export function stripMachineBlocks(input, { excludeVariableUpdates = false } = {}) {
+    const names = '角色状态集|ANIMA_(?:Chat_History|Knowledge)_Container' + (excludeVariableUpdates ? '|updatevariable' : '');
+    const encoded = new RegExp(`&lt;(/?(?:${names})(?:\\s[^<>]*?)?)&gt;`, 'giu');
+    const raw = String(input || '').replace(encoded, '<$1>');
+    const tokens = new RegExp(
+        `<(/?)(${names})(?=[\\s/>])[^>]*>|\\[(/|END_)?(ANIMA_(?:Chat_History|Knowledge)_Container)(_END)?\\]|</?content(?=[\\s/>])[^>]*>`,
+        'giu',
+    );
     const stack = [];
     let result = '', cursor = 0;
     for (const match of raw.matchAll(tokens)) {
@@ -127,13 +132,157 @@ export function stripMachineBlocks(input) {
     return result + (stack.length ? '' : raw.slice(cursor));
 }
 
-export function filterJudgeText(rawText, { preprocessRules = [] } = {}) {
+const NON_PROSE = /<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s>])[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/giu;
+const CLOCK_COMMENT = /^<!--\s*SDC-start\s*\|[\s\S]*?-->$/u;
+const READ_MACRO_HEAD = /^\s*get(?:global)?var\s*::/iu;
+const UNRESOLVED_READ = /^\s*\{\{\s*get(?:global)?var\s*::/iu;
+const WRITE_MACRO_HEAD = /^\s*(?:(?:set|add|inc|dec|delete|flush)(?:global)?var|set(?:global)?var(?:key|index))(?=\s|::|$)/iu;
+const WRITE_SHORT_MACRO_HEAD = /^\s*[.$][\p{L}\p{N}_.-]+\s*(?:\+\+|--|\+=|-=|\|\|=|\?\?=|=(?!=))/u;
+
+function* macroExpressions(text) {
+    const macros = [];
+    for (const token of text.matchAll(/<!--[\s\S]*?-->|\{\{|\}\}/gu)) {
+        if (token[0].startsWith('<!--')) {
+            const parent = macros.at(-1);
+            if (parent) parent.pureChildren = false;
+            continue;
+        }
+        if (token[0] === '{{') {
+            const parent = macros.at(-1);
+            if (parent) parent.headEnd ??= token.index;
+            macros.push({ start: token.index, pureChildren: true, containsWrite: false });
+            continue;
+        }
+        const macro = macros.pop();
+        if (!macro) continue;
+        const head = text.slice(macro.start + 2, macro.headEnd ?? token.index);
+        const reading = READ_MACRO_HEAD.test(head);
+        const pure = reading && macro.pureChildren;
+        const writing = macro.containsWrite || WRITE_MACRO_HEAD.test(head) || WRITE_SHORT_MACRO_HEAD.test(head);
+        const parent = macros.at(-1);
+        if (parent) {
+            parent.pureChildren &&= pure;
+            parent.containsWrite ||= writing;
+            continue;
+        }
+        yield { start: macro.start, end: token.index + token[0].length, reading, pure, writing };
+    }
+}
+
+function replaceMacros(text, replacement) {
+    const pieces = [];
+    let cursor = 0;
+    for (const macro of macroExpressions(text)) {
+        const value = replacement(macro);
+        if (value === undefined) continue;
+        pieces.push(text.slice(cursor, macro.start), value);
+        cursor = macro.end;
+    }
+    pieces.push(text.slice(cursor));
+    return pieces.join('');
+}
+
+function processMacros(text, expandReadMacro) {
+    let unresolvedReadMacros = 0;
+    const prose = replaceMacros(text, ({ start, end, reading, pure, writing }) => {
+        if (!writing && !reading) return undefined;
+        let expanded;
+        if (pure && !writing && typeof expandReadMacro === 'function') {
+            const expression = text.slice(start, end);
+            try {
+                // Hand the complete expression to the existing read-only resolver once.
+                // Nested macros have only been checked for read-only syntax here.
+                const value = expandReadMacro(expression);
+                if (typeof value === 'string' && value !== expression && !UNRESOLVED_READ.test(value)) {
+                    expanded = value;
+                } else if (typeof value === 'boolean' || Number.isFinite(value)) {
+                    expanded = String(value);
+                }
+            } catch {
+                // Failed or unavailable reads use the same empty input.
+            }
+        }
+        if (reading && expanded === undefined) unresolvedReadMacros++;
+        if (expanded?.includes('{{')) {
+            // A variable value may itself contain macro-like text. Never evaluate it.
+            return replaceMacros(expanded, macro => macro.writing ? '' : undefined);
+        }
+        return expanded ?? '';
+    });
+    return { text: prose, unresolvedReadMacros };
+}
+
+function stripNonProse(text, includeClockBody) {
+    const markers = [];
+    let removed = 0;
+    const prose = text.replace(NON_PROSE, (markup, _tag, offset) => {
+        if (includeClockBody && CLOCK_COMMENT.test(markup)) {
+            markers.push({ index: offset - removed, markup });
+        }
+        removed += markup.length - 1;
+        return ' ';
+    });
+    return { text: prose, markers };
+}
+
+function projectRanges(text, markers, ranges, separator = '') {
+    const projected = [];
+    let length = 0;
+    const parts = ranges.map(([start, end], i) => {
+        if (i) length += separator.length;
+        for (const marker of markers) {
+            if (marker.index >= start && marker.index < end) {
+                projected.push({ ...marker, index: length + marker.index - start });
+            }
+        }
+        length += end - start;
+        return text.slice(start, end);
+    });
+    return { text: parts.join(separator), markers: projected };
+}
+
+function normalizeClockText(text, markers) {
+    // Protect retained markers while normalizing the same formatting as the model text.
+    const decoded = decodeEntities(text);
+    let prefix = '\uE000clock';
+    while (decoded.includes(prefix)) prefix += '\uE000';
+    let cursor = 0;
+    const parts = markers.map((marker, i) => {
+        const piece = text.slice(cursor, marker.index) + ` ${prefix}${i}\uE001 `;
+        cursor = marker.index + 1;
+        return piece;
+    });
+    parts.push(text.slice(cursor));
+    return normalizePlainText(parts.join('')).replace(new RegExp(prefix + '(\\d+)\uE001', 'gu'),
+        (_, index) => markers[Number(index)].markup);
+}
+
+export function filterJudgeText(rawText, {
+    preprocessRules = [],
+    expandReadMacro,
+    excludeVariableUpdates = true,
+    includeClockBody = false,
+    preprocessingVersion = 'v2',
+} = {}) {
     const original = String(rawText || '').replace(/\r\n?/gu, '\n');
     const rules = normalizePreprocessRules(preprocessRules);
-    let text = stripMachineBlocks(original)
-        .replace(/<!--[\s\S]*?-->/gu, ' ')
-        .replace(/<script(?:\s[^>]*)?>[\s\S]*?<\/script\s*>/giu, ' ')
-        .replace(/<style(?:\s[^>]*)?>[\s\S]*?<\/style\s*>/giu, ' ');
+    const legacy = preprocessingVersion === 'v1';
+    const machineOptions = { excludeVariableUpdates: !legacy && excludeVariableUpdates };
+    let text = stripMachineBlocks(original, machineOptions);
+    let markers = [];
+    let unresolvedReadMacros = 0;
+    if (legacy) {
+        text = text.replace(/<!--[\s\S]*?-->/gu, ' ')
+            .replace(/<script(?:\s[^>]*)?>[\s\S]*?<\/script\s*>/giu, ' ')
+            .replace(/<style(?:\s[^>]*)?>[\s\S]*?<\/style\s*>/giu, ' ');
+    } else {
+        // Script and comment contents never reach the resolver. Preserve original
+        // clock markers until the final shared preprocessing projection below.
+        text = text.replace(NON_PROSE, markup => includeClockBody && CLOCK_COMMENT.test(markup) ? markup : ' ');
+        const expanded = processMacros(text, expandReadMacro);
+        unresolvedReadMacros = expanded.unresolvedReadMacros;
+        ({ text, markers } = stripNonProse(stripMachineBlocks(expanded.text, machineOptions), includeClockBody));
+    }
     const ruleReports = [];
     let extractMatched = false;
     let enabledExtractCount = 0;
@@ -150,7 +299,10 @@ export function filterJudgeText(rawText, { preprocessRules = [] } = {}) {
         };
         ruleReports.push(report);
         if (!rule.enabled) return;
-        const regex = compileRule(rule, index);
+        let regex = compileRule(rule, index);
+        if (rule.mode === 'extract' && markers.length && !regex.hasIndices) {
+            regex = new RegExp(regex.source, regex.flags + 'd');
+        }
         if (rule.mode === 'extract') {
             enabledExtractCount += 1;
             const matches = [...text.matchAll(regex)];
@@ -158,21 +310,42 @@ export function filterJudgeText(rawText, { preprocessRules = [] } = {}) {
             report.matched = matches.length > 0;
             if (!matches.length) return;
             extractMatched = true;
-            text = matches.map((match) => rule.format === 'tag'
-                ? match.groups?.content ?? ''
-                : match[1] ?? match[0]).join('\n\n');
+            if (markers.length) {
+                const ranges = matches.map(match => rule.format === 'tag'
+                    ? match.indices.groups.content
+                    : match.indices[1] ?? match.indices[0]);
+                ({ text, markers } = projectRanges(text, markers, ranges, '\n\n'));
+            } else {
+                text = matches.map((match) => rule.format === 'tag'
+                    ? match.groups?.content ?? ''
+                    : match[1] ?? match[0]).join('\n\n');
+            }
         } else {
             const matches = [...text.matchAll(regex)];
             report.matchCount = matches.length;
             report.matched = matches.length > 0;
-            if (matches.length) text = text.replace(regex, ' ');
+            if (!matches.length) return;
+            if (markers.length) {
+                let cursor = 0;
+                const ranges = matches.map(match => {
+                    const range = [cursor, match.index];
+                    cursor = match.index + match[0].length;
+                    return range;
+                });
+                ranges.push([cursor, text.length]);
+                ({ text, markers } = projectRanges(text, markers, ranges, ' '));
+            } else {
+                text = text.replace(regex, ' ');
+            }
         }
     });
 
     const filtered = normalizePlainText(text);
     return {
         text: filtered,
+        ...(includeClockBody ? { clockBody: markers.length ? normalizeClockText(text, markers) : filtered } : {}),
         report: {
+            ...(!legacy ? { unresolvedReadMacros } : {}),
             rules: ruleReports,
             extractMatched,
             enabledExtractCount,

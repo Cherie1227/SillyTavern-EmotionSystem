@@ -113,6 +113,10 @@ function textReport(data) {
             const targetText = String(target.text || '');
             const contextCount = report.contextCount ?? floor.judgeInput.contextMessages?.length ?? 0;
             lines.push(`判定读取（过滤后的最新目标正文）：原始 ${report.originalLength ?? '?'} → 过滤后 ${report.filteredLength ?? targetText.length} 字符｜上下文 ${contextCount} 条｜提取回退 ${report.fallback ? '是' : '否'}`);
+            if (Number.isInteger(report.unresolvedReadMacros)) {
+                const unresolved = report.unresolvedReadMacros + (report.unresolvedContextMacros ?? 0);
+                lines.push(`  未展开的读取宏 ${unresolved} 个｜本楼可解析的绝对时间点 ${report.absoluteTimePoints ?? 0} 个`);
+            }
             for (const [index, rule] of (report.rules || []).entries()) {
                 lines.push(`  规则 ${index + 1}｜${rule.mode === 'extract' ? '提取' : '排除'}｜${rule.format === 'tag' ? '标签名' : '正则'}｜${rule.enabled ? '启用' : '停用'}｜命中 ${rule.matchCount || 0} 次｜${rule.pattern}`);
             }

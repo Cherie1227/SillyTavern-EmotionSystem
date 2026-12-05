@@ -59,6 +59,7 @@ export function createEmotionPanelController({
     getChatState,
     getHostContext = () => globalThis.SillyTavern?.getContext?.(),
     getSettings,
+    getPreprocessOptions = () => ({ excludeVariableUpdates: getSettings().excludeVariableUpdates }),
     saveSettings,
     onAnalyze, getManualAnalysisTarget, onReanalyze,
     onPersonalityAnalyze,
@@ -78,6 +79,7 @@ export function createEmotionPanelController({
     onSyncRoster,
     onCharacterTrackingChange,
     onImportWorldCharacter,
+    getWorldbookRoleCandidates,
     getWorldbookSources,
     getWorldbookRows,
     onWorldbookPreferencesChange,
@@ -120,6 +122,8 @@ export function createEmotionPanelController({
     let connectionCheck = '';
     let connectionGeneration = 0;
     let rosterNavigation = 0;
+    let worldImportLoad = 0;
+    let worldRoleEntries = null;
     const runtimeApiKeys = new Map();
     const personality = createPersonalityPage({
         getChatState, getRoster, getPersonalityPlayer, getHostContext, onPersonalityAnalyze,
@@ -450,34 +454,105 @@ export function createEmotionPanelController({
         }
         if (!filtered.length) container.append(make('div', 'emotion-system-empty', roster.characters.length ? '当前筛选下没有角色。' : '还没有角色。点击“同步角色来源”，或在下方收录世界书人物、手动建档。'));
 
-        const worldList = byId('emotion-system-world-list');
-        worldList?.replaceChildren();
-        for (const entry of roster.worldEntries) {
-            const item = make('article', 'emotion-system-world-entry');
-            const copy = make('div', 'emotion-system-world-copy');
-            copy.append(make('strong', '', entry.name || '未命名条目'), make('small', '', `条目 ID：${entry.entryId}`));
-            const preview = make('details');
-            preview.append(make('summary', '', '查看条目内容'), make('p', '', entry.content));
-            copy.append(preview);
-            const button = make('button', 'menu_button', entry.matchedCharacterId ? '已在名单' : '收录为角色');
-            button.type = 'button';
-            button.disabled = Boolean(entry.matchedCharacterId);
-            button.addEventListener('click', async () => {
-                button.disabled = true;
-                try {
-                    const character = await onImportWorldCharacter?.(entry.entryId);
-                    await onSyncRoster?.();
-                    setRosterStatus(`已收录“${character?.characterName || entry.name}”，数值保存在当前聊天。`);
-                    renderRoster();
-                } catch (error) {
-                    setRosterStatus(`收录失败：${error.message}`, true);
-                    button.disabled = false;
-                }
-            });
-            item.append(copy, button);
-            worldList?.append(item);
+    }
+
+    function worldRoleRow(entry) {
+        const item = make('article', 'emotion-system-world-entry');
+        const copy = make('div', 'emotion-system-world-copy');
+        copy.append(make('strong', '', entry.title || '未命名条目'));
+        if (entry.book) copy.append(make('small', '', entry.book));
+        if (entry.matchedKeyword) copy.append(make('small', '', `匹配关键词 ${entry.matchedKeyword}`));
+        if (entry.conflicting) copy.append(make('small', '', '姓名线索有歧义，请核对条目'));
+        if (entry.existingName) copy.append(make('small', '', `线索匹配名单中的 ${entry.existingName}`));
+        const preview = make('details');
+        preview.append(make('summary', '', '查看条目内容'), make('p', '', entry.content));
+        copy.append(preview);
+        item.append(copy);
+        if (entry.imported || !entry.canImport) {
+            item.append(make('small', '', entry.imported ? '已收录' : '条目当前不可收录'));
+            return item;
         }
-        if (!roster.worldEntries.length) worldList?.append(make('div', 'emotion-system-empty', '当前没有已激活的世界书条目。条目激活后，点击“同步角色来源”刷新这里。'));
+
+        const controls = entry.existingName ? make('details') : copy;
+        if (entry.existingName) {
+            controls.append(make('summary', '', '手动指定另一角色'));
+            copy.append(controls);
+        }
+        const nameLabel = make('label');
+        const name = make('input');
+        name.type = 'text';
+        name.maxLength = 80;
+        name.value = entry.existingName ? '' : entry.suggestedName;
+        nameLabel.append(make('span', '', '角色名'), name);
+        controls.append(nameLabel);
+        const button = make('button', 'menu_button', '确认收录');
+        button.type = 'button';
+        button.disabled = !name.value.trim();
+        name.addEventListener('input', () => { button.disabled = !name.value.trim(); });
+        button.addEventListener('click', async () => {
+            const characterName = name.value.trim();
+            if (!characterName) return;
+            const load = worldImportLoad;
+            name.disabled = true;
+            button.disabled = true;
+            try {
+                const book = entry.fromActiveSnapshot ? undefined : entry.book;
+                const character = await onImportWorldCharacter({
+                    entryId: entry.entryId, book, characterName, expectedContent: entry.content,
+                });
+                if (load !== worldImportLoad) return;
+                entry.imported = true;
+                button.textContent = '已收录';
+                text('emotion-system-world-import-status', `已收录 ${character.characterName}。如需分析，可在角色名单中开启参与判定。`);
+                renderRoster();
+            } catch (error) {
+                if (load !== worldImportLoad) return;
+                text('emotion-system-world-import-status', `收录失败。 ${error.message}`);
+                name.disabled = false;
+                button.disabled = false;
+            }
+        });
+        if (entry.existingName) controls.append(button);
+        else item.append(button);
+        return item;
+    }
+
+    function renderWorldRoleEntries() {
+        const worldList = byId('emotion-system-world-list');
+        if (!worldList || !worldRoleEntries) return;
+        worldList.replaceChildren();
+        const others = worldRoleEntries.filter(entry => !entry.suggestedName);
+        for (const entry of worldRoleEntries) {
+            if (entry.suggestedName) worldList.append(worldRoleRow(entry));
+        }
+        if (others.length) {
+            if (others.length === worldRoleEntries.length) {
+                worldList.append(make('p', 'emotion-system-card-note', '暂未找到明确姓名，可展开其他条目选择。'));
+            }
+            const list = make('details');
+            list.append(make('summary', '', `其他条目（${others.length}）`));
+            for (const entry of others) list.append(worldRoleRow(entry));
+            worldList.append(list);
+        }
+        if (!worldRoleEntries.length) worldList.append(make('p', 'emotion-system-empty', '没有可查看的关联条目，可在下方手动建档。'));
+    }
+
+    async function refreshWorldRoleEntries() {
+        const load = ++worldImportLoad;
+        const refresh = byId('emotion-system-world-import-refresh');
+        if (refresh) refresh.disabled = true;
+        text('emotion-system-world-import-status', '正在读取关联世界书……');
+        try {
+            const { entries, failedBooks } = await getWorldbookRoleCandidates();
+            if (load !== worldImportLoad) return;
+            worldRoleEntries = entries;
+            renderWorldRoleEntries();
+            text('emotion-system-world-import-status', failedBooks.length ? `读取失败的世界书：${failedBooks.join('、')}` : '');
+        } catch (error) {
+            if (load === worldImportLoad) text('emotion-system-world-import-status', `读取失败。 ${error.message}`);
+        } finally {
+            if (load === worldImportLoad && refresh) refresh.disabled = false;
+        }
     }
 
     async function synchronizeRosterFromUi() {
@@ -696,7 +771,7 @@ export function createEmotionPanelController({
             return;
         }
         try {
-            const result = filterJudgeText(sample, { preprocessRules: draftPreprocessRules() });
+            const result = filterJudgeText(sample, { ...getPreprocessOptions(), preprocessRules: draftPreprocessRules() });
             output.textContent = result.text || '[过滤后为空]';
             const enabled = result.report.rules.filter((rule) => rule.enabled);
             const matches = enabled.reduce((sum, rule) => sum + rule.matchCount, 0);
@@ -822,7 +897,7 @@ export function createEmotionPanelController({
             row.append(enabled, mode, format, pattern, actions);
             container.append(row);
         });
-        if (!rules.length) container.append(make('div', 'emotion-system-empty', '当前没有预处理规则；仅移除 HTML 注释、脚本、样式和标签。'));
+        if (!rules.length) container.append(make('div', 'emotion-system-empty', '当前没有自定义提取或排除规则。'));
         renderPreprocessPreview();
     }
 
@@ -841,8 +916,8 @@ export function createEmotionPanelController({
     }
 
     function resetPreprocessRules() {
-        if (!globalThis.confirm('确定恢复默认的提取正文、排除秘密／状态栏／摘要规则吗？自定义规则会被替换。')) return;
-        savePreprocessRules(structuredClone(DEFAULT_SETTINGS.judgePreprocessRules), '已恢复默认标签名规则。');
+        if (!globalThis.confirm('确定清空自定义提取和排除规则吗？')) return;
+        savePreprocessRules(structuredClone(DEFAULT_SETTINGS.judgePreprocessRules), '已清空自定义规则。');
     }
 
     function prepareApiProfiles() {
@@ -1258,6 +1333,11 @@ export function createEmotionPanelController({
         byId('emotion-system-roster-search')?.addEventListener('input', renderRoster);
         byId('emotion-system-roster-source')?.addEventListener('change', renderRoster);
         byId('emotion-system-roster-tracking')?.addEventListener('change', renderRoster);
+        const worldImport = byId('emotion-system-world-import');
+        worldImport?.addEventListener('toggle', () => {
+            if (worldImport.open && !worldRoleEntries) void refreshWorldRoleEntries();
+        });
+        byId('emotion-system-world-import-refresh')?.addEventListener('click', () => void refreshWorldRoleEntries());
         byId('emotion-system-injection-copy')?.addEventListener('click', () => void copyPanelText(
             byId('emotion-system-injection-text'), byId('emotion-system-injection-copy-status'),
         ));
@@ -1272,6 +1352,7 @@ export function createEmotionPanelController({
                     : element.type === 'number' ? Number(element.value) : element.value;
                 saveSettings();
                 if (key === 'independentApiEnabled') updateApiVisibility();
+                if (key === 'excludeVariableUpdates') renderPreprocessPreview();
             });
         });
 
@@ -1553,6 +1634,14 @@ export function createEmotionPanelController({
             bottle.close(false);
             manual.reset();
             rosterNavigation++;
+            worldImportLoad++;
+            worldRoleEntries = null;
+            byId('emotion-system-world-list')?.replaceChildren();
+            const worldImport = byId('emotion-system-world-import');
+            if (worldImport) worldImport.open = false;
+            const worldRefresh = byId('emotion-system-world-import-refresh');
+            if (worldRefresh) worldRefresh.disabled = false;
+            text('emotion-system-world-import-status', '');
             selectedCharacterId = '';
             emotionPage.reset();
             personality.reset();

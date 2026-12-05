@@ -55,11 +55,16 @@ export function buildCharacterRoster({ state, candidates = [], userPersona = nul
     add(userRosterEntry(userPersona));
 
     const byName = new Map();
+    const byWorldEntry = new Map();
     for (const character of characters.values()) {
         const name = normalizeCharacterName(character.characterName).toLocaleLowerCase('en-US');
         const matches = byName.get(name) || [];
         matches.push(character.characterId);
         byName.set(name, matches);
+        if (character.sourceEntryId) {
+            const current = byWorldEntry.get(character.sourceEntryId);
+            byWorldEntry.set(character.sourceEntryId, current === undefined ? character.characterId : '');
+        }
     }
     const worldEntries = (worldInfoEntries || []).map((entry) => {
         const name = normalizeCharacterName(entry.title);
@@ -69,7 +74,7 @@ export function buildCharacterRoster({ state, candidates = [], userPersona = nul
             book: entry.book || '', uid: String(entry.uid ?? ''),
             name,
             content: entry.content,
-            matchedCharacterId: matches.length === 1 ? matches[0] : '',
+            matchedCharacterId: byWorldEntry.get(String(entry.entryId)) ?? (matches.length === 1 ? matches[0] : ''),
         };
     });
     return {
@@ -104,18 +109,36 @@ export function synchronizeCharacterRoster(rawState, options = {}) {
     return { state, roster, addedCharacterIds, changed };
 }
 
-export function createWorldCharacter(state, entryId, worldInfoEntries = []) {
-    const entry = (worldInfoEntries || []).find((item) => String(item.entryId) === String(entryId));
-    if (!entry) throw new Error('世界书条目已失效，请刷新角色来源后重试。');
-    const characterName = normalizeCharacterName(entry.title);
-    if (!characterName) throw new Error('这个世界书条目没有可作为角色名的标题。');
-    const matches = Object.values(state.characters).filter((character) => normalizeCharacterName(character.characterName).toLocaleLowerCase('en-US') === characterName.toLocaleLowerCase('en-US'));
-    if (matches.length) throw new Error(`名单中已有同名角色“${characterName}”，无需重复收录。`);
+export function createWorldCharacter(state, entryId, worldInfoEntries = [], {
+    characterName: confirmedName, trackingEnabled = true, knownCharacters = [],
+} = {}) {
+    const matches = (worldInfoEntries ?? []).filter(item => item && String(item.entryId) === String(entryId));
+    if (matches.length !== 1) throw new Error('世界书条目已失效或身份不唯一，请刷新角色来源后重试。');
+    const [entry] = matches;
+    if (entry.disabled || entry.disable || (entry.sourceType && entry.sourceType !== 'world')) {
+        throw new Error('这个世界书条目已停用或不能收录为角色。');
+    }
+    const enteredName = typeof confirmedName === 'string' ? confirmedName.trim() : confirmedName;
+    if (enteredName !== undefined && (typeof enteredName !== 'string' || enteredName.length > 80
+        || enteredName.normalize('NFKC').length > 80 || /[\u0000-\u001F\u007F]/u.test(enteredName))) {
+        throw new Error('角色名应为不超过 80 字的一行文本。');
+    }
+    const characterName = normalizeCharacterName(enteredName === undefined ? entry.title : enteredName);
+    if (!characterName) {
+        throw new Error(confirmedName === undefined ? '这个世界书条目没有可作为角色名的标题。' : '请填写需要收录的角色名。');
+    }
     const characterId = npcCharacterId(characterName);
+    const known = [...Object.values(state.characters), ...(knownCharacters ?? [])].filter(Boolean);
+    if (known.some(character => npcCharacterId(character.characterName) === characterId || character.characterId === characterId)) {
+        throw new Error(`名单中已有同名角色“${characterName}”，无需重复收录。`);
+    }
+    if (known.some(character => character.sourceEntryId === String(entry.entryId))) {
+        throw new Error('这个世界书条目已收录，无需重复建档。');
+    }
     const character = createCharacterState(characterId, characterName, 'npc');
     character.profile = String(entry.content || '');
     character.profileSource = 'world';
     character.sourceEntryId = String(entry.entryId);
-    character.trackingEnabled = true;
+    character.trackingEnabled = trackingEnabled === true;
     return character;
 }

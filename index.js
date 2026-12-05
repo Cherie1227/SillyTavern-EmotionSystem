@@ -24,11 +24,13 @@ import { recoverVariantRelationshipSources } from './core/relationship-variant.j
 import { listRelationshipPrompts, normalizeRelationshipSettings } from './core/relationship-sources.js';
 import { currentRelationshipSources, meaningfulSources, relationshipConfig, sourcesForRecordedTurn } from './core/relationship-context.js';
 import { messageBelongsToPlayer, personaIdentity, readUserPersona } from './core/profiles.js';
-import { MAX_PINNED, normalizeWorldbookPreferences, prepareWorldActivations, resolveWorldbookSnapshot, worldEntryId } from './core/worldbooks.js';
+import { MAX_PINNED, normalizeWorldbookPreferences, prepareWorldActivations, resolveWorldbookSnapshot, worldbookRoleRows, worldEntryId } from './core/worldbooks.js';
 import { listHostBooks, listHostRows, loadHostBook, readBookScopes, worldbookCapabilities } from './core/worldbook-host.js';
+import { worldbookImportCandidates } from './core/worldbook-import.js';
 import { API_MODULES, ensureApiProfiles, getActiveApiProfile, getModuleApiProfileId } from './core/api-profiles.js';
 import { buildTestLog } from './core/log-export.js';
-import { buildJudgeInput } from './core/judge-input.js';
+import { buildJudgeInput, FLOOR_HISTORY_MODE, SAVED_READABLE_HISTORY_MODE } from './core/judge-input.js';
+import { readHostVariableMacro } from './core/host-macros.js';
 import { buildCharacterRoster, createWorldCharacter, synchronizeCharacterRoster } from './core/roster.js';
 
 const PROMPT_ID = STORAGE_KEY;
@@ -171,7 +173,6 @@ function getCardCandidates() {
         groups: context.groups,
         groupId: context.groupId,
         chat: context.chat,
-        historyLength: getSettings().historyLength,
     });
 }
 
@@ -222,6 +223,33 @@ async function getWorldbookRows(book) {
     return rows;
 }
 
+async function getWorldbookRoleCandidates() {
+    const origin = chatIdentity(), ticket = session, host = liveContext();
+    const state = getChatState();
+    const preferences = state.worldbookPreferences;
+    const catalog = await listHostBooks(host, observedBookScopes, preferences);
+    const byId = new Map(rosterWorldEntries(state).map(entry => [entry.entryId, { ...entry, fromActiveSnapshot: true }]));
+    const selected = new Set([...preferences.books, ...preferences.pins.map(pin => pin.book)]);
+    for (const entry of byId.values()) if (entry.book) selected.add(entry.book);
+    const books = catalog.filter(book => !book.missing && (selected.has(book.name)
+        || (preferences.mode === 'follow' && book.scopes.length))).map(book => book.name);
+    const loaded = await Promise.allSettled(books.map(async book => {
+        const data = await loadHostBook(host, book);
+        if (!data?.entries) throw new Error('没有可读条目');
+        return worldbookRoleRows(book, data);
+    }));
+    if (origin !== chatIdentity() || ticket !== session) throw new Error('聊天已切换，请重新读取世界书。');
+    const failedBooks = [];
+    for (const [index, result] of loaded.entries()) {
+        if (result.status === 'fulfilled') {
+            for (const entry of result.value) byId.set(entry.entryId, entry);
+        } else {
+            failedBooks.push(books[index]);
+        }
+    }
+    return { entries: worldbookImportCandidates([...byId.values()], getRoster().characters), failedBooks };
+}
+
 async function onWorldbookPreferencesChange(next) {
     const origin = chatIdentity();
     if (new Set((next?.pins || []).map((pin) => worldEntryId(pin.book, pin.uid))).size > MAX_PINNED) {
@@ -248,10 +276,20 @@ function getPersonalityPlayer() {
     return personaIdentity(getUserPersona(), context.powerUserSettings?.personas, context.chat);
 }
 
+function judgePreprocessOptions(settings, frame) {
+    const host = liveContext();
+    return {
+        preprocessRules: frame?.preprocessRules ?? settings.judgePreprocessRules,
+        excludeVariableUpdates: frame?.excludeVariableUpdates ?? settings.excludeVariableUpdates,
+        preprocessingVersion: frame ? frame.preprocessingVersion ?? 'v1' : 'v2',
+        expandReadMacro: expression => readHostVariableMacro(host, expression),
+    };
+}
+
 function personalityInput(index) {
     const settings = getSettings();
     return buildJudgeInput({ chat: context.chat, targetMessageIndex: index,
-        historyLength: settings.historyLength, preprocessRules: settings.judgePreprocessRules });
+        historyLength: settings.historyLength, ...judgePreprocessOptions(settings) });
 }
 
 function relationshipSeed(state) {
@@ -295,7 +333,8 @@ function participantHost(current) {
         },
         getEntry: (id) => getRoster().characters.find((entry) => entry.characterId === id),
         input: personalityInput,
-        historyText: message => filterJudgeText(message.mes, { preprocessRules: getSettings().judgePreprocessRules }).text,
+        historyText: message => filterJudgeText(message.mes, judgePreprocessOptions(getSettings())).text,
+        preprocessOptions: frame => judgePreprocessOptions(getSettings(), frame),
         worldInfoForTurn: turnId => worldJudgeReferences(getChatState(), turnId),
         rawMessageForTurn: (turnId, index) => {
             const row = liveContext().chat?.[index];
@@ -456,14 +495,31 @@ async function setCharacterTracking(characterId, enabled) {
     refreshInjection();
 }
 
-async function importWorldCharacter(entryId) {
-    const state = getChatState();
-    const character = createWorldCharacter(state, entryId, rosterWorldEntries(state));
-    state.characters[character.characterId] = character;
-    state.revision += 1;
-    await saveChatState(state);
-    refreshInjection();
-    return character;
+function importWorldCharacter({ entryId, book, characterName, expectedContent }) {
+    const origin = chatIdentity(), ticket = session, host = liveContext();
+    const run = async () => {
+        const isCurrent = () => origin === chatIdentity() && ticket === session;
+        if (!isCurrent()) throw new Error('聊天已切换，请重新选择条目。');
+        const source = book ? worldbookRoleRows(book, await loadHostBook(host, book)) : rosterWorldEntries(getChatState());
+        if (!isCurrent()) throw new Error('聊天已切换，请重新选择条目。');
+        if (source.find(entry => entry.entryId === entryId)?.content !== expectedContent) {
+            throw new Error('条目内容已更新，请重新读取后再确认。');
+        }
+        const state = getChatState();
+        const character = createWorldCharacter(state, entryId, source, {
+            characterName,
+            knownCharacters: getRoster(state).characters,
+            trackingEnabled: false,
+        });
+        state.characters[character.characterId] = character;
+        state.revision += 1;
+        await saveChatState(state);
+        if (isCurrent()) refreshInjection();
+        return character;
+    };
+    const imported = analysisQueue.then(run, run);
+    analysisQueue = imported.catch(() => {});
+    return imported;
 }
 
 function injectionSnapshot(preview) {
@@ -618,7 +674,7 @@ function currentHabitContext(state, player, settings, excludedTurnId) {
         const owner = findLast(state.personalityTimeline, row => row.turnId === turnId)?.playerKey;
         if (owner && owner !== player.key) return null;
     }
-    const { text } = filterJudgeText(message.mes, { preprocessRules: settings.judgePreprocessRules });
+    const { text } = filterJudgeText(message.mes, judgePreprocessOptions(settings));
     if (!text) return null;
     const directCard = context.groupId == null && context.characterId != null
         ? context.characters?.[context.characterId] : null;
@@ -979,7 +1035,8 @@ function setRelationshipFrame(state, frame) {
 function affectFrame(candidates, userPersona, settings) {
     return { candidates: candidates.map(({characterId, characterName, characterKind, profile, profileSource}) =>
         ({characterId, characterName, characterKind, profile, profileSource})), userPersona, excludes: excludedCharacterNames(),
-        historyLength: settings.historyLength, preprocessRules: settings.judgePreprocessRules,
+        historyLength: settings.historyLength, historyMode: FLOOR_HISTORY_MODE, preprocessRules: settings.judgePreprocessRules,
+        preprocessingVersion: 'v2', excludeVariableUpdates: settings.excludeVariableUpdates,
         trackNarrativeNpcs: settings.trackNarrativeNpcs, maxUpdatedCharacters: settings.maxUpdatedCharacters };
 }
 
@@ -1056,7 +1113,8 @@ async function rejudgeAffectModules(state, {turnId, modules, current, messageInd
     const candidates = (frame?.candidates || getCandidates()).filter(c => c.profileSource !== 'narrative'
         || Object.hasOwn(before.characters,c.characterId));
     const judgeInput = buildJudgeInput({chat:context.chat, targetMessageIndex:messageIndex,
-        historyLength:historical.historyLength, preprocessRules:frame?.preprocessRules || settings.judgePreprocessRules});
+        historyLength: historical.historyLength, historyMode: frame ? frame.historyMode ?? SAVED_READABLE_HISTORY_MODE : FLOOR_HISTORY_MODE,
+        ...judgePreprocessOptions(settings, frame) });
     if (!judgeInput.targetMessage.text) throw new Error('该楼预处理后没有可重新分析的正文。');
     const trace = {};
     try {
@@ -1100,7 +1158,7 @@ async function analyzeMessage(manual, messageIndex, turnId, current, staticFrame
             chat: context.chat,
             targetMessageIndex: messageIndex,
             historyLength: settings.historyLength,
-            preprocessRules: settings.judgePreprocessRules,
+            ...judgePreprocessOptions(settings),
         });
         if (!judgeInput.targetMessage.text) {
             const playerKey = getPersonalityPlayer().key;
@@ -1270,6 +1328,7 @@ async function mountPanel() {
         let autoBuild = autoEnabled && getSettings().relationshipAutoAnalysis;
         const controller = createEmotionPanelController({
             getHostContext: liveContext,
+            getPreprocessOptions: () => judgePreprocessOptions(getSettings()),
             getChatState,
             getSettings,
             getInjectionPreview,
@@ -1308,6 +1367,7 @@ async function mountPanel() {
             getWorldbookSources, getWorldbookRows, onWorldbookPreferencesChange,
             onSyncRoster: syncCharacterRoster,
             onCharacterTrackingChange: setCharacterTracking,
+            getWorldbookRoleCandidates,
             onImportWorldCharacter: importWorldCharacter,
             getBackups: getStateBackups,
             onExportBackup: exportStateBackup,
@@ -1443,7 +1503,8 @@ async function resumeAffectEdits(manual = false) {
             : Object.values(before.characters).filter(c => c.trackingEnabled);
         const known = knownCharacters(before, candidates);
         const judgeInput = buildJudgeInput({ chat: context.chat, targetMessageIndex: index,
-            historyLength: historicalSettings.historyLength, preprocessRules: historicalSettings.preprocessRules || settings.judgePreprocessRules });
+            historyLength: historicalSettings.historyLength, historyMode: frame ? frame.historyMode ?? SAVED_READABLE_HISTORY_MODE : FLOOR_HISTORY_MODE,
+            ...judgePreprocessOptions(settings, frame) });
         const digest = affectDigest(before, judgeInput, candidates);
         const commit = (update) => {
             const latest = getChatState();

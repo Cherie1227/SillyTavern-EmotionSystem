@@ -1,3 +1,5 @@
+import { isHypotheticalClause } from '../src/domain/time/index.js';
+
 // The judge proposes an elapsed duration; only an independently readable time phrase can confirm it.
 const chineseDigits = '零一二三四五六七八九';
 const englishNumbers = { a:1, an:1, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, half:.5 };
@@ -47,7 +49,7 @@ function clockTimes(clause) {
 export function confirmsElapsed(quote, proposed) {
     if (!quote || !(proposed > 0)) return false;
     for (const clause of quote.split(/[。！？!?；;\n]/u)) {
-        if (/如果|假如|计划|预计|将在|还要等|还剩|(?:约好|约定).{0,10}(?:后|点)|\b(?:will|would|plans? to|in the future)\b/iu.test(clause)) continue;
+        if (isHypotheticalClause(clause) || /(?:约好|约定).{0,10}(?:后|点)/u.test(clause)) continue;
         const aligns = minutes => minutes > 0 && Math.abs(minutes - proposed) < .01;
         if (clockTimes(clause).some(aligns)) return true;
         const durations = [...clause.matchAll(quantities)];
