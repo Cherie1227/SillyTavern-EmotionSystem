@@ -1,0 +1,286 @@
+import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
+import { isDescriptiveFacet } from '../domain/personality/index.js';
+import { acceptedLoadAmount, deriveRealtimeReadings, INITIAL_REALTIME_STATE, RESTING_HEART_RATE } from '../domain/realtime/index.js';
+
+export const JUDGEMENT_SECTION_LABELS = Object.freeze({
+    emotion: '情绪',
+    desire: '欲望与行动',
+    state: '实时状态',
+    relationship: '关系',
+    personality: '人格',
+    external: '作者账本',
+});
+
+// Labels from E-EMO-ROOT and the relationship definitions in the v2 specification.
+const EMOTIONS = {
+    anger: '愤怒', disgust: '厌恶', contempt: '轻蔑', envy: '嫉妒',
+    sadness: '悲伤', disappointment: '失望', loneliness: '孤独', resignation: '认命',
+    fear: '恐惧', anxiety: '焦虑', joy: '喜悦', relief: '宽慰', pride: '自豪',
+    hope: '期待', attraction: '心动', shame: '羞耻', guilt: '内疚',
+};
+const PAD_LABELS = { p: '愉悦度', a: '唤醒度', d: '掌控感' };
+const INITIAL_METRICS = [
+    ...Object.entries(PAD_LABELS).map(([axis, label]) => [label, INITIAL_REALTIME_STATE.pad[axis]]),
+    ['运动强度', INITIAL_REALTIME_STATE.motion],
+    ['压力', INITIAL_REALTIME_STATE.load.stress],
+    ['疲劳', INITIAL_REALTIME_STATE.load.fatigue],
+];
+const INITIAL_ENERGY = deriveRealtimeReadings(INITIAL_REALTIME_STATE).energy;
+const RELATIONSHIP_LABELS = {
+    liking: '好感', trust: '信任', respect: '尊重', attachment: '依恋', tension: '紧张', resentment: '积怨',
+};
+const RELATIONSHIP_GRADES = { light: '轻微', meaningful: '有意义', major: '重大', decisive: '决定性' };
+const RESPONSE_LABELS = {
+    acted: '已行动', restrained: '已克制', deferred: '已安排暂缓', opportunity: '机会变化', unmet: '未达成',
+};
+const OUTCOME_LABELS = { success: '成功', failure: '失败', partial: '部分达成', unknown: '结果未定' };
+const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+
+function element(doc, tag, text, className) {
+    const node = doc.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function number(value) {
+    return numberFormat.format(Object.is(value, -0) ? 0 : value);
+}
+
+function metric(label, value, suffix = '') {
+    return Number.isFinite(value) ? [label, number(value) + suffix] : null;
+}
+
+function desireCategory({ rootCategory, polarity }) {
+    if (rootCategory === 'giveTake') return polarity === 1 ? '给予' : '索取';
+    return rootCategory || '已有欲望';
+}
+
+function evidenceList(doc, evidence) {
+    const quotes = [...new Set(evidence.map(item => item?.quote).filter(Boolean))];
+    if (!quotes.length) return null;
+    const details = element(doc, 'details', undefined, 'emov2-result-evidence');
+    const list = element(doc, 'ul', undefined, 'emov2-result-list');
+    for (const quote of quotes) list.append(element(doc, 'li', quote));
+    details.append(element(doc, 'summary', `查看原文依据（${quotes.length}）`), list);
+    return details;
+}
+
+function renderMetrics(doc, values) {
+    const list = element(doc, 'dl', undefined, 'emov2-result-metrics');
+    for (const [label, value] of values) {
+        const item = element(doc, 'div');
+        item.append(element(doc, 'dt', label), element(doc, 'dd', value));
+        list.append(item);
+    }
+    return list;
+}
+
+function renderSection(doc, name, {
+    lines = [], metrics = [], evidence = [], note, failed, vitals = [],
+}) {
+    const section = element(doc, 'section', undefined, 'emov2-result-block');
+    section.append(element(doc, 'h5', name));
+    if (failed || (!lines.length && !metrics.length)) {
+        const message = failed ? '该区未通过校验。' : '本轮没有可显示的观察。';
+        section.append(element(doc, 'p', message, 'emov2-result-muted'));
+        return section;
+    }
+    if (metrics.length) section.append(renderMetrics(doc, metrics));
+    if (note) section.append(element(doc, 'p', note, 'emov2-result-muted'));
+    if (lines.length) {
+        const list = element(doc, 'ul', undefined, 'emov2-result-list');
+        for (const line of lines) list.append(element(doc, 'li', line));
+        section.append(list);
+    }
+    const details = evidenceList(doc, evidence);
+    if (details) section.append(details);
+    if (vitals.length) {
+        const readings = element(doc, 'details', undefined, 'emov2-result-technical');
+        readings.append(element(doc, 'summary', '生理读数'), renderMetrics(doc, vitals));
+        section.append(readings);
+    }
+    return section;
+}
+
+function emotionData(rows, computation, targetName) {
+    const roots = rows.flatMap(row => row.roots ?? []);
+    const metrics = [...new Set(roots.map(root => root.rootId))]
+        .map(rootId => metric(EMOTIONS[rootId], computation?.roots?.[rootId]?.value)).filter(Boolean);
+    const lines = [];
+    const evidence = [];
+    for (const { rootId, stimulus = [], repair = [] } of roots) {
+        for (const [operation, observations] of [['刺激', stimulus], ['修复', repair]]) {
+            for (const observation of observations) {
+                const { strength, sourceId, targetId, targetEvidence } = observation;
+                lines.push([
+                    `${EMOTIONS[rootId]} · ${operation}强度 ${number(strength)}`,
+                    sourceId,
+                    targetId && `对象 ${targetName(targetId)}`,
+                ].filter(Boolean).join(' · '));
+                evidence.push(observation, targetEvidence);
+            }
+        }
+    }
+    return { lines, metrics, evidence };
+}
+
+function stateData(rows, computation) {
+    const lines = [];
+    const observed = new Map();
+    const evidence = [];
+    const record = (label, value) => observed.set(label, Number.isFinite(value) ? number(value) : '待试算');
+    for (const { pad, motion, motionEvidence, stressDelta, fatigueDelta } of rows) {
+        for (const [key, label] of Object.entries(PAD_LABELS)) {
+            if (pad?.[key] === undefined) continue;
+            record(label, computation?.pad?.[key]);
+            lines.push(`${label} · ${pad[key]}`);
+            evidence.push(pad);
+        }
+        if (motion !== undefined) {
+            record('运动强度', computation?.motion);
+            lines.push(`运动强度 · ${motion}`);
+            evidence.push(motionEvidence);
+        }
+        for (const [key, label, delta] of [['stress', '压力', stressDelta], ['fatigue', '疲劳', fatigueDelta]]) {
+            const amount = acceptedLoadAmount(delta);
+            if (amount === undefined) continue;
+            record(label, computation?.load?.[key]);
+            const signedAmount = amount > 0 ? `+${number(amount)}` : number(amount);
+            lines.push(`${label}变化观察 ${signedAmount} · ${delta.cause}`);
+            evidence.push(delta);
+        }
+    }
+    const fatigue = observed.get('疲劳');
+    const energy = fatigue === undefined ? number(INITIAL_ENERGY)
+        : fatigue === '待试算' ? fatigue : number(deriveRealtimeReadings(computation).energy);
+    return {
+        lines, evidence,
+        metrics: INITIAL_METRICS.map(([label, initial]) => [label, observed.get(label) ?? number(initial)]),
+        vitals: [
+            ['静息心率', `${RESTING_HEART_RATE} 次/分`],
+            ['呼吸', '待校准'],
+            ['面色', '待接入'], ['指尖温度', '待接入'],
+            ['剩余精力', energy],
+        ],
+    };
+}
+
+function desireData(rows, computation, targetName) {
+    const computed = computation?.desires ?? [];
+    const lines = computed.map(desire => [
+        desire.type,
+        desire.target && `对象 ${targetName(desire.target)}`,
+        RESPONSE_LABELS[desire.motivation.response],
+        `执着度 ${number(desire.drive)}`, `紧迫度 ${number(desire.urgency)}`,
+        `挫败度 ${number(desire.frustration)}`,
+    ].filter(Boolean).join(' · '));
+    const hasComputedKey = row => computed.some(desire => desire.id === row.id || (
+        desire.rootCategory === row.rootCategory && desire.polarity === row.polarity && desire.target === row.target));
+    const evidence = [];
+    for (const { inferredCandidates = [], desires = [] } of rows) {
+        for (const candidate of inferredCandidates) {
+            if (!hasComputedKey(candidate)) {
+                lines.push(`候选 · ${desireCategory(candidate)} · 对象 ${targetName(candidate.target)} · 源于${EMOTIONS[candidate.rootId]}`);
+            }
+            evidence.push(candidate);
+        }
+        for (const desire of desires) {
+            if (!hasComputedKey(desire)) {
+                lines.push([
+                    desireCategory(desire),
+                    desire.target && `对象 ${targetName(desire.target)}`,
+                    RESPONSE_LABELS[desire.response],
+                    desire.outcome && OUTCOME_LABELS[desire.outcome.status],
+                    desire.silenceKind === 'restrained' && '已证实克制',
+                    desire.silenceKind === 'ignored' && '未回应',
+                ].filter(Boolean).join(' · '));
+            }
+            evidence.push(desire, desire.responseEvidence, desire.outcome, desire.driveDelta,
+                desire.readinessEvidence, desire.silenceEvidence, desire.replySignal);
+        }
+    }
+    return { lines, evidence, note: lines.length && !computed.length ? '本轮观察与候选' : undefined };
+}
+
+function relationshipData(rows, targetName) {
+    const lines = [];
+    const evidence = [];
+    for (const { targetId, effects = [] } of rows) {
+        for (const effect of effects) {
+            lines.push([
+                `对${targetName(targetId)}：${RELATIONSHIP_LABELS[effect.field]}${effect.direction > 0 ? '上升' : '下降'}倾向`,
+                `观察强度 ${number(effect.strength)}`,
+                RELATIONSHIP_GRADES[effect.grade],
+                effect.matter,
+            ].filter(Boolean).join(' · '));
+            evidence.push(effect);
+        }
+    }
+    return { lines, evidence };
+}
+
+function personalityData(rows, computation) {
+    const observations = rows.flatMap(row => row.observations ?? []);
+    const anchors = rows.flatMap(row => row.anchors ?? []);
+    const codes = new Set([...observations, ...anchors].map(item => item.code));
+    const metrics = [...codes].filter(code => !isDescriptiveFacet(code))
+        .map(code => metric(PERSONALITY_LABELS[code], computation?.facets?.[code]?.current)).filter(Boolean);
+    const lines = observations.map(item => [
+        PERSONALITY_LABELS[item.code] ?? `维度 ${item.code}`,
+        item.direction === 0 ? '情境观察' : item.direction > 0 ? '正向观察' : '负向观察',
+        item.contextId,
+    ].filter(Boolean).join(' · '));
+    for (const code of codes) {
+        if (isDescriptiveFacet(code) && !observations.some(item => item.code === code)) lines.push(PERSONALITY_LABELS[code]);
+    }
+    return { lines, metrics, evidence: [...anchors, ...observations] };
+}
+
+export function renderJudgementCards(container, {
+    participants = [], observations = {}, calculation, currentUserId, currentUserName, failedSections = [],
+} = {}) {
+    const doc = container.ownerDocument;
+    const names = new Map(participants.map(role => [role.characterId, role.name || role.characterId]));
+    if (currentUserId) names.set(currentUserId, currentUserName || '当前用户');
+    const targetName = target => names.get(target) ?? target;
+    const computed = new Map(calculation?.characters?.map(row => [row.characterId, row]) ?? []);
+    const failed = new Set(failedSections);
+    const cards = [];
+
+    for (const { characterId, modules } of participants) {
+        const requested = new Set(modules);
+        const read = key => (observations[key]?.characters ?? []).filter(row => row.characterId === characterId);
+        const ledger = (observations.external?.ledgerReadings ?? []).filter(row => row.characterId === characterId);
+        if (!requested.size && !ledger.length) continue;
+        const card = element(doc, 'article', undefined, 'emov2-result-card');
+        card.append(element(doc, 'h4', names.get(characterId), 'emov2-result-heading'));
+        for (const [key, label] of Object.entries(JUDGEMENT_SECTION_LABELS)) {
+            if (key === 'external') {
+                if (ledger.length) card.append(renderSection(doc, label, {
+                    lines: ledger.map(item => `${item.key} · ${item.stageName ?? item.rawText}`),
+                    evidence: ledger,
+                }));
+                continue;
+            }
+            if (!requested.has(key)) continue;
+            if (failed.has(key)) {
+                card.append(renderSection(doc, label, { failed: true }));
+                continue;
+            }
+            const rows = read(key);
+            const character = computed.get(characterId);
+            const data = {
+                emotion: () => emotionData(rows, character?.emotion, targetName),
+                desire: () => desireData(rows, character?.desire, targetName),
+                state: () => stateData(rows, character?.realtime),
+                relationship: () => relationshipData(rows, targetName),
+                personality: () => personalityData(rows, character?.personality),
+            }[key]();
+            card.append(renderSection(doc, label, data));
+        }
+        cards.push(card);
+    }
+
+    container.replaceChildren(...cards);
+}

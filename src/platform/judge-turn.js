@@ -202,6 +202,9 @@ export function buildJudgeTurn({
         }),
         frame: Object.freeze({
             roles: Object.freeze(participants),
+            knownTargets: Object.freeze([...known.values()].map(role => Object.freeze({
+                characterId: role.characterId, name: role.characterName, aliases: Object.freeze([...role.aliases]),
+            }))),
             context: Object.freeze(historical),
             current: Object.freeze(current),
             currentUserId: userId,

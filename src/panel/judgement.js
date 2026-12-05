@@ -1,5 +1,5 @@
 import { callDirect } from '../api.js';
-import { reduceEmotionAndRealtime } from '../domain/emotion-and-realtime.js';
+import { calculateJudgementPreview } from '../domain/judgement-preview.js';
 import { createRoleSwitch, suggestRoleImport } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
@@ -8,6 +8,7 @@ import { activeSwipeText } from '../platform/anchor.js';
 import { makeGuard } from '../platform/context.js';
 import { buildJudgeTurn, isJudgeTurnCurrent } from '../platform/judge-turn.js';
 import { checkApiConfig } from '../settings.js';
+import { bindJudgementResult } from './judgement-result.js';
 
 const SKIP_REASON = {
     noReadableRoleReply: '末楼没有可判定的角色回复。',
@@ -42,13 +43,20 @@ function initialSelection(context, roles, cfg) {
     }).suggestedIds);
 }
 
-export function bindJudgementPanel(root, { getConfig, getContext, getParticipants, loadPersonaAvatar }) {
+export function bindJudgementPanel(root, { getConfig, getContext, getParticipants, loadPersonaAvatar, showRoles, showResult }) {
     const preview = root.querySelector('#emov2_judge_preview');
     const roster = root.querySelector('#emov2_judge_roles');
     const run = root.querySelector('#emov2_run_once');
     const cancel = root.querySelector('#emov2_judge_cancel');
     const status = root.querySelector('#emov2_judge_result');
-    const output = root.querySelector('#emov2_judge_observations');
+    const resultPage = bindJudgementResult(root, {
+        showRoles() {
+            showRoles?.();
+            if (preview) preview.open = true;
+            run?.focus();
+        },
+        showResult,
+    });
     let selection = null;
     let running = null;
 
@@ -78,10 +86,7 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
 
     function clearResult() {
         if (status) status.textContent = '';
-        if (output) {
-            output.textContent = '';
-            output.hidden = true;
-        }
+        resultPage.clear();
     }
 
     function invalidate() {
@@ -139,7 +144,7 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
             }
 
             status.textContent = '正在判定最新一楼…';
-            const result = await runJudgement(turn.frame, {
+            const result = await runJudgement({ ...turn.frame, initializePersonality: true }, {
                 trigger: 'manual',
                 maxTokens: cfg.maxTokens,
                 signal: controller.signal,
@@ -158,36 +163,27 @@ export function bindJudgementPanel(root, { getConfig, getContext, getParticipant
             if (controller.signal.aborted || !guard.isValid()) return;
             if (result.status !== 'accepted') {
                 status.textContent = result.status === 'stale' ? '聊天内容已经变化，请重新试跑。'
-                    : `判定没有可用结果（${result.reason ?? result.status}）。`;
+                    : '试跑结束，请查看判定结果。';
+                if (result.status !== 'stale') resultPage.publish(result, turn);
                 return;
             }
-            const extra = [];
-            if (turn.diagnostics.truncatedByQuota.length) extra.push(`角色超额跳过 ${turn.diagnostics.truncatedByQuota.length} 个`);
-            if (turn.diagnostics.relationshipSkips.length) extra.push('部分关系缺少已知对象');
-            if (result.parsed.failedSections.length) extra.push(`未通过校验 ${result.parsed.failedSections.length} 区`);
-            if (result.diagnostics.length) extra.push(`${result.diagnostics.length} 条诊断`);
+            const notices = [];
+            if (turn.diagnostics.truncatedByQuota.length) notices.push(`因角色数量上限，跳过 ${turn.diagnostics.truncatedByQuota.length} 人。`);
+            if (turn.diagnostics.relationshipSkips.length) notices.push('未能确认本聊天的玩家身份，已跳过相关关系判定。');
             const observations = result.parsed.sections;
-            const display = { observations };
+            let calculation;
+            let issues;
             try {
-                const projected = reduceEmotionAndRealtime(undefined, {
-                    participants: turn.frame.roles, sections: observations, timing: turn.timing,
-                });
-                const characters = Object.entries(projected.characters).map(([characterId, { emotion, realtime }]) => ({
-                    characterId, emotion, realtime,
+                ({ calculation, issues } = calculateJudgementPreview({
+                    frame: turn.frame, timing: turn.timing, sections: observations,
+                    failedSections: result.parsed.failedSections,
                 }));
-                if (characters.length) display.calculation = {
-                    baseline: 'initial',
-                    storyMinute: projected.clock.source === 'none' ? null : projected.clock.end,
-                    characters,
-                };
-                if (projected.diagnostics.length) extra.push(`${projected.diagnostics.length} 条试算诊断`);
             } catch (error) {
-                console.error('[情绪系统 v2] 情绪和实时状态试算失败', error);
-                extra.push('情绪和实时状态试算失败');
+                console.error('[情绪系统 v2] 状态数值试算失败', error);
+                notices.push('状态数值试算失败。');
             }
-            status.textContent = [`试跑完成，共发出 ${result.calls} 次请求`, ...extra].join(' · ');
-            output.textContent = JSON.stringify(display, null, 2);
-            output.hidden = false;
+            status.textContent = '试跑完成，可在「判定结果」查看。';
+            resultPage.publish(result, turn, { calculation, issues, notices });
         } catch {
             if (!controller.signal.aborted && guard.isValid()) status.textContent = '判定试跑失败，请检查配置后重试。';
         } finally {

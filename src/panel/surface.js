@@ -80,9 +80,17 @@ export function mountPanelSurface(content, settingsHost) {
 
 export function bindPanelViews(content) {
     const tabs = content.querySelector('#emov2_tabs');
-    const buttons = [content.querySelector('#emov2_tab_roles'), content.querySelector('#emov2_tab_settings')];
-    const views = [content.querySelector('#emov2_view_roles'), content.querySelector('#emov2_view_settings')];
-    if (!tabs || buttons.includes(null) || views.includes(null)) return;
+    const buttons = [
+        content.querySelector('#emov2_tab_roles'),
+        content.querySelector('#emov2_tab_result'),
+        content.querySelector('#emov2_tab_settings'),
+    ];
+    const views = [
+        content.querySelector('#emov2_view_roles'),
+        content.querySelector('#emov2_view_result'),
+        content.querySelector('#emov2_view_settings'),
+    ];
+    if (!tabs || buttons.some(button => !button) || views.some(view => !view)) return {};
 
     function select(index, moveFocus = false) {
         for (const [position, button] of buttons.entries()) {
@@ -91,12 +99,20 @@ export function bindPanelViews(content) {
             button.tabIndex = selected ? 0 : -1;
             views[position].hidden = !selected;
         }
-        if (moveFocus) buttons[index].focus();
+        const scrollArea = content.closest?.('.emov2-dialog-body');
+        if (scrollArea) scrollArea.scrollTop = 0;
+        if (moveFocus && content.closest?.('.emov2-dialog')?.open) buttons[index].focus({ preventScroll: true });
     }
     for (const [index, button] of buttons.entries()) {
         button.addEventListener('click', () => select(index));
         button.addEventListener('keydown', event => {
-            const destinations = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
+            const count = buttons.length;
+            const destinations = {
+                ArrowLeft: (index + count - 1) % count,
+                ArrowRight: (index + 1) % count,
+                Home: 0,
+                End: count - 1,
+            };
             const next = destinations[event.key];
             if (!Number.isInteger(next)) return;
             event.preventDefault();
@@ -105,4 +121,5 @@ export function bindPanelViews(content) {
     }
     select(0);
     tabs.hidden = false;
+    return { showRoles: () => select(0, true), showResult: () => select(1, true) };
 }

@@ -1,9 +1,12 @@
 import { p } from '../domain/params/index.js';
 import { clamp } from '../domain/primitives/index.js';
+import { DESIRE_ROOT_CATEGORIES } from '../domain/desire/emotion-links.js';
 import { readJudgeJson } from './response-json.js';
+import { createDesireActorCheck } from './desire-actor.js';
+import { readPersonalityAnchors, reconcilePersonalityAnchors } from './personality.js';
 import {
-    directlyAttributesRelationship, exactEvidence, hasExplicitEmotionTarget,
-    indexCurrentMessages, isRecord, nonempty, relationshipCandidate, verifyLedgerValue,
+    createDesireTargetResolver, directlyAttributesRelationship, exactEvidence, hasExplicitEmotionTarget,
+    indexCurrentMessages, isRecord, nonempty, relationshipCandidate, verifiedPersonalitySource, verifyLedgerValue,
 } from './response-evidence.js';
 
 export const JUDGE_MODULES = Object.freeze(['emotion', 'desire', 'state', 'relationship', 'personality']);
@@ -12,10 +15,7 @@ const emotionRoots = new Set([
     'anger', 'disgust', 'contempt', 'envy', 'sadness', 'disappointment', 'loneliness', 'resignation',
     'fear', 'anxiety', 'joy', 'relief', 'pride', 'hope', 'attraction', 'shame', 'guilt',
 ]);
-const desireCategories = new Set([
-    '亲近／融合', '情欲', '被认可', '被需要', '好奇／探知', 'giveTake', '支配／控制',
-    '占有／排他', '保护', '报复／惩罚', '自我惩罚', '逃避', '求证', '施虐／以痛为乐',
-]);
+const desireCategories = new Set(DESIRE_ROOT_CATEGORIES);
 const responses = new Set(['acted', 'restrained', 'deferred', 'none', 'opportunity', 'unmet']);
 const actionResponses = new Set(['acted', 'restrained', 'deferred']);
 const outcomes = new Set(['success', 'failure', 'partial', 'unknown']);
@@ -84,16 +84,21 @@ function normalizeEmotion(character, context) {
     return { roots };
 }
 
-function desireIdentity(record) {
-    if (!desireCategories.has(record.rootCategory) || !nonempty(record.target)) return null;
-    if (record.rootCategory === 'giveTake' ? !sign(record.polarity) : record.polarity !== 0) return null;
-    return { rootCategory: record.rootCategory, target: record.target, polarity: record.polarity };
+function desireIdentity(record, context, kind) {
+    if (!desireCategories.has(record.rootCategory) || typeof record.target !== 'string'
+        || ((kind === 'candidate' || record.target.length) && !nonempty(record.target))
+        || (record.rootCategory === 'giveTake' ? !sign(record.polarity) : record.polarity !== 0)) {
+        return context.report(kind === 'candidate' ? 'invalid-desire-candidate' : 'invalid-new-desire');
+    }
+    const target = context.resolveDesireTarget(record.target);
+    if (target === null) return context.report('ambiguous-desire-target');
+    return { rootCategory: record.rootCategory, target, polarity: record.polarity };
 }
 
 function normalizeCandidate(record, context) {
     if (!isRecord(record) || !emotionRoots.has(record.rootId)) return context.report('invalid-desire-candidate');
-    const identity = desireIdentity(record);
-    if (!identity) return context.report('invalid-desire-candidate');
+    const identity = desireIdentity(record, context, 'candidate');
+    if (!identity) return null;
     const evidence = exactEvidence(record, context);
     return evidence ? { ...identity, rootId: record.rootId, ...evidence } : null;
 }
@@ -133,6 +138,14 @@ function normalizeReplySignal(signal, characterId, desire, context) {
     return context.report('invalid-reply-signal');
 }
 
+function acceptActionImpact(result, impact, report) {
+    if (!Number.isFinite(impact)) {
+        report(impact === undefined ? 'missing-action-impact' : 'invalid-action-impact');
+        return;
+    }
+    result.responseStrength = strengthOf(impact, report);
+}
+
 function normalizeDesire(record, characterId, context) {
     if (!isRecord(record)) return context.report('invalid-desire');
     let identity;
@@ -145,8 +158,9 @@ function normalizeDesire(record, characterId, context) {
         identity = { id: record.id };
         if (desireCategories.has(existingCategory)) identity.rootCategory = existingCategory;
     } else {
-        const newIdentity = desireIdentity(record);
-        if (!newIdentity || !nonempty(record.type) || [...record.type].length > p('P-INJ-07')) {
+        const newIdentity = desireIdentity(record, context, 'explicit');
+        if (!newIdentity) return null;
+        if (!nonempty(record.type) || [...record.type].length > p('P-INJ-07')) {
             return context.report('invalid-new-desire');
         }
         const evidence = exactEvidence(record, context);
@@ -159,6 +173,12 @@ function normalizeDesire(record, characterId, context) {
         readiness: 0,
         silenceKind: 'none',
     };
+    if (record.abandon !== undefined) {
+        if (identity.id) {
+            const evidence = exactEvidence(record.abandon, context);
+            if (evidence) result.abandon = evidence;
+        } else context.report('unregistered-desire-abandonment');
+    }
     if (record.driveDelta !== undefined) {
         const driveDelta = normalizeMeasuredEvent(record.driveDelta, 'drive-delta', context);
         if (driveDelta) result.driveDelta = driveDelta;
@@ -170,9 +190,12 @@ function normalizeDesire(record, characterId, context) {
     if (record.response !== undefined && record.response !== 'none') {
         if (responses.has(record.response)) {
             const evidence = exactEvidence(record.responseEvidence, context);
-            if (evidence) {
+            if (evidence && actionResponses.has(record.response) && !context.acceptsDesireActor(characterId, evidence)) {
+                context.report('wrong-desire-action-actor');
+            } else if (evidence) {
                 result.response = record.response;
                 result.responseEvidence = evidence;
+                if (actionResponses.has(result.response)) acceptActionImpact(result, record.actionImpact, context.report);
             }
         } else context.report('invalid-desire-response');
     }
@@ -190,11 +213,12 @@ function normalizeDesire(record, characterId, context) {
     }
     if (!actionResponses.has(result.response) && record.silenceKind === 'restrained') {
         const evidence = exactEvidence(record.silenceEvidence ?? record.responseEvidence, context);
-        if (evidence && context.verifyRestraint?.({
+        if (evidence && context.acceptsDesireActor(characterId, evidence) && context.verifyRestraint?.({
             characterId, desire: result, evidence, message: context.current.get(evidence.messageRef),
         }) === true) {
             result.silenceKind = 'restrained';
             result.silenceEvidence = evidence;
+            acceptActionImpact(result, record.actionImpact, context.report);
         } else context.report('unverified-silence-restraint');
     } else if (!actionResponses.has(result.response) && record.silenceKind === 'ignored') {
         if (context.complete && !context.truncated && context.forcedDesires.some(item =>
@@ -291,24 +315,25 @@ function normalizeRelationship(character, context) {
 }
 
 function normalizePersonality(character, context) {
+    const anchors = readPersonalityAnchors(character.anchors, character.characterId, context);
     const observations = collect(character.observations, record => {
+        if (record?.targetSpecific === true) return context.report('target-specific-personality-observation');
         if (!isRecord(record) || typeof record.code !== 'string' || !Object.hasOwn(personalityCodes, record.code)
-            || !sign(record.direction) || !nonempty(record.contextId) || record.sourceType !== 'present') {
+            || (!sign(record.direction) && record.direction !== 0)
+            || !nonempty(record.contextId) || record.sourceType !== 'present') {
             return context.report('invalid-personality-observation');
         }
         const evidence = exactEvidence(record, context);
         if (!evidence) return null;
-        const message = context.current.get(evidence.messageRef);
         const result = {
             code: record.code, direction: record.direction, contextId: record.contextId, sourceType: 'present', ...evidence,
         };
-        const sourceTag = context.verifyPersonalitySource?.({ characterId: character.characterId, record, message });
+        const sourceTag = verifiedPersonalitySource(character.characterId, record, evidence, context);
         if (sourceTag === 'user' || sourceTag === 'nonUser') result.sourceTag = sourceTag;
-        else if (record.sourceTag === 'user' && message.isUser === true) result.sourceTag = 'user';
         else if (record.sourceTag !== undefined) context.report('unverified-personality-source');
         return result;
     }, context.report);
-    return { observations };
+    return { observations, ...(anchors.length ? { anchors } : {}) };
 }
 
 const normalizeCharacter = {
@@ -347,6 +372,7 @@ function normalizeSection(key, raw, context) {
         const normalized = normalizeCharacter[key](character, context);
         return normalized ? { characterId, ...normalized } : null;
     }).filter(Boolean);
+    if (key === 'personality') reconcilePersonalityAnchors(characters, context.report);
     return { characters };
 }
 
@@ -394,11 +420,15 @@ export function parseJudgeResponse(content, options = {}) {
     const context = {
         ...options, roles, authorized, ledgerEntries, truncated, complete: parsed.complete,
         current: indexCurrentMessages(boundedList(options.current)),
-        existingDesires: boundedList(options.existingDesires).filter(isRecord),
+        existingDesires: boundedList(options.existingDesires ?? roles.flatMap(role =>
+            boundedList(role.unresolvedDesires).map(item => ({ id: item?.id, characterId: role.characterId }))
+        )).filter(isRecord),
         forcedDesires: boundedList(options.forcedDesires).filter(isRecord),
         knownTargets: boundedList(options.knownTargets).filter(isRecord),
         relationshipCandidates: boundedList(options.relationshipCandidates).filter(isRecord),
     };
+    context.resolveDesireTarget = createDesireTargetResolver(context);
+    context.acceptsDesireActor = createDesireActorCheck(context);
     for (const key of requested) {
         const report = code => {
             diagnostics.push({ code, section: key });

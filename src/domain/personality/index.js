@@ -1,0 +1,193 @@
+import { p } from '../params/index.js';
+import { atStrict, boundedStep, boundsFor, clamp } from '../primitives/index.js';
+import { evidenceSpanOk } from '../time/evidence.js';
+import { spanTierFor } from '../time/index.js';
+
+const volatility = p('P-PER-01');
+const activeCodes = Object.keys(volatility).sort();
+const tiers = new Set(['core', 'general', 'local']);
+const baselineSources = new Set(['card', 'story', 'unknown']);
+const descriptive = new Set(['54', '55']);
+const interpersonal = new Set([
+    '13', '14', '15', '16', '18', '20', '24', '25', '26', '27', '28', '29', '56', '59', '60',
+]);
+const isText = value => typeof value === 'string' && value.trim().length > 0;
+const isLevel = value => Number.isInteger(value) && value >= -5 && value <= 5;
+
+export function isDescriptiveFacet(code) {
+    return descriptive.has(code);
+}
+
+export function personalityParameters(code, stability, direction) {
+    if (!Object.hasOwn(volatility, code) || !tiers.has(stability) || ![-1, 1].includes(direction)) return null;
+    const k = code === '13' ? volatility[code][direction > 0 ? 'pos' : 'neg'] : volatility[code];
+    const thresholds = p('P-PER-04')[stability];
+    return {
+        k, step: atStrict(p('P-PER-02')[stability], k), maxOffset: p('P-PER-03a')[stability],
+        windowMinutes: atStrict(thresholds.windowDays, 1 - k) * 1440,
+        minNet: Math.ceil(atStrict(thresholds.minNet, 1 - k)),
+        minContexts: Math.ceil(atStrict(thresholds.minContexts, 1 - k)),
+    };
+}
+
+/** Generic personality input for §9.3.2. D7 applies field whitelists and any matching conditional profile. */
+export function relationshipPersonalityAnchor(facet) {
+    if (!facet || !Object.hasOwn(volatility, facet.code) || descriptive.has(facet.code) || facet.scope === 'conditional'
+        || !['card', 'unknown'].includes(facet.baselineSource) || !['core', 'general'].includes(facet.stability)
+        || !Number.isFinite(facet.baseline) || !Number.isFinite(facet.current)) return null;
+    return {
+        baseline: facet.baseline, stability: facet.stability,
+        offset: facet.stability === 'core' ? 0 : facet.current - facet.baseline,
+    };
+}
+
+function initialFacet(code) {
+    const level = code > '29' ? null : code === '13' ? 0 : 1;
+    const baseline = level === null ? null : 50 + p('P-PER-14') * level;
+    return { code, level, baseline, current: baseline, baselineSource: 'unknown', scope: 'shared', stability: 'general', pendingEvidence: [] };
+}
+
+function collectAnchors(anchors, characterId, diagnostics) {
+    const grouped = new Map();
+    for (const anchor of anchors) {
+        if ((anchor?.characterId !== undefined && anchor.characterId !== characterId)
+            || !Object.hasOwn(volatility, anchor?.code) || !baselineSources.has(anchor.baselineSource)
+            || (!isLevel(anchor.level) && anchor.level !== null)
+            || (anchor.stability !== undefined && !tiers.has(anchor.stability))
+            || (anchor.scope !== undefined && !['shared', 'conditional'].includes(anchor.scope))
+            || !isText(anchor.evidenceId) || !isText(anchor.quote)) continue;
+        const previous = grouped.get(anchor.code);
+        if (previous === null) continue;
+        if (previous && (previous.level !== anchor.level || previous.stability !== anchor.stability
+            || previous.baselineSource !== anchor.baselineSource || previous.direction !== anchor.direction
+            || (previous.scope ?? 'shared') !== (anchor.scope ?? 'shared'))) {
+            grouped.set(anchor.code, null);
+            diagnostics.push({ code: 'conflicting-personality-anchors', facet: anchor.code });
+        } else grouped.set(anchor.code, anchor);
+    }
+    return grouped;
+}
+
+function applyAnchor(facet, anchor) {
+    // Incomplete quotes about an optional trait cannot erase a measured anchor.
+    if (anchor.level === null && facet.baselineSource !== 'unknown') return facet;
+    if (facet.baselineSource === 'card' && anchor.baselineSource === 'story') return facet;
+    let level = anchor.level;
+    if (level === null && facet.code <= '29') {
+        level = facet.code === '13' ? 0 : anchor.direction === -1 ? -1 : 1;
+    }
+    const stability = anchor.stability ?? facet.stability;
+    const baseline = level === null ? null : 50 + p('P-PER-14') * level;
+    let current = null;
+    if (baseline !== null) {
+        const offset = Number.isFinite(facet.current) && Number.isFinite(facet.baseline) ? facet.current - facet.baseline : 0;
+        const { lower, upper } = boundsFor(baseline, p('P-PER-03a')[stability]);
+        current = clamp(baseline + offset, lower, upper);
+    }
+    return {
+        ...facet, level, baseline, current, stability, scope: anchor.scope ?? 'shared',
+        baselineSource: anchor.level === null ? 'unknown' : anchor.baselineSource,
+        anchorEvidence: { evidenceId: anchor.evidenceId, quote: anchor.quote,
+            ...(Number.isSafeInteger(anchor.materialIndex) ? { materialIndex: anchor.materialIndex } : {}) },
+    };
+}
+
+function currentObservations(observations, characterId, diagnostics) {
+    const byFact = new Map();
+    for (const row of observations) {
+        if (!row || (row.characterId !== undefined && row.characterId !== characterId)
+            || !Object.hasOwn(volatility, row.code) || descriptive.has(row.code) || row.targetSpecific === true
+            || ![-1, 0, 1].includes(row.direction) || !isText(row.contextId) || row.sourceType !== 'present'
+            || !isText(row.evidenceId) || !isText(row.messageRef) || !isText(row.quote)) continue;
+        const lineage = Array.isArray(row.lineage) ? row.lineage : [];
+        if (lineage.some(entry => entry?.characterId === characterId && (entry.code ?? entry.dimension) === row.code)) continue;
+        const previous = byFact.get(row.evidenceId);
+        if (previous === null) continue;
+        if (previous && (previous.code !== row.code || previous.direction !== row.direction)) {
+            diagnostics.push({ code: 'conflicting-personality-fact', evidenceId: row.evidenceId });
+            byFact.set(row.evidenceId, null);
+        } else if (!previous) byFact.set(row.evidenceId, row);
+    }
+    return [...byFact.values()].filter(Boolean);
+}
+
+function settleEvidence(facet, storyMinute, characterId) {
+    const points = facet.pendingEvidence.filter(row => Number.isFinite(row.absMinutes) && row.absMinutes <= storyMinute);
+    const votes = new Map();
+    for (const point of points) votes.set(JSON.stringify([point.turnId, point.direction]), point.direction);
+    const net = [...votes.values()].reduce((total, direction) => total + direction, 0);
+    if (!net || facet.baseline === null) return null;
+    const direction = Math.sign(net);
+    const parameters = personalityParameters(facet.code, facet.stability, direction);
+    if (Math.abs(net) < parameters.minNet || new Set(points.map(row => row.contextId)).size < parameters.minContexts
+        || (interpersonal.has(facet.code) && !points.some(row => row.sourceTag === 'nonUser'))
+        || !evidenceSpanOk(points.map(row => ({ minutes: row.absMinutes })), parameters.windowMinutes).ok) return null;
+    const from = facet.current;
+    const to = boundedStep(from, facet.baseline, parameters.step, parameters.maxOffset, direction);
+    const lineage = new Map();
+    for (const row of points) {
+        for (const item of row.lineage ?? []) lineage.set(JSON.stringify(item), item);
+    }
+    const source = { module: 'personality', characterId, code: facet.code };
+    lineage.set(JSON.stringify(source), source);
+    return {
+        facet: facet.code, from, to, delta: to - from, direction, tier: facet.stability, k: parameters.k,
+        evidenceRefs: points.map(row => ({ turnId: row.turnId, messageRef: row.messageRef, evidenceId: row.evidenceId, quote: row.quote })),
+        lineage: [...lineage.values()],
+    };
+}
+
+/**
+ * Reduce accepted per-character anchors and current observations. D8 supplies the same
+ * character with each global gap/epoch, including turns with no votes for that character.
+ */
+export function reducePersonalityTurn(previous, {
+    characterId, turnId, storyMinute, deltaMinutes, anchors = [], observations = [], consumedKeys = [],
+}) {
+    const diagnostics = [];
+    const acceptedAnchors = collectAnchors(anchors, characterId, diagnostics);
+    const consumed = new Set(consumedKeys);
+    const hasTurn = isText(turnId) && isText(characterId);
+    const spanTier = spanTierFor(Number.isFinite(deltaMinutes) ? deltaMinutes : 0);
+    const clockKey = JSON.stringify([characterId, turnId, 'personality-segment']);
+    const newSegment = hasTurn && (spanTier === 'gap' || spanTier === 'epoch') && !consumed.has(clockKey);
+    if (newSegment) consumed.add(clockKey);
+
+    const facets = {};
+    for (const code of activeCodes) {
+        let facet = previous?.facets?.[code] ?? initialFacet(code);
+        const anchor = acceptedAnchors.get(code);
+        if (anchor) facet = applyAnchor(facet, anchor);
+        facets[code] = { ...facet, pendingEvidence: newSegment ? [] : [...facet.pendingEvidence] };
+    }
+
+    const touched = new Set();
+    if (hasTurn) {
+        for (const row of currentObservations(observations, characterId, diagnostics)) {
+            const key = JSON.stringify([characterId, 'personality-fact', row.evidenceId]);
+            if (consumed.has(key)) continue;
+            consumed.add(key);
+            const facet = facets[row.code];
+            facet.pendingEvidence.push({
+                turnId, direction: row.direction, contextId: row.contextId, sourceType: row.sourceType,
+                ...(row.sourceTag === 'user' || row.sourceTag === 'nonUser' ? { sourceTag: row.sourceTag } : {}),
+                evidenceId: row.evidenceId, messageRef: row.messageRef, quote: row.quote,
+                absMinutes: Number.isFinite(storyMinute) ? storyMinute : null,
+                ...(Array.isArray(row.lineage) ? { lineage: [...row.lineage] } : {}),
+            });
+            touched.add(row.code);
+        }
+    }
+    const changes = [];
+    if (Number.isFinite(storyMinute) && Number.isFinite(deltaMinutes) && deltaMinutes >= 0) {
+        for (const code of touched) {
+            const facet = facets[code];
+            const change = settleEvidence(facet, storyMinute, characterId);
+            if (!change) continue;
+            facet.current = change.to;
+            facet.pendingEvidence = [];
+            changes.push(change);
+        }
+    }
+    return { state: { facets }, changes, diagnostics, consumedKeys: [...consumed] };
+}

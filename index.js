@@ -307,10 +307,11 @@ function redrawMatrix() {
 function listJudgementParticipants() {
     const importedRoles = readWorldbookRoles();
     const byRoleId = new Map(importedRoles.map(role => [role.characterId, role.profile]));
-    const cards = new Map((getContext().characters ?? []).filter(Boolean).map(card => [card.avatar, card.data ?? card]));
+    const cards = new Map((getContext().characters ?? []).filter(Boolean).map(card => [card.avatar, card]));
     return listParticipants({ importedRoles }).map(person => {
         const card = cards.get(person.key);
-        const materials = person.kind === 'npc' ? [byRoleId.get(person.key)] : [card?.description, card?.personality];
+        const materials = person.kind === 'npc' ? [byRoleId.get(person.key)]
+            : [card?.data?.description ?? card?.description, card?.data?.personality ?? card?.personality];
         return { ...person, materials: materials.filter(value => typeof value === 'string' && value.trim()) };
     });
 }
@@ -368,7 +369,7 @@ async function mount() {
     wrapper.id = 'emov2_panel';
     wrapper.innerHTML = html;
     mountPanelSurface(wrapper, host);
-    bindPanelViews(wrapper);
+    const views = bindPanelViews(wrapper);
 
     cfg = readSettings(extension_settings);
     writeSettings(extension_settings, {});
@@ -382,6 +383,7 @@ async function mount() {
         saveRules: rules => persist({ preprocessRules: rules }),
     });
     const judgementPanel = bindJudgementPanel(wrapper, {
+        ...views,
         getConfig: () => cfg,
         getContext,
         getParticipants: listJudgementParticipants,

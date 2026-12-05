@@ -176,6 +176,25 @@ test('only actor-to-user effects and verified same-object candidate references s
     assert.deepEqual(row.effects[1].evidenceRefs, ['included']);
 });
 
+test('D5 retains the value inside each action impact range only with accepted action evidence', () => {
+    const source = observation('许秋一路奔跑');
+    const outcome = { status: 'failure', strength: 77, ...source };
+    const rows = [12, 22, 51, 85, undefined, 'high', 22].map((actionImpact, index) => ({
+        id: `known-${index}`, response: 'acted', actionImpact, outcome,
+        responseEvidence: index < 6 ? source : observation('尚未出现在这一楼'),
+    }));
+    const { sections, diagnostics } = resolve({ desire: entry({ characterId: 'actor', desires: rows }) }, {
+        existingDesires: rows.map(({ id }) => ({ id, characterId: 'actor', rootCategory: '求证' })),
+    });
+    const observed = sections.desire.characters[0].desires;
+    assert.deepEqual(observed.map(row => row.responseStrength), [12, 22, 51, 85, undefined, undefined, undefined]);
+    assert.deepEqual(observed.map(row => row.response), ['acted', 'acted', 'acted', 'acted', 'acted', 'acted', 'none']);
+    assert.ok(observed.every(row => row.outcome.strength === 77));
+    assert.deepEqual(diagnostics.map(item => item.code), [
+        'missing-action-impact', 'invalid-action-impact', 'invalid-evidence',
+    ]);
+});
+
 test('external ledger requires the exact registered character, key, and complete value', () => {
     const base = {
         characterId: 'actor', key: '攻略值', rawText: '72.5',

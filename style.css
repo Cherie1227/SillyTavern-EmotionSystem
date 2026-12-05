@@ -66,6 +66,7 @@
 
 .emov2-tabs:not([hidden]) {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin: 6px 0 12px;
 }
@@ -100,6 +101,112 @@
     min-width: 0;
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+.emov2-result-view {
+    overflow-wrap: anywhere;
+}
+
+.emov2-result-view [hidden] {
+    display: none !important;
+}
+
+.emov2-result-floor,
+.emov2-result-heading {
+    margin: 0;
+    font-size: 1.1em;
+}
+
+.emov2-result-summary {
+    margin: 0.5rem 0;
+    padding: 0.4rem 0.65rem;
+    border-inline-start: 3px solid var(--SmartThemeBorderColor);
+}
+
+.emov2-result-summary[data-level="ok"] {
+    border-inline-start-color: var(--SmartThemeQuoteColor, currentColor);
+}
+
+.emov2-result-summary[data-level="warn"],
+.emov2-result-summary[data-level="error"] {
+    border-inline-start-color: var(--SmartThemeEmColor, currentColor);
+}
+
+.emov2-result-cards {
+    display: grid;
+    gap: 0.8rem;
+    margin-block: 0.75rem;
+}
+
+.emov2-result-card {
+    min-width: 0;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 10px;
+    padding: 0.8rem;
+}
+
+.emov2-result-heading {
+    color: var(--SmartThemeQuoteColor, inherit);
+}
+
+.emov2-result-block {
+    margin-top: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.emov2-result-block h5 {
+    margin: 0 0 0.4rem;
+    font-size: 0.95em;
+}
+
+.emov2-result-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(7.5rem, 100%), 1fr));
+    gap: 0.4rem;
+    margin: 0.45rem 0;
+}
+
+.emov2-result-metrics > div {
+    min-width: 0;
+    padding: 0.4rem 0.55rem;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+}
+
+.emov2-result-metrics dt {
+    font-size: 0.8em;
+}
+
+.emov2-result-metrics dd {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.emov2-result-list,
+.emov2-result-technical ul {
+    margin: 0.35rem 0;
+    padding-inline-start: 1.35rem;
+}
+
+.emov2-result-muted {
+    margin: 0.35rem 0 0;
+    font-size: 0.85em;
+}
+
+.emov2-result-evidence,
+.emov2-result-technical {
+    margin: 0.5rem 0;
+}
+
+.emov2-result-evidence summary,
+.emov2-result-technical summary {
+    cursor: pointer;
+}
+
+.emov2-result-technical pre {
+    margin-top: 0.5rem;
 }
 
 .emov2-row {

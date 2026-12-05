@@ -1,0 +1,51 @@
+import { sha256 } from '../history/digest.js';
+import { p } from '../params/index.js';
+import { atStrict } from '../primitives/index.js';
+import { DESIRE_ROOT_CATEGORIES, effectiveLink } from './emotion-links.js';
+import { urgencyFloor } from './values.js';
+
+const roots = new Set(DESIRE_ROOT_CATEGORIES);
+const hasText = value => typeof value === 'string' && value.trim().length > 0;
+
+export function desireId(characterId, { rootCategory, polarity, target = '' } = {}) {
+    if (!hasText(characterId) || !roots.has(rootCategory) || typeof target !== 'string') return null;
+    if (rootCategory === 'giveTake' ? polarity !== 1 && polarity !== -1 : polarity !== 0) return null;
+    const normalizedTarget = target.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+    return `desire:${sha256(JSON.stringify([characterId, rootCategory, polarity, normalizedTarget]))}`;
+}
+
+/** Create a record from accepted narrative evidence and any proven inference roots. */
+export function createDesire(characterId, observation, { inferredFrom = [], activation = 0 } = {}) {
+    if (!observation || !hasText(observation.quote)) return null;
+    const id = desireId(characterId, observation);
+    if (!id) return null;
+    const { rootCategory, polarity, target = '', rootId, quote } = observation;
+    const inferred = rootId !== undefined || inferredFrom.length > 0;
+    const support = [...new Set(inferredFrom)].filter(root => effectiveLink(root, rootCategory) === 1);
+    if (inferred && (!hasText(target) || !support.length || (rootId !== undefined && !support.includes(rootId))
+        || !Number.isFinite(activation) || activation < p('P-DES-02') || activation > 1)) return null;
+
+    const defaultType = rootCategory === 'giveTake' ? (polarity === 1 ? '给予' : '索取') : rootCategory;
+    const type = observation.type ?? (inferred ? defaultType : undefined);
+    if (!hasText(type) || [...type].length > p('P-INJ-07')) return null;
+    return {
+        id, type, rootCategory, polarity, target, anchorQuote: quote,
+        drive: inferred ? atStrict(p('P-DES-13'), activation) : 0,
+        urgency: urgencyFloor(), frustration: 0, urgencyCue: 'steady',
+        lifecycle: 'active', silentTurns: 0, ignoredForcedTurns: 0,
+        inferred, inferredFrom: support,
+        motivation: { response: 'none' },
+    };
+}
+
+/** Match accepted emotion events to the same actor, verified target and non-neutral root. */
+export function pairedEmotionEvents(desire, characterId, events, { includeQueued = false } = {}) {
+    return events.filter(event => {
+        if (event.characterId !== characterId || !hasText(event.evidenceId)
+            || effectiveLink(event.rootId, desire.rootCategory) === 0) return false;
+        const sameTarget = hasText(desire.target) && event.targetId === desire.target;
+        if (event.phase === 'currentObservation') return sameTarget && hasText(event.targetEvidence?.evidenceId);
+        if (!includeQueued || event.phase !== 'queuedFeedback') return false;
+        return hasText(desire.id) && event.sourceId === desire.id;
+    });
+}

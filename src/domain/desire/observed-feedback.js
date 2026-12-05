@@ -1,0 +1,99 @@
+import { desireId } from './records.js';
+
+const actionResponses = new Set(['acted', 'restrained', 'deferred']);
+const outcomeStatuses = new Set(['success', 'failure', 'partial', 'unknown']);
+const eventOrder = { action: 0, outcome: 1, reply: 2 };
+const nonempty = value => typeof value === 'string' && Boolean(value.trim());
+const validStrength = value => Number.isInteger(value) && value >= 0 && value <= 100;
+
+export function locateCurrentDesireEvidence(current) {
+    const messagesByRef = new Map();
+    for (const [index, message] of current.entries()) {
+        if (!nonempty(message?.messageRef) || typeof message.text !== 'string') continue;
+        messagesByRef.set(message.messageRef, messagesByRef.has(message.messageRef) ? null : { ...message, index });
+    }
+    return evidence => {
+        if (!nonempty(evidence?.evidenceId) || !nonempty(evidence.quote)) return null;
+        const message = messagesByRef.get(evidence.messageRef);
+        if (!message) return null;
+        const offset = message.text.indexOf(evidence.quote);
+        // An exact quote may still occur more than once.
+        if (offset < 0 || message.text.indexOf(evidence.quote, offset + 1) !== -1) return null;
+        return { message, offset };
+    };
+}
+
+function quoteFields({ evidenceId, messageRef, quote }) {
+    return { evidenceId, messageRef, quote };
+}
+
+export function compareDesireEvidencePosition(left, right) {
+    return left.message.index - right.message.index || left.offset - right.offset;
+}
+
+function confirmReply(signal, emotionEvents, characterId, currentUserId, desireTarget) {
+    if (signal.kind === 'opportunityChange') {
+        return signal.before === 'blocked' && signal.after === 'available'
+            ? { kind: signal.kind, before: signal.before, after: signal.after, ...quoteFields(signal) }
+            : null;
+    }
+    if (signal.kind !== 'newRoot' && signal.kind !== 'rootDelta') return null;
+    const matches = emotionEvents.filter(event =>
+        event.phase === 'currentObservation' && event.characterId === characterId
+        && event.rootId === signal.rootId && event.evidenceId === signal.evidenceId
+        && event.messageRef === signal.messageRef && event.quote === signal.quote
+        && (!event.targetId || event.targetId === currentUserId || event.targetId === desireTarget));
+    if (matches.length !== 1) return null;
+    const [effect] = matches;
+    const verified = signal.kind === 'newRoot'
+        ? effect.previousRootValue === 0 && Number.isFinite(effect.rootValue) && effect.rootValue > 0
+        : effect.previousRootValue > 0 && Number.isFinite(effect.deltaValue);
+    if (!verified) return null;
+    return {
+        kind: signal.kind, rootId: signal.rootId, ...quoteFields(signal),
+        ...(signal.kind === 'rootDelta' ? { deltaValue: effect.deltaValue } : {}),
+    };
+}
+
+/** Order this desire's accepted observations by exact current-text position (§7.5). */
+export function observedDesireFeedback(desire, observations, {
+    current = [], locateEvidence = locateCurrentDesireEvidence(current), characterId, currentUserId, emotionEvents = [],
+} = {}) {
+    const ordered = [];
+    const canReceiveReply = nonempty(currentUserId) && nonempty(characterId) && characterId !== currentUserId;
+    for (const observation of observations) {
+        if (!observation || (observation.id ?? desireId(characterId, observation)) !== desire.id) continue;
+        const directAction = actionResponses.has(observation.response);
+        const response = directAction ? observation.response : observation.silenceKind;
+        const actionEvidence = directAction ? observation.responseEvidence
+            : response === 'restrained' ? observation.silenceEvidence : null;
+        const action = locateEvidence(actionEvidence);
+        if (action && validStrength(observation.responseStrength)) {
+            ordered.push({
+                ...action, event: {
+                    kind: 'action', response, strength: observation.responseStrength, ...quoteFields(actionEvidence),
+                },
+            });
+        }
+        const { outcome, replySignal } = observation;
+        const outcomePosition = locateEvidence(outcome);
+        if (outcomePosition && outcomeStatuses.has(outcome.status) && validStrength(outcome.strength)) {
+            ordered.push({
+                ...outcomePosition, event: {
+                    kind: 'outcome', outcome: { status: outcome.status, strength: outcome.strength, ...quoteFields(outcome) },
+                },
+            });
+        }
+        const reply = canReceiveReply ? locateEvidence(replySignal) : null;
+        if (reply?.message.isUser === true && reply.message.speakerId === currentUserId) {
+            const signal = confirmReply(replySignal, emotionEvents, characterId, currentUserId, desire.target);
+            if (signal) ordered.push({ ...reply, event: { kind: 'reply', signal } });
+        }
+    }
+
+    ordered.sort((left, right) => compareDesireEvidencePosition(left, right) || eventOrder[left.event.kind] - eventOrder[right.event.kind]);
+    const lastActionIsKnown = nonempty(desire.motivation?.lastActionEvidence);
+    const firstAction = ordered.find(({ event }) => event.kind === 'action');
+    return ordered.filter(item => item.event.kind !== 'reply' || lastActionIsKnown
+        || (firstAction && compareDesireEvidencePosition(firstAction, item) < 0)).map(({ event }) => event);
+}

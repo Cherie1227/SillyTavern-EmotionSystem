@@ -7,6 +7,7 @@
         <div class="inline-drawer-content">
             <div id="emov2_tabs" class="emov2-tabs" role="tablist" aria-label="看板页面" hidden>
                 <button type="button" class="menu_button" id="emov2_tab_roles" role="tab" aria-controls="emov2_view_roles">角色与判定</button>
+                <button type="button" class="menu_button" id="emov2_tab_result" role="tab" aria-controls="emov2_view_result">判定结果</button>
                 <button type="button" class="menu_button" id="emov2_tab_settings" role="tab" aria-controls="emov2_view_settings">设置</button>
             </div>
             <section id="emov2_view_roles" role="tabpanel" aria-labelledby="emov2_tab_roles">
@@ -30,7 +31,6 @@
             <div class="emov2-sep"></div>
             <details id="emov2_judge_preview">
                 <summary>最新一楼判定试跑</summary>
-                <p class="emov2-hint">使用独立 API 试跑最新一楼。情绪和实时状态从初始值试算。</p>
                 <fieldset class="emov2-preview-roster">
                     <legend>本次角色</legend>
                     <div id="emov2_judge_roles" class="emov2-row"></div>
@@ -40,8 +40,21 @@
                     <button type="button" class="menu_button" id="emov2_judge_cancel" disabled>取消</button>
                 </div>
                 <p id="emov2_judge_result" class="emov2-hint" role="status"></p>
-                <pre id="emov2_judge_observations" class="emov2-readable-preview" hidden></pre>
             </details>
+            </section>
+            <section id="emov2_view_result" class="emov2-result-view" role="tabpanel" aria-labelledby="emov2_tab_result" hidden>
+                <h3 id="emov2_judge_floor" class="emov2-result-floor" hidden></h3>
+                <p id="emov2_judge_outcome" class="emov2-result-summary" role="status">本聊天还没有试跑结果。</p>
+                <button type="button" class="menu_button" id="emov2_judge_back">返回试跑</button>
+                <div id="emov2_judge_cards" class="emov2-result-cards"></div>
+                <details id="emov2_judge_diagnostics" class="emov2-result-technical" hidden>
+                    <summary>校验详情</summary>
+                    <ul id="emov2_judge_diagnostic_list"></ul>
+                </details>
+                <details id="emov2_judge_raw" class="emov2-result-technical" hidden>
+                    <summary>查看校验后的 JSON</summary>
+                    <pre id="emov2_judge_observations" class="emov2-readable-preview"></pre>
+                </details>
             </section>
             <section id="emov2_view_settings" role="tabpanel" aria-labelledby="emov2_tab_settings">
             <div class="emov2-subhead">方案</div>

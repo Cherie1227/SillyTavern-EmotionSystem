@@ -71,7 +71,7 @@ function saturatedBand(value, bands) {
 
 function facetDeviation(personality, code) {
     const facet = personality?.facets?.[code];
-    if (facet?.enabled === false || !['card', 'unknown'].includes(facet?.baselineSource)
+    if (facet?.enabled === false || facet?.scope === 'conditional' || !['card', 'unknown'].includes(facet?.baselineSource)
         || !Number.isFinite(facet.baseline)) return 0;
     // current is §8.1's baseline + offset. Baseline-only legacy input has zero offset.
     const current = facet.current === undefined ? facet.baseline : facet.current;

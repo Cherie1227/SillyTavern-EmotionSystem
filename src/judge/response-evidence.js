@@ -44,10 +44,40 @@ export function relationshipCandidate(effect, characterId, targetId, context) {
     return { candidateRef: effect.candidateRef, evidenceRefs: [...new Set(effect.evidenceRefs)] };
 }
 
-function ownerNames(characterId, context) {
+function registeredNames(role) {
+    return [role.characterId, role.name, role.characterName, role.displayName, ...(Array.isArray(role.aliases) ? role.aliases : [])];
+}
+
+/** Match a named desire target using only identities known when the request was frozen. */
+export function createDesireTargetResolver(context) {
+    const ids = new Set();
+    const owners = new Map();
+    function register(id, names) {
+        if (nonempty(id)) ids.add(id);
+        for (const name of names.filter(nonempty)) {
+            const key = name.trim();
+            const owner = nonempty(id) ? id : null;
+            if (!owners.has(key)) owners.set(key, owner);
+            else if (owners.get(key) !== owner) owners.set(key, null);
+        }
+    }
+    for (const role of [...context.roles, ...context.knownTargets]) register(role.characterId, registeredNames(role));
+    register(context.currentUserId, [context.currentUserName]);
+    for (const message of context.current.values()) {
+        if (message) register(message.isUser ? context.currentUserId : message.speakerId, [message.speaker]);
+    }
+    return target => {
+        if (ids.has(target)) return target;
+        const name = target.trim();
+        if (ids.has(name)) return name;
+        return owners.has(name) ? owners.get(name) : target;
+    };
+}
+
+export function ownerNames(characterId, context) {
     const allRoles = [...context.roles, ...context.knownTargets];
     const roles = allRoles.filter(item => item.characterId === characterId);
-    const names = roles.flatMap(role => [role.characterId, role.name, role.displayName]);
+    const names = roles.flatMap(registeredNames);
     if (characterId === context.currentUserId) names.push(context.currentUserName);
     for (const message of context.current.values()) {
         if (message?.speakerId === characterId || (message?.isUser && characterId === context.currentUserId)) {
@@ -55,8 +85,7 @@ function ownerNames(characterId, context) {
         }
     }
     return [...new Set(names.filter(nonempty))].filter(name => {
-        const duplicateRole = allRoles.some(item => item.characterId !== characterId
-            && [item.characterId, item.name, item.displayName].includes(name));
+        const duplicateRole = allRoles.some(item => item.characterId !== characterId && registeredNames(item).includes(name));
         const duplicateSpeaker = [...context.current.values()].some(message => {
             const speakerId = message?.isUser ? context.currentUserId : message?.speakerId;
             return message?.speaker === name && nonempty(speakerId) && speakerId !== characterId;
@@ -68,6 +97,31 @@ function ownerNames(characterId, context) {
 
 function nameAlternatives(names) {
     return names.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
+}
+
+/** Recognize an explicit scene in the same quote before accepting a non-user source tag. */
+export function verifiedPersonalitySource(characterId, record, evidence, context) {
+    const message = context.current.get(evidence.messageRef);
+    const verified = context.verifyPersonalitySource?.({ characterId, record, message });
+    if (verified === 'user' || verified === 'nonUser') return verified;
+    if (record.sourceTag === 'user' && message.isUser === true) return 'user';
+    if (record.sourceTag !== 'nonUser' || message.speakerId !== characterId || message.isUser) return;
+    const actors = ownerNames(characterId, context);
+    if (!actors.length) return;
+    const actor = '(?:' + nameAlternatives(actors) + ')';
+    const quote = evidence.quote.trim();
+    const start = message.text.indexOf(evidence.quote);
+    if (start < 0 || message.text.indexOf(evidence.quote, start + 1) !== -1) return;
+    const prefix = message.text.slice(0, start).trimEnd();
+    if (prefix && !/[。！？.!?；;]$/u.test(prefix) && !message.text.slice(prefix.length, start).includes('\n')) return;
+    if (new RegExp('^' + actor + '(?:独自(?:一人)?|独处时|一个人待在)', 'u').test(quote)) return 'nonUser';
+    const others = [...context.roles, ...context.knownTargets].filter(role =>
+        role.characterId !== characterId && role.characterId !== context.currentUserId);
+    for (const other of others) {
+        const names = ownerNames(other.characterId, context);
+        if (names.length && new RegExp('^' + actor + '(?:对|向)(?:' + nameAlternatives(names)
+            + ')(?:说|问|道谢|道歉|解释|承诺|保证)', 'u').test(quote)) return 'nonUser';
+    }
 }
 
 export function hasExplicitEmotionTarget(characterId, evidence, context) {

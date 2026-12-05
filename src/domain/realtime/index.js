@@ -6,12 +6,18 @@ import { spanTierFor } from '../time/index.js';
 const PAD_FIELDS = ['p', 'a', 'd'];
 const LOAD_FIELDS = ['stress', 'fatigue'];
 
+export const INITIAL_REALTIME_STATE = Object.freeze({
+    pad: Object.freeze({ p: 0, a: 0, d: 0 }),
+    motion: 0,
+    load: Object.freeze({ stress: 0, fatigue: 0 }),
+});
+
 // 《实时状态模块》§5.2. Convert canonical output labels to stored anchors.
 const padAnchors = new Map([-80, -40, 0, 40, 80].map(value => [bandOf('bipolar', value).text, value]));
 const motionAnchors = new Map([0, 5, 20, 45, 70, 90, 100].map(value => [bandOf('seven', value).text, value]));
 const padLadder = p('P-VITAL-12').map(({ max, band }) => ({ max, halfLife: atStrict(band, 0.5) }));
 
-function acceptedLoadAmount(delta) {
+export function acceptedLoadAmount(delta) {
     const cause = typeof delta?.cause === 'string' ? delta.cause.trim() : '';
     if (!cause || [...cause].length > 20 || !Number.isFinite(delta.amount)) return undefined;
     return clamp(Math.trunc(delta.amount), -100, 100);
@@ -48,11 +54,11 @@ export function reduceRealtimeTurn(previous, {
     }
 
     const pad = Object.fromEntries(PAD_FIELDS.map((field, index) => [
-        field, incomingPad[index] ?? agePad(clamp(previous?.pad?.[field] ?? 0, -100, 100), elapsed, tier),
+        field, incomingPad[index] ?? agePad(clamp(previous?.pad?.[field] ?? INITIAL_REALTIME_STATE.pad[field], -100, 100), elapsed, tier),
     ]));
-    const motion = incomingMotion ?? clamp(previous?.motion ?? 0, 0, 100);
+    const motion = incomingMotion ?? clamp(previous?.motion ?? INITIAL_REALTIME_STATE.motion, 0, 100);
     const load = Object.fromEntries(LOAD_FIELDS.map((field, index) => {
-        const oldValue = clamp(previous?.load?.[field] ?? 0, 0, 100);
+        const oldValue = clamp(previous?.load?.[field] ?? INITIAL_REALTIME_STATE.load[field], 0, 100);
         if (!loadEnabled) return [field, oldValue];
         const recoveryAmount = resolvedRecoveryAmount(recovery?.[field]);
         const aged = clamp(oldValue - recoveryAmount, 0, 100);
@@ -62,7 +68,7 @@ export function reduceRealtimeTurn(previous, {
 }
 
 // 《实时状态模块》§4.3. These display parameters are independent of persisted state.
-const heartRest = 72;
+export const RESTING_HEART_RATE = 72;
 const heartRange = [42, 180];
 const motionHeartDeltas = [0, 5, 12.5, 21.5, 40, 70, 95];
 
@@ -71,13 +77,13 @@ function calculateHeartRate(state, previousHeartRate, alpha) {
         throw new RangeError('心率平滑系数超出 P-VITAL-09 的范围');
     }
     const breakdown = {
-        baseline: heartRest,
+        baseline: RESTING_HEART_RATE,
         arousal: 40 * state.pad.a / 100,
         motion: motionHeartDeltas[bandOf('seven', state.motion).tier - 1],
         load: 15 * state.load.stress / 100,
     };
     const target = Object.values(breakdown).reduce((sum, next) => sum + next, 0);
-    const previous = clamp(previousHeartRate ?? heartRest, ...heartRange);
+    const previous = clamp(previousHeartRate ?? RESTING_HEART_RATE, ...heartRange);
     return { bpm: clamp(previous + (target - previous) * alpha, ...heartRange), breakdown };
 }
 
