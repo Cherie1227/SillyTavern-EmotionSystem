@@ -1,0 +1,103 @@
+/*
+ * 情绪系统 v2 — 面板样式
+ * 只用酒馆已有的 CSS 变量，跟随主题；不写死颜色，避免浅色主题下不可读。
+ */
+
+.emov2-settings .inline-drawer-content {
+    padding-block: 8px;
+}
+
+.emov2-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-block: 6px;
+    flex-wrap: wrap;
+}
+
+.emov2-row > label:first-child {
+    min-width: 7.5em;
+    flex: 0 0 auto;
+}
+
+.emov2-row input[type="text"],
+.emov2-row input[type="password"],
+.emov2-row input[type="number"],
+.emov2-row select {
+    flex: 1 1 10em;
+    min-width: 0;
+}
+
+.emov2-hint {
+    flex: 1 1 100%;
+    margin: 0;
+    font-size: 0.85em;
+    opacity: 0.75;
+    line-height: 1.45;
+}
+
+.emov2-count {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+    font-size: 0.9em;
+}
+
+.emov2-badge {
+    display: inline-block;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 0.8em;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.4));
+    opacity: 0.9;
+}
+
+.emov2-badge.ok {
+    border-color: var(--SmartThemeQuoteColor, #4caf50);
+}
+
+.emov2-badge.warn {
+    border-color: var(--SmartThemeEmColor, #ff9800);
+}
+
+.emov2-badge.err {
+    border-color: #e05252;
+}
+
+.emov2-log {
+    max-height: 14em;
+    overflow-y: auto;
+    font-family: var(--monoFontFamily, monospace);
+    font-size: 0.8em;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    padding: 6px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.4));
+    background: rgba(0, 0, 0, 0.12);
+}
+
+.emov2-log .t-err {
+    color: #e05252;
+}
+
+.emov2-log .t-warn {
+    color: #d08b1a;
+}
+
+.emov2-log .t-ok {
+    color: #3f9c46;
+}
+
+.emov2-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-block: 8px;
+}
+
+.emov2-sep {
+    height: 1px;
+    margin-block: 10px;
+    background: var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+}

@@ -1,0 +1,142 @@
+<div class="emov2-settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>情绪系统 v2</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+
+            <div class="emov2-row">
+                <label class="checkbox_label" for="emov2_enabled">
+                    <input type="checkbox" id="emov2_enabled">
+                    <span>启用</span>
+                </label>
+                <span class="emov2-badge" id="emov2_state_badge">未初始化</span>
+                <span class="emov2-count" id="emov2_version"></span>
+            </div>
+
+            <div class="emov2-sep"></div>
+
+            <!-- ——— 判定 API ——— -->
+            <div class="emov2-row">
+                <label for="emov2_api_mode">判定用 API</label>
+                <select id="emov2_api_mode">
+                    <option value="direct">面板自配（独立于酒馆连接）</option>
+                    <option value="quiet">沿用酒馆当前连接</option>
+                </select>
+            </div>
+            <p class="emov2-hint">判定请求和角色回复是两件事。这里配一套便宜的模型专门跑判定，不影响角色用哪个模型。选「沿用酒馆当前连接」则零配置。</p>
+
+            <div id="emov2_direct_fields">
+                <div class="emov2-row">
+                    <label for="emov2_api_url">API 地址</label>
+                    <input type="text" id="emov2_api_url" class="text_pole" placeholder="https://api.deepseek.com/v1">
+                </div>
+                <div class="emov2-row">
+                    <label for="emov2_api_key">API Key</label>
+                    <input type="password" id="emov2_api_key" class="text_pole" placeholder="sk-...">
+                </div>
+                <div class="emov2-row">
+                    <label for="emov2_model">模型名</label>
+                    <input type="text" id="emov2_model" class="text_pole" placeholder="deepseek-chat">
+                </div>
+                <div class="emov2-row">
+                    <label for="emov2_temperature">温度</label>
+                    <input type="number" id="emov2_temperature" class="text_pole" min="0" max="2" step="0.1">
+                    <label for="emov2_max_tokens">输出上限</label>
+                    <input type="number" id="emov2_max_tokens" class="text_pole" min="64" max="32768" step="64">
+                </div>
+                <p class="emov2-hint">输出上限按词元算，不是字符。判定返回的是固定结构的短 JSON，1024 够用；如果日志里出现「截断」，先加这个数再看。</p>
+            </div>
+
+            <div class="emov2-actions">
+                <div class="menu_button menu_button_icon" id="emov2_test_api">
+                    <i class="fa-solid fa-plug"></i>
+                    <span>测试连接</span>
+                </div>
+                <span class="emov2-badge" id="emov2_api_badge">未测试</span>
+            </div>
+
+            <div class="emov2-sep"></div>
+
+            <!-- ——— 判定调度 ——— -->
+            <div class="emov2-row">
+                <label class="checkbox_label" for="emov2_judge_enabled">
+                    <input type="checkbox" id="emov2_judge_enabled">
+                    <span>每轮判定</span>
+                </label>
+                <label class="checkbox_label" for="emov2_trigger_regenerate">
+                    <input type="checkbox" id="emov2_trigger_regenerate">
+                    <span>重新生成也判定</span>
+                </label>
+            </div>
+
+            <div class="emov2-row">
+                <label for="emov2_max_chars">单次判定角色数</label>
+                <input type="number" id="emov2_max_chars" class="text_pole" min="1" max="5" step="1">
+                <label for="emov2_context_window">读取楼数</label>
+                <input type="number" id="emov2_context_window" class="text_pole" min="4" max="40" step="1">
+            </div>
+            <p class="emov2-hint">「单次判定角色数」是唯一的省钱旋钮：一次请求里同时判几个角色。调小只是分几次请求，不会让任何角色被跳过。<br>「读取楼数」只用于理解指代（「他还」指谁），不产生证据、不参与数值计算——判定用的证据永远只有本轮新说的话。这个数是初始值，实测后可以调。</p>
+
+            <div class="emov2-sep"></div>
+
+            <!-- ——— 注入 ——— -->
+            <div class="emov2-row">
+                <label class="checkbox_label" for="emov2_inject_enabled">
+                    <input type="checkbox" id="emov2_inject_enabled">
+                    <span>注入到提示词</span>
+                </label>
+                <label for="emov2_depth">注入深度</label>
+                <input type="number" id="emov2_depth" class="text_pole" min="0" max="12" step="1">
+            </div>
+            <p class="emov2-hint">注入深度是「倒数第几条」，不是楼层号——每轮自动跟着对话往前滚动。填 2 表示插在倒数第 2 条之前。填 0 时，如果最后一条是助手消息（重新生成场景），内容会落到生成点之后而不生效。</p>
+
+            <div class="emov2-row">
+                <label>注入哪几个模块</label>
+                <label class="checkbox_label" for="emov2_inject_emotion">
+                    <input type="checkbox" id="emov2_inject_emotion">
+                    <span>情绪</span>
+                </label>
+                <label class="checkbox_label" for="emov2_inject_desire">
+                    <input type="checkbox" id="emov2_inject_desire">
+                    <span>欲望</span>
+                </label>
+                <label class="checkbox_label" for="emov2_inject_relationship">
+                    <input type="checkbox" id="emov2_inject_relationship">
+                    <span>关系</span>
+                </label>
+                <label class="checkbox_label" for="emov2_inject_personality">
+                    <input type="checkbox" id="emov2_inject_personality">
+                    <span>人格</span>
+                </label>
+                <label class="checkbox_label" for="emov2_inject_body">
+                    <input type="checkbox" id="emov2_inject_body">
+                    <span>身体状态</span>
+                </label>
+            </div>
+            <p class="emov2-hint">这里只控制「写不写进提示词」，不影响数值计算——关掉某个模块，角色照样在后台产生对应状态，只是模型看不见。</p>
+
+            <div class="emov2-row">
+                <label for="emov2_emotion_topn">情绪显示条数</label>
+                <input type="number" id="emov2_emotion_topn" class="text_pole" min="1" max="3" step="1">
+                <label for="emov2_desire_topn">欲望显示条数</label>
+                <input type="number" id="emov2_desire_topn" class="text_pole" min="1" max="3" step="1">
+            </div>
+            <p class="emov2-hint">改这个数不会让角色少产生情绪——每轮的情绪是全量算完的，这里只决定给模型看几条最强的。两个数各自独立计数。</p>
+
+            <div class="emov2-sep"></div>
+
+            <!-- ——— 调试 ——— -->
+            <div class="emov2-row">
+                <label class="checkbox_label" for="emov2_debug_log">
+                    <input type="checkbox" id="emov2_debug_log">
+                    <span>记录日志</span>
+                </label>
+                <div class="menu_button" id="emov2_clear_log">清空</div>
+                <div class="menu_button" id="emov2_run_once">跑一次判定</div>
+            </div>
+            <div class="emov2-log" id="emov2_log"></div>
+        </div>
+    </div>
+</div>

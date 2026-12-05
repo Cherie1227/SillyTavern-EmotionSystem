@@ -1,0 +1,12 @@
+{
+  "display_name": "情绪系统 v2",
+  "loading_order": 100,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "墨线 / 榫",
+  "version": "0.1.0",
+  "homePage": "",
+  "auto_update": false
+}

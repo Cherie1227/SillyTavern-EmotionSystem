@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>情绪系统 v2 · 面板预览</title>
+<link rel="stylesheet" href="style.css">
+<style>
+    /* 模拟酒馆的默认深色主题变量，让面板在浏览器里长成装进酒馆后的样子 */
+    :root {
+        --SmartThemeBodyColor: #dcdcdc;
+        --SmartThemeBorderColor: rgba(255, 255, 255, 0.16);
+        --SmartThemeQuoteColor: #6ea8fe;
+        --SmartThemeEmColor: #e0a03a;
+        --SmartThemeBlurTintColor: #1b1c1f;
+        --monoFontFamily: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+    html, body {
+        margin: 0;
+        padding: 0;
+        background: #14151a;
+        color: var(--SmartThemeBodyColor);
+        font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: 14px;
+    }
+    .shell {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 24px 20px 60px;
+    }
+    .note {
+        font-size: 12px;
+        line-height: 1.7;
+        opacity: 0.65;
+        border-left: 2px solid var(--SmartThemeQuoteColor);
+        padding-left: 10px;
+        margin-bottom: 20px;
+    }
+    .notebar {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+        font-size: 12px;
+    }
+    .notebar button {
+        background: rgba(255,255,255,0.08);
+        color: inherit;
+        border: 1px solid var(--SmartThemeBorderColor);
+        border-radius: 4px;
+        padding: 3px 9px;
+        cursor: pointer;
+        font-size: 12px;
+    }
+    /* 面板里用到的酒馆通用类，这里补最小实现 */
+    .inline-drawer { border: 1px solid var(--SmartThemeBorderColor); border-radius: 6px; overflow: hidden; }
+    .inline-drawer-toggle { cursor: pointer; }
+    .inline-drawer-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background: rgba(255,255,255,0.05); }
+    .inline-drawer-icon { transition: transform .15s ease; }
+    .inline-drawer-icon.up { transform: rotate(180deg); }
+    .inline-drawer-content { padding: 4px 12px 12px; }
+    .text_pole {
+        background: rgba(0,0,0,0.35);
+        border: 1px solid var(--SmartThemeBorderColor);
+        border-radius: 4px;
+        color: inherit;
+        padding: 4px 8px;
+        font-size: 13px;
+        font-family: inherit;
+    }
+    .text_pole:focus { outline: 1px solid var(--SmartThemeQuoteColor); }
+    .checkbox_label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+    .menu_button {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 4px 10px; border-radius: 4px; cursor: pointer;
+        border: 1px solid var(--SmartThemeBorderColor);
+        background: rgba(255,255,255,0.07);
+        font-size: 13px;
+        user-select: none;
+    }
+    .menu_button:hover { background: rgba(255,255,255,0.14); }
+    #extensions_settings2 { }
+</style>
+</head>
+<body>
+<div class="shell">
+    <div class="notebar">
+        <b>面板预览</b>
+        <span style="opacity:.6">这是 settings.html + style.css 的真实渲染，只把酒馆的 CSS 变量按默认深色主题补齐</span>
+        <button id="toggle-theme">切浅色</button>
+    </div>
+    <p class="note">
+        看这个页面的时候，重点不是好不好看，而是四件事：<br>
+        ① 控件是不是只有你会用的那几种（开关 / 一个数字 / 两个取几条 / 看计数）<br>
+        ② 每个数字下面那句解释，是不是在说"改它会发生什么、不会发生什么"<br>
+        ③ 有没有哪个控件你根本不会去动 —— 有的话它不该在这里<br>
+        ④ 缺不缺你现在就想调、但页面上没有的东西
+    </p>
+    <div id="extensions_settings2"></div>
+</div>
+<script>
+fetch('settings.html')
+    .then((r) => r.text())
+    .then((html) => {
+        document.getElementById('extensions_settings2').innerHTML = html;
+        // 预览页只做静态展示：抽屉默认展开，省一次点击
+        document.querySelectorAll('.inline-drawer-content').forEach((el) => { el.style.display = ''; });
+        document.querySelectorAll('.inline-drawer-icon').forEach((el) => el.classList.add('up'));
+        // 填一些示例值，让空控件不至于看不出形状
+        const sample = {
+            emov2_api_url: 'https://api.deepseek.com/v1',
+            emov2_api_key: 'sk-xxxxxxxxxxxxxxxx',
+            emov2_model: 'deepseek-chat',
+            emov2_temperature: '0.3',
+            emov2_max_tokens: '1024',
+            emov2_max_chars: '3',
+            emov2_context_window: '12',
+            emov2_depth: '2',
+            emov2_emotion_topn: '4',
+            emov2_desire_topn: '2',
+        };
+        for (const [id, value] of Object.entries(sample)) {
+            const el = document.getElementById(id);
+            if (el) el.value = value;
+        }
+        document.querySelectorAll('input[type=checkbox]').forEach((el) => {
+            if (el.id === 'emov2_trigger_regenerate') return;
+            el.checked = true;
+        });
+        document.getElementById('emov2_state_badge').textContent = '已启用';
+        document.getElementById('emov2_api_badge').textContent = 'deepseek-chat @ api.deepseek.com';
+        document.getElementById('emov2_version').textContent = 'schema 10';
+        document.getElementById('emov2_log').innerHTML = [
+            '<div class="t-ok">[19:30:01] OK 面板已加载（emotion_system_v2，schema 10）</div>',
+            '<div class="t-ok">[19:30:01] OK 判定 API：deepseek-chat @ api.deepseek.com</div>',
+            '<div class="t-info">[19:30:04] INFO 测试连接：deepseek-chat @ https://api.deepseek.com/v1</div>',
+            '<div class="t-ok">[19:30:04] OK 连接正常 · 812ms · 返回「OK」</div>',
+        ].join('');
+    })
+    .catch((e) => {
+        document.getElementById('extensions_settings2').textContent = '需要 http 方式打开：' + e.message;
+    });
+
+document.getElementById('toggle-theme').addEventListener('click', (e) => {
+    const root = document.documentElement.style;
+    const light = e.target.textContent === '切浅色';
+    root.setProperty('--SmartThemeBodyColor', light ? '#202124' : '#dcdcdc');
+    root.setProperty('--SmartThemeBorderColor', light ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.16)');
+    document.body.style.background = light ? '#f6f7f9' : '#14151a';
+    e.target.textContent = light ? '切深色' : '切浅色';
+});
+</script>
+</body>
+</html>

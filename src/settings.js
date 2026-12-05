@@ -1,0 +1,117 @@
+/*
+ * 设置：默认值 + 读写 + 迁移占位
+ *
+ * 落在 extensionSettings['emotion_system_v2']。
+ * 只有全局配置进这里；每聊天的状态走 chat_metadata（存档层负责）。
+ * STORAGE_KEY 已按重构口径换成 v2：旧数据物理保留、不读、不迁移、不给映射表。
+ */
+
+export const MODULE_KEY = 'emotion_system_v2';
+export const SCHEMA_VERSION = 10;
+
+/** 面板可配置项：只留"用户真要调"的，其余给计数 */
+export const DEFAULT_SETTINGS = Object.freeze({
+    enabled: true,
+
+    // ——— 判定 API（独立于酒馆当前连接）———
+    apiMode: 'direct',            // direct = 面板自配；quiet = 沿用酒馆当前连接
+    apiUrl: '',                   // 例：https://api.deepseek.com/v1
+    apiKey: '',
+    model: '',
+    temperature: 0.3,
+    maxTokens: 1024,
+
+    // ——— 判定调度 ———
+    judgeEnabled: true,
+    maxCharactersPerCall: 3,      // P-JUDGE-02
+    contextWindow: 12,            // P-INP-01，面板 4–40
+    triggerOnRegenerate: false,
+
+    // ——— 注入 ———
+    injectEnabled: true,
+    injectionDepth: 2,            // P-INP-02，倒数第几条
+    injectEmotion: true,          // P-INJ-20
+    injectDesire: true,           // P-INJ-21
+    injectRelationship: true,     // P-INJ-22
+    injectPersonality: true,      // P-INJ-23
+    injectBodyState: true,        // P-INJ-26
+    emotionTopN: 4,               // P-INJ-02
+    desireTopN: 2,                // P-INJ-04
+
+    // ——— 首次启用只问一次，写进存档后不可改 ———
+    initMode: null,               // 'fromNow' | 'backfill'
+
+    debugLog: true,
+
+    // ——— 方案：两套互相独立 ———
+    // 模型档案只管 API（换着试模型时不该动注入设定）
+    modelProfiles: [],
+    activeModelProfile: '',
+    // 设定档案管判定调度与注入（换设定时不该动 API）
+    settingProfiles: [],
+    activeSettingProfile: '',
+    // 拉取回来的模型名缓存，连同来源与时间一起存，换端点后自动作废
+    modelCache: { endpoint: '', fetchedAt: 0, ids: [] },
+});
+
+/** 深合并默认值，防老配置缺字段导致 undefined 扩散 */
+export function withDefaults(raw) {
+    const base = structuredClone(DEFAULT_SETTINGS);
+    if (!raw || typeof raw !== 'object') return base;
+    for (const [key, value] of Object.entries(raw)) {
+        if (!(key in base)) continue;
+        if (value === null) continue;
+        const expect = typeof base[key];
+        if (expect !== 'object' && typeof value !== expect) continue;
+        base[key] = value;
+    }
+    // 数值型夹取：面板能填任何数，运行时按规范量程收口
+    base.maxCharactersPerCall = clampInt(base.maxCharactersPerCall, 1, 5, 3);
+    base.contextWindow = clampInt(base.contextWindow, 4, 40, 12);
+    base.injectionDepth = clampInt(base.injectionDepth, 0, 12, 2);
+    base.emotionTopN = clampInt(base.emotionTopN, 1, 3, 4);
+    base.desireTopN = clampInt(base.desireTopN, 1, 3, 2);
+    base.temperature = clampNum(base.temperature, 0, 2, 0.3);
+    base.maxTokens = clampInt(base.maxTokens, 64, 32768, 1024);
+    return base;
+}
+
+function clampInt(value, min, max, fallback) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function clampNum(value, min, max, fallback) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+}
+
+/** 从 extension_settings 取一份可用配置（不修改入参） */
+export function readSettings(extensionSettings) {
+    const stored = extensionSettings?.[MODULE_KEY] ?? {};
+    return withDefaults(stored);
+}
+
+/** 写回。调用方负责随后 saveSettingsDebounced() */
+export function writeSettings(extensionSettings, patch) {
+    if (!extensionSettings[MODULE_KEY]) extensionSettings[MODULE_KEY] = {};
+    const current = extensionSettings[MODULE_KEY];
+    for (const [key, value] of Object.entries(patch)) {
+        if (key in DEFAULT_SETTINGS) current[key] = value;
+    }
+    Object.assign(current, withDefaults({ ...DEFAULT_SETTINGS, ...current }));
+    return current;
+}
+
+/** API 配置是否填齐（面板要能一眼看出配没配好） */
+export function checkApiConfig(cfg) {
+    if (cfg.apiMode === 'quiet') return { ok: true, message: '沿用酒馆当前连接' };
+    const missing = [];
+    if (!String(cfg.apiUrl ?? '').trim()) missing.push('API 地址');
+    if (!String(cfg.apiKey ?? '').trim()) missing.push('API Key');
+    if (!String(cfg.model ?? '').trim()) missing.push('模型名');
+    if (missing.length) return { ok: false, message: `还缺：${missing.join('、')}` };
+    return { ok: true, message: `${cfg.model} @ ${new URL(cfg.apiUrl).host}` };
+}
