@@ -99,6 +99,7 @@ export async function runJudgement(frame, {
     decode = parseJudgeResponse,
     mode = p('P-CALL-02'),
     trigger = 'automatic',
+    replacing = false,
     promptPrefix = '',
     maxTokens = p('P-CALL-01'),
     timeoutMs = p('P-CALL-04'),
@@ -174,7 +175,7 @@ export async function runJudgement(frame, {
         const selected = focus.find(item => item.characterId === role.characterId);
         return selected ? [{ ...role, modules: selected.modules }] : [];
     }) : snapshot.roles;
-    const parsed = await decode(content, freezeFrame({ ...snapshot, roles: scoped, finishReason }));
+    const parsed = await decode(content, freezeFrame({ ...snapshot, roles: scoped, finishReason, replacing }));
     const afterDecoding = availability();
     if (afterDecoding) return result(afterDecoding);
     diagnostics.push(...(parsed?.diagnostics ?? []));

@@ -1,7 +1,7 @@
 import { p } from '../params/index.js';
 import { atStrict, clamp, decay } from '../primitives/index.js';
 import { spanTierFor } from '../time/index.js';
-import { motionReadingLabel, motionReadingValue, padReadingValue } from './scales.js';
+import { CLEAR_PAD_MAGNITUDE, motionReadingLabel, motionReadingValue, padReadingValue } from './scales.js';
 
 const PAD_FIELDS = ['p', 'a', 'd'];
 const LOAD_FIELDS = ['stress', 'fatigue'];
@@ -46,10 +46,6 @@ export function reduceRealtimeTurn(previous, {
     const incomingMotion = motionReadingValue(observation?.motion);
     const loadAmounts = LOAD_FIELDS.map(field => loadEnabled
         ? acceptedLoadAmount(observation?.[`${field}Delta`]) : undefined);
-    if (previous == null && ![...incomingPad, incomingMotion, ...loadAmounts].some(value => value !== undefined)) {
-        return null;
-    }
-
     const pad = Object.fromEntries(PAD_FIELDS.map((field, index) => [
         field, incomingPad[index] ?? agePad(clamp(previous?.pad?.[field] ?? INITIAL_REALTIME_STATE.pad[field], -100, 100), elapsed, tier),
     ]));
@@ -68,7 +64,7 @@ export function reduceRealtimeTurn(previous, {
 export const RESTING_HEART_RATE = 72;
 // Mobile calibration selected for the fictional character dashboard.
 export function projectCharacterVitals(state = INITIAL_REALTIME_STATE, previousHeartRate) {
-    return deriveRealtimeReadings(state, { previousHeartRate, heartRateAlpha: 0.35,
+    return deriveRealtimeReadings(reduceRealtimeTurn(state), { previousHeartRate, heartRateAlpha: 0.35,
         breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 } });
 }
 const heartRange = [42, 180];
@@ -111,7 +107,16 @@ export function deriveRealtimeReadings(state, {
     previousHeartRate, heartRateAlpha, breathCoefficients,
 } = {}) {
     if (state == null) return null;
-    const readings = { energy: 100 - state.load.fatigue, motion: motionReadingLabel(state.motion) };
+    const { p: pleasure, a: arousal, d: control } = state.pad;
+    let complexion = '如常';
+    let fingertips = '如常';
+    if (arousal >= CLEAR_PAD_MAGNITUDE) {
+        if (pleasure >= CLEAR_PAD_MAGNITUDE) complexion = '泛红';
+        if (pleasure <= -CLEAR_PAD_MAGNITUDE) complexion = '苍白';
+        if (control <= -CLEAR_PAD_MAGNITUDE) fingertips = '发凉';
+        else if (control >= CLEAR_PAD_MAGNITUDE && pleasure >= CLEAR_PAD_MAGNITUDE) fingertips = '温热';
+    }
+    const readings = { energy: 100 - state.load.fatigue, motion: motionReadingLabel(state.motion), complexion, fingertips };
     if (heartRateAlpha !== undefined) {
         readings.heartRate = calculateHeartRate(state, previousHeartRate, heartRateAlpha);
     }

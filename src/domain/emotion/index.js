@@ -104,10 +104,9 @@ function copyRoots(previous) {
     const roots = {};
     for (const rootId of EMOTION_ROOT_IDS) {
         const previousSources = previous?.roots?.[rootId]?.sources;
-        if (!Array.isArray(previousSources)) continue;
         const seen = new Set();
         const sources = [];
-        for (const source of previousSources) {
+        for (const source of Array.isArray(previousSources) ? previousSources : []) {
             if (!isText(source?.sourceId) || seen.has(source.sourceId) || !Number.isFinite(source.value)
                 || source.value < EPS || !isText(source.quote) || !isText(source.evidenceId)
                 || (source.relevance !== undefined && !Number.isFinite(source.relevance))) continue;
@@ -121,9 +120,19 @@ function copyRoots(previous) {
                 lastTouchedAbsMinutes: Number.isFinite(source.lastTouchedAbsMinutes) ? source.lastTouchedAbsMinutes : null,
             });
         }
-        if (sources.length) roots[rootId] = { rootId, value: noisyOr(sources), sources };
+        roots[rootId] = { rootId, value: noisyOr(sources), sources };
     }
     return roots;
+}
+
+/** Old summaries can have an aggregate without sources, or sources without a stored aggregate. */
+export function projectEmotionReadings(previous) {
+    const roots = copyRoots(previous);
+    for (const rootId of EMOTION_ROOT_IDS) {
+        const stored = previous?.roots?.[rootId];
+        if (Number.isFinite(stored?.value)) roots[rootId] = { ...roots[rootId], value: stored.value };
+    }
+    return { roots };
 }
 
 function emotionKey(evidenceId, rootId, sourceId, operation) {
@@ -142,10 +151,6 @@ function aftershockOf(source, minute, k) {
 }
 
 function synchronize(roots, root) {
-    if (root.sources.length === 0) {
-        delete roots[root.rootId];
-        return 0;
-    }
     root.value = noisyOr(root.sources);
     roots[root.rootId] = root;
     return root.value;

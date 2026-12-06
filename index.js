@@ -23,6 +23,7 @@ import { renderModelList, describeModelCache, fillProfileSelect } from './src/pa
 import { bindInputPanel } from './src/panel/intake.js';
 import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
+import { buildDashboardSnapshot } from './src/panel/dashboard-snapshot.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
 import { bindInjectionSettings } from './src/panel/injection-settings.js';
 import { bindJudgePrompt } from './src/panel/judge-prompt.js';
@@ -58,6 +59,7 @@ const BINDINGS = [
     ['emov2_model', 'model', 'str'],
     ['emov2_temperature', 'temperature', 'num'],
     ['emov2_max_tokens', 'maxTokens', 'num'],
+    ['emov2_api_stream', 'stream', 'bool'],
     ['emov2_judge_enabled', 'judgeEnabled', 'bool'],
     ['emov2_trigger_regenerate', 'triggerOnRegenerate', 'bool'],
     ['emov2_max_chars', 'maxCharactersPerCall', 'num'],
@@ -329,7 +331,9 @@ function listJudgementParticipants() {
         const card = cards.get(person.key);
         const materials = person.kind === 'npc' ? [byRoleId.get(person.key)]
             : [card?.data?.description ?? card?.description, card?.data?.personality ?? card?.personality];
+        const scenario = person.kind === 'char' && (card?.data?.scenario ?? card?.scenario);
         return { ...person, modules: importedRoles.find(role => role.characterId === person.key)?.modules,
+            ...(typeof scenario === 'string' && scenario.trim() && { relationshipMaterials: [scenario] }),
             materials: materials.filter(value => typeof value === 'string' && value.trim()) };
     });
 }
@@ -387,6 +391,8 @@ async function mount() {
     wrapper.id = 'emov2_panel';
     wrapper.innerHTML = html;
     const views = bindPanelViews(wrapper);
+    const version = fetch(new URL('manifest.json', MODULE_DIR)).then(r => r.ok ? r.json() : null)
+        .then(manifest => manifest?.version).catch(() => undefined);
 
     cfg = readSettings(extension_settings);
     writeSettings(extension_settings, {});
@@ -447,24 +453,8 @@ async function mount() {
             const context = getContext();
             const currentUserId = await getCurrentUserId();
             const view = context.chatId ? await archive.open({ currentUserId }) : null;
-            const input = view?.activeHeadInput ?? view?.storedInput;
-            const characters = Object.fromEntries(Object.entries(view?.state?.characters ?? {}).map(([id, character]) => [id, {
-                name: character.name, relationshipState: character.relationshipState,
-                relationship: character.relationship, authorRelationship: character.authorRelationship,
-            }]));
-            return {
-                version: '0.8.0',
-                roles: listJudgementParticipants().filter(person => ['char', 'npc'].includes(person.kind))
-                    .map(person => ({ id: person.key, name: person.name, kind: person.kind })),
-                currentUserId, currentUserName: context.name1,
-                state: { characters },
-                frame: input?.frame && { currentUserId: input.frame.currentUserId,
-                    currentUserName: input.frame.currentUserName, ledgerEntries: input.frame.ledgerEntries },
-                sections: input?.sections?.relationship && { relationship: input.sections.relationship },
-                relationshipStatuses: input?.relationshipStatuses,
-                calculation: { characters: Object.entries(characters).map(([characterId, character]) => ({ characterId, relationship: character.relationship })) },
-                busy: Boolean(liveRuntime?.pending()),
-            };
+            return buildDashboardSnapshot({ view, people: listJudgementParticipants(), currentUserId,
+                currentUserName: context.name1, busy: Boolean(liveRuntime?.pending()), version: await version });
         },
         onJudge: characterId => judgementPanel.runLatest(characterId),
         onCancel: () => liveRuntime?.cancel(),

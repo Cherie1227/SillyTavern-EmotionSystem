@@ -1,5 +1,6 @@
 import { sha256 } from '../domain/history/digest.js';
 import { exactEvidence, indexCurrentMessages, nonempty, ownerNames } from './response-evidence.js';
+import { relationshipMaterialsOf } from './relationship.js';
 
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const statementEnd = /[。！？.!?；;\r\n]/u;
@@ -10,9 +11,9 @@ const quotePairs = new Map([['“', '”'], ['「', '」'], ['『', '』'], ['�
 const lines = {
     acquaintance: [
         ['陌生人', '尚无往来', '是陌生人|素不相识|从未见过面|have never met', '陌生人|尚无往来'],
-        ['初识', '初次接触', '初次见面|第一次见面|刚认识|刚刚认识|刚结识|met for the first time', '初识|初次接触', 'transition'],
-        ['相识', '相识', '彼此认识|认识已久|已经认识|know each other', '相识'],
-        ['熟人', '熟识', '(?:是|已经是)熟人|很熟悉|彼此熟识|相识多年|have known each other for years', '熟识|熟人', 'refinement'],
+        ['初识', '初次接触', '初识|初次见面|第一次见面|刚刚?(?:认识|相识|结识)|met for the first time', '初识|初次接触|初次见面|第一次见面|刚刚?(?:认识|相识|结识)', 'transition'],
+        ['相识', '相识', '彼此认识|已经认识|know each other', '相识'],
+        ['熟人', '熟识', '(?:是|已经是)熟人|很熟悉|彼此熟识|相识多年|认识已久|have known each other for years', '熟识|很熟悉|熟人|相识多年|认识已久', 'refinement'],
     ],
     friendship: [
         ['朋友', '友谊建立', '是朋友|成为了?朋友|正式成了朋友|are friends|became friends', '朋友|友谊建立'],
@@ -21,7 +22,7 @@ const lines = {
     ],
     romance: [
         ['暧昧对象', '互有好感', '互有好感|互相喜欢|彼此喜欢|like each other romantically', '互有好感|暧昧'],
-        ['恋人', '交往已确立', '是恋人|是情侣|正在交往|are dating|are a couple', '恋人|情侣|交往已确立'],
+        ['恋人', '交往已确立', '是恋人|是情侣|是伴侣|互为伴侣|正在交往|are dating|are a couple', '恋人|情侣|伴侣|交往已确立'],
         ['恋人', '交往已确立', '正式交往(?:了)?|确认交往(?:了)?|确定了恋爱关系|正式成为了?(?:恋人|情侣)|恢复了恋爱关系|started dating', '交往已确立', 'transition'],
         ['恋人', '稳定伴侣', '是稳定伴侣|是多年的伴侣|相恋多年|交往多年|have been together for years', '稳定伴侣|多年伴侣', 'refinement'],
         ['前任', '已分手', '是前任|已经是前任|are exes', '前任|已分手'],
@@ -202,7 +203,7 @@ export function readRelationshipStatus(frame, characterId) {
     const cardReader = createReader(context, characterId, true);
     const currentReader = createReader(context, characterId, false);
     const states = new Map();
-    const materials = (Array.isArray(role.materials) ? role.materials : [role.materials]).filter(nonempty);
+    const materials = relationshipMaterialsOf(role);
     const fromCard = materials.flatMap((text, materialIndex) => sourceFindings(text, cardReader, quote => ({
         source: 'card', materialIndex, quote, evidenceId: sha256(JSON.stringify([
             'relationship-status-material', characterId, targetId, materialIndex, text, quote,

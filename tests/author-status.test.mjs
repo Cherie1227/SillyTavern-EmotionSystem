@@ -55,9 +55,13 @@ test('D8 real turn input carries a verified author cell through settlement witho
     assert.equal(base.characters[characterId].relationship.fields.liking, -46);
     const independent = assess({ entries: [{ ...entry, mapsTo: undefined }] });
     assert.equal(independent.characters[characterId].authorRelationship.state.entries[0].value, 27);
-    assert.equal(independent.characters[characterId].relationship, undefined);
+    assert.deepEqual(Object.values(independent.characters[characterId].relationship.fields), [0, 0, 0, 0, 0, 0]);
+    assert.equal(independent.characters[characterId].relationship.stage, null);
+    assert.deepEqual(independent.characters[characterId].relationship.changes, []);
     const excluded = assess({ exclude: true });
     assert.deepEqual(excluded.characters[characterId].authorRelationship.state.entries, []);
+    assert.equal(excluded.characters[characterId].relationship.fields.liking, 0);
+    assert.ok(excluded.characters[characterId].relationship.unobservedFields.includes('liking'));
     const alsoModel = assess({ sections(frame, author) {
         const repeated = author.readings.find(r => r.key === entry.key);
         return { external: { ledgerReadings: [{ ...repeated, characterId }] } };

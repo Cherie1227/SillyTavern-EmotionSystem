@@ -6,6 +6,7 @@ import { relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { approach } from '../../src/domain/primitives/index.js';
 import { settleTurn } from '../../src/domain/turn.js';
+import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../../src/domain/relationship/values.js';
 import { buildTurnInjection } from '../../src/domain/injection/index.js';
 import { createRoleSwitch } from '../../src/domain/roles/index.js';
 import { createDesire } from '../../src/domain/desire/records.js';
@@ -19,7 +20,8 @@ const currentUserId = 'u';
 const query = '他想弄明白事情的经过。';
 const desire = { ...createDesire('a', { type: '弄清经过', rootCategory: '求证', target: 'u', polarity: 0, quote: query }),
     drive: 60, urgency: 50 };
-const frame = ref => ({ roles: [role], currentUserId, current: [{ messageRef: ref, text: '小秋回到屋内。', speakerId: 'a' }] });
+const frame = ref => ({ roles: [role], currentUserId, relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION,
+    current: [{ messageRef: ref, text: '小秋回到屋内。', speakerId: 'a' }] });
 
 test('T-NEG-03/19 only the destination calculator may write drive or relationship fields (A2, R-X-04)', () => {
     const base = new URL('../../src/domain/emotion/', import.meta.url);
@@ -65,7 +67,10 @@ test('T-NEG-06/08/10 fixed story time does not age state, an epoch ages emotion 
         emotion: { characters: [{ characterId: 'a', roots: [{ rootId: 'anger', stimulus: [
             { sourceId: '争执', strength: 90, relevance: 1, evidenceId: 'e', quote: '争执', messageRef: 'first' },
         ] }] }] },
-        relationship: { characters: [{ characterId: 'a', targetId: 'u', initialization: {
+        relationship: { characters: [{ characterId: 'a', targetId: 'u', baselines: [{
+            source: 'card', field: 'tension', value: 74, materialIndex: 0, evidenceId: 'tension-card',
+            quote: '小秋一直在玩家面前紧张不安。',
+        }], initialization: {
             stage: 3, position: 0.8, evidenceId: 'init', quote: '原已熟悉',
         } }] },
     } });
@@ -89,7 +94,7 @@ test('T-NEG-02/21 anger and joy have independent sources, two forties yield 64 (
     const { state } = reduceEmotionTurn(previous, {});
     assertNear(state.roots.anger.value, 64);
     assert.ok(Math.abs(state.roots.joy.value - 10) < 1e-9);
-    assert.deepEqual(Object.keys(state.roots).sort(), ['anger', 'joy']);
+    assert.deepEqual(Object.values(state.roots).filter(root => root.value > 0).map(root => root.rootId), ['anger', 'joy']);
 });
 
 test('T-NEG-18/22 ranking and serializing a long-standing low-urgency desire cannot force or mutate it (R-NUM-03/R-X-15)', () => {

@@ -7,6 +7,15 @@ const characterId = 'actor';
 const anchor = (code, level = 0, stability = 'local', baselineSource = 'card') => ({
     code, level, stability, baselineSource, evidenceId: 'anchor-' + code, quote: '角色材料中的对应描述',
 });
+test('启动时延与达峰时长保存描述证据，模型给出强弱档也不会换算成分数', () => {
+    const evidence = anchor('54', 3);
+    const result = reducePersonalityTurn(undefined, { characterId, anchors: [evidence] });
+    const facet = result.state.facets['54'];
+    assert.equal(facet.current, null);
+    assert.equal(facet.baseline, null);
+    assert.equal(facet.anchorEvidence.quote, evidence.quote);
+});
+
 const observation = (code, direction, index, overrides = {}) => ({
     code, direction, sourceType: 'present', sourceTag: 'nonUser', contextId: 'scene-' + index % 3,
     evidenceId: 'event-' + index, messageRef: 'message-' + index, quote: '当前消息中的引句' + index, ...overrides,
@@ -26,7 +35,9 @@ test('T-PER-01/02/03/10/11 59 facets, all eleven levels, base defaults, optional
     assert.ok(facets['59'] && facets['60']);
     assert.equal(facets['30'], undefined);
     assert.deepEqual([facets['13'].level, facets['13'].baseline, facets['12'].baseline], [0, 50, 42]);
-    assert.deepEqual([facets['60'].level, facets['60'].current, facets['60'].baseline], [null, null, null]);
+    assert.deepEqual([facets['60'].level, facets['60'].current, facets['60'].baseline], [null, 50, 50]);
+    assert.equal(facets['54'].current, null);
+    assert.equal(facets['55'].current, null);
     assert.equal(relationshipPersonalityAnchor(facets['31']), null);
     assert.equal(relationshipPersonalityAnchor(facets['60']), null);
     assert.deepEqual(relationshipPersonalityAnchor(facets['01']), relationshipPersonalityAnchor(facets['32']));

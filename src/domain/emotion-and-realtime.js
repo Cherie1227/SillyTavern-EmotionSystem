@@ -29,26 +29,22 @@ export function reduceEmotionAndRealtime(previous = {}, { participants, sections
             const queuedFeedback = (modules.includes('emotion') ? existing?.pendingEmotionFeedback ?? [] : []).map(item => ({
                 rootId: item.rootId, [item.operation]: [item],
             }));
-            if (existing?.emotion || observations.length || queuedFeedback.length) {
-                const result = reduceEmotionTurn(existing?.emotion, {
-                    characterId, observations, storyMinute, deltaMinutes, queuedFeedback, personality: existing?.personality,
-                    ...emotionBaselines(existing, currentUserId, separatedActors.includes(characterId)),
-                    consumedKeys: existing?.emotionEvidenceKeys,
-                });
-                next.emotion = result.state;
-                next.emotionEvidenceKeys = result.consumedKeys;
-                if (queuedFeedback.length) next.pendingEmotionFeedback = [];
-                events.push(...result.events);
-            }
+            const result = reduceEmotionTurn(existing?.emotion, {
+                characterId, observations, storyMinute, deltaMinutes, queuedFeedback, personality: existing?.personality,
+                ...emotionBaselines(existing, currentUserId, separatedActors.includes(characterId)),
+                consumedKeys: existing?.emotionEvidenceKeys,
+            });
+            next.emotion = result.state;
+            next.emotionEvidenceKeys = result.consumedKeys;
+            if (queuedFeedback.length) next.pendingEmotionFeedback = [];
+            events.push(...result.events);
         }
         if (modules.includes('state') || existing?.realtime) {
             const observations = modules.includes('state') ? observationsFor(sections.state, characterId)
                 .filter(row => row.pad || row.motion != null || row.stressDelta || row.fatigueDelta) : [];
             if (observations.length > 1) diagnostics.push({ characterId, code: 'duplicate-realtime-observation' });
             const [observation] = observations.length === 1 ? observations : [];
-            if (existing?.realtime || observation) {
-                next.realtime = reduceRealtimeTurn(existing?.realtime, { observation, deltaMinutes });
-            }
+            next.realtime = reduceRealtimeTurn(existing?.realtime, { observation, deltaMinutes });
         }
         if (next.emotion || next.realtime) characters.set(characterId, next);
     }

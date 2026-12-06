@@ -1,6 +1,6 @@
 import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
 import { isDescriptiveFacet } from '../domain/personality/index.js';
-import { acceptedLoadAmount, projectCharacterVitals, INITIAL_REALTIME_STATE } from '../domain/realtime/index.js';
+import { acceptedLoadAmount, projectCharacterVitals, reduceRealtimeTurn } from '../domain/realtime/index.js';
 import { motionReadingLabel, padReadingLabel } from '../domain/realtime/scales.js';
 
 export const JUDGEMENT_SECTION_LABELS = Object.freeze({
@@ -74,17 +74,22 @@ function renderMetrics(doc, values) {
 }
 
 function renderSection(doc, name, {
-    lines = [], metrics = [], evidence = [], primary, note, failed, vitals = [], heartFactors,
+    lines = [], metrics = [], otherMetrics = [], evidence = [], primary, note, failed, vitals = [], heartFactors,
 }) {
     const section = element(doc, 'section', undefined, 'emov2-result-block');
     section.append(element(doc, 'h5', name));
     if (primary) section.append(element(doc, 'p', primary, 'emov2-result-stage'));
-    if (!primary && (failed || (!lines.length && !metrics.length))) {
+    if (!primary && (failed || (!lines.length && !metrics.length && !otherMetrics.length))) {
         const message = failed ? '该区未通过校验。' : '本轮没有可显示的观察。';
         section.append(element(doc, 'p', message, 'emov2-result-muted'));
         return section;
     }
     if (metrics.length) section.append(renderMetrics(doc, metrics));
+    if (otherMetrics.length) {
+        const details = element(doc, 'details', undefined, 'emov2-result-technical');
+        details.append(element(doc, 'summary', `${metrics.length ? '其余' : '全部'}${name}读数（${otherMetrics.length}）`), renderMetrics(doc, otherMetrics));
+        section.append(details);
+    }
     if (note) section.append(element(doc, 'p', note, 'emov2-result-muted'));
     if (lines.length) {
         const list = element(doc, 'ul', undefined, 'emov2-result-list');
@@ -129,57 +134,53 @@ function emotionData(rows, computation, targetName) {
             }
         }
     }
-    return { lines, metrics, evidence };
+    const observed = new Set(roots.map(root => root.rootId));
+    const otherMetrics = Object.entries(computation?.roots ?? {}).filter(([id]) => !observed.has(id) && Object.hasOwn(EMOTIONS, id))
+        .map(([id, root]) => metric(EMOTIONS[id], root.value)).filter(Boolean);
+    return { lines, metrics, otherMetrics, evidence };
 }
 
 function stateData(rows, computation, committedVitals) {
+    const state = computation ? reduceRealtimeTurn(computation)
+        : reduceRealtimeTurn(undefined, { observation: rows.length === 1 ? rows[0] : undefined });
     const lines = [];
-    const observed = new Map();
     const evidence = [];
-    const record = (label, value) => observed.set(label, Number.isFinite(value) ? number(value) : '待试算');
     function recordReading(label, observation, calculated, describe) {
         const value = Number.isFinite(calculated) ? calculated : observation;
-        record(label, value);
         const band = describe(typeof observation === 'string' ? observation : value);
         if (band) lines.push(`${label} · ${band}`);
     }
     for (const { pad, motion, motionEvidence, stressDelta, fatigueDelta } of rows) {
         for (const [key, label] of Object.entries(PAD_LABELS)) {
             if (pad?.[key] === undefined) continue;
-            recordReading(label, pad[key], computation?.pad?.[key], value => padReadingLabel(key, value));
+            recordReading(label, pad[key], state.pad[key], value => padReadingLabel(key, value));
             const basis = pad.evidenceByAxis?.[key];
             evidence.push(basis ? { quote: basis.quote, label } : pad);
         }
         if (motion !== undefined) {
-            recordReading('运动强度', motion, computation?.motion, motionReadingLabel);
+            recordReading('运动强度', motion, state.motion, motionReadingLabel);
             evidence.push(motionEvidence);
         }
         for (const [key, label, delta] of [['stress', '压力', stressDelta], ['fatigue', '疲劳', fatigueDelta]]) {
             const amount = acceptedLoadAmount(delta);
             if (amount === undefined) continue;
-            record(label, computation?.load?.[key]);
             const signedAmount = amount > 0 ? `+${number(amount)}` : number(amount);
             lines.push(`${label}变化观察 ${signedAmount} · ${delta.cause}`);
             evidence.push(delta);
         }
     }
-    const state = {
-        pad: { ...INITIAL_REALTIME_STATE.pad, ...computation?.pad }, motion: computation?.motion ?? INITIAL_REALTIME_STATE.motion,
-        load: { ...INITIAL_REALTIME_STATE.load, ...computation?.load },
-    };
     const metrics = [...Object.entries(PAD_LABELS).map(([key, label]) => [label, state.pad[key]]),
         ['运动强度', state.motion], ['压力', state.load.stress], ['疲劳', state.load.fatigue]];
     const readings = committedVitals ?? projectCharacterVitals(state);
-    const energy = observed.get('疲劳') === '待试算' ? '待试算' : number(readings.energy);
     return {
         lines, evidence,
-        metrics: metrics.map(([label, value]) => [label, observed.get(label) ?? number(value)]),
+        metrics: metrics.map(([label, value]) => [label, number(value)]),
         heartFactors: readings.heartRate.breakdown,
         vitals: [
             ['心率', number(readings.heartRate.bpm) + ' 次/分'],
             ['呼吸', number(readings.breath) + ' 次/分'],
-            ['面色', '待接入'], ['指尖温度', '待接入'],
-            ['剩余精力', energy],
+            ['面色', readings.complexion], ['指尖温度', readings.fingertips],
+            ['剩余精力', number(readings.energy)],
         ],
     };
 }
@@ -223,7 +224,11 @@ function desireData(rows, computation, targetName) {
 
 function relationshipData(rows, computation, status, currentUserId, targetName, failed) {
     const lines = [];
-    const evidence = rows.flatMap(row => [row.initialization, ...(row.effects ?? [])]);
+    const evidence = rows.flatMap(row => [
+        row.initialization && { ...row.initialization, label: '阶段依据' },
+        ...(row.baselines ?? []).map(item => ({ ...item, label: RELATIONSHIP_LABELS[item.field] + '建档依据' })),
+        ...(row.effects ?? []),
+    ]);
     const metrics = [];
     const { author, assessment } = status ?? {};
     const explicitStates = assessment?.states ?? [];
@@ -302,7 +307,9 @@ function personalityData(rows, computation) {
     for (const code of codes) {
         if (isDescriptiveFacet(code) && !observations.some(item => item.code === code)) lines.push(PERSONALITY_LABELS[code]);
     }
-    return { lines, metrics, evidence: [...anchors, ...observations] };
+    const otherMetrics = Object.keys(PERSONALITY_LABELS).sort().filter(code => !codes.has(code) && !isDescriptiveFacet(code))
+        .map(code => metric(PERSONALITY_LABELS[code], computation?.facets?.[code]?.current)).filter(Boolean);
+    return { lines, metrics, otherMetrics, evidence: [...anchors, ...observations] };
 }
 
 export function renderJudgementCards(container, {
@@ -335,19 +342,23 @@ export function renderJudgementCards(container, {
             }
             if (!requested.has(key)) continue;
             const status = relation.get(characterId);
-            if (failed.has(key) && !(key === 'relationship' && (status?.authorDefinesStage || status?.author || status?.assessment))) {
+            const character = computed.get(characterId);
+            const acceptedRelationship = currentUserId && character?.relationship?.targetId === currentUserId;
+            if (failed.has(key) && !(key === 'relationship' && (acceptedRelationship || status?.authorDefinesStage || status?.author || status?.assessment))
+                && !(calculation?.baseline === 'committed' && character?.[key === 'state' ? 'realtime' : key] && key !== 'relationship')) {
                 card.append(renderSection(doc, label, { failed: true }));
                 continue;
             }
-            const rows = read(key);
-            const character = computed.get(characterId);
+            const rows = failed.has(key) ? [] : read(key);
             const data = {
                 emotion: () => emotionData(rows, character?.emotion, targetName),
                 desire: () => desireData(rows, character?.desire, targetName),
                 state: () => stateData(rows, character?.realtime, vitals?.[characterId]),
-                relationship: () => relationshipData(rows, character?.relationship, status, currentUserId, targetName, failed.has(key)),
+                relationship: () => relationshipData(rows, acceptedRelationship ? character.relationship : undefined,
+                    status, currentUserId, targetName, failed.has(key)),
                 personality: () => personalityData(rows, character?.personality),
             }[key]();
+            if (failed.has(key)) data.note = '本轮观察未通过校验。';
             card.append(renderSection(doc, label, data));
         }
         cards.push(card);

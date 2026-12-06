@@ -1,6 +1,7 @@
 import { createTurnVariant } from '../domain/history/index.js';
 import { sha256 } from '../domain/history/digest.js';
 import { p } from '../domain/params/index.js';
+import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
 import { findPresentRoleIds, selectRoleQuota } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { buildJudgeInput } from '../input/window.js';
@@ -172,16 +173,19 @@ export function buildJudgeTurn({
     if (!quota.selected.length && !allowEmptyRoster) return { ok: false, reason: 'noEligibleRoles', targetMessageIndex, filterReport, diagnostics };
 
     const participants = quota.selected.map(({ characterId, modules }) => {
-        const { characterName, aliases, materials, unresolvedDesires } = known.get(characterId);
+        const { characterName, aliases, materials, relationshipMaterials, unresolvedDesires } = known.get(characterId);
         const sections = Object.keys(SECTION_SWITCHES).filter(section => modules.includes(SECTION_SWITCHES[section]));
         const sources = (Array.isArray(materials) ? materials : [materials])
             .filter(material => typeof material === 'string' && material.trim());
+        const relationshipSources = sections.includes('relationship') && Array.isArray(relationshipMaterials)
+            ? relationshipMaterials.filter(material => typeof material === 'string' && material.trim()) : [];
         const desires = (Array.isArray(unresolvedDesires) ? unresolvedDesires : []).flatMap(desire =>
             typeof desire?.id === 'string' && typeof desire.description === 'string'
                 ? [Object.freeze({ id: desire.id, description: desire.description })] : []);
         return Object.freeze({
             characterId, name: characterName, aliases: Object.freeze(aliases), modules: Object.freeze(sections),
             ...(sources.length ? { materials: Object.freeze(sources) } : {}),
+            ...(relationshipSources.length && { relationshipMaterials: Object.freeze(relationshipSources) }),
             ...(desires.length ? { unresolvedDesires: Object.freeze(desires) } : {}),
         });
     });
@@ -204,6 +208,7 @@ export function buildJudgeTurn({
             digest: sourceDigest(chat, first, targetMessageIndex, resolveMessageId),
         }),
         frame: Object.freeze({
+            relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION,
             roles: Object.freeze(participants),
             knownTargets: Object.freeze([...known.values()].map(role => Object.freeze({
                 characterId: role.characterId, name: role.characterName, aliases: Object.freeze([...role.aliases]),

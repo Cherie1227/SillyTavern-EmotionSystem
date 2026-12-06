@@ -107,11 +107,13 @@ function relationshipNodes(c, previous, currentUserId, currentUserName) {
     const nodes = [];
     for (const field of RELATIONSHIP_FIELDS) {
         const alternate = mapped.has(field);
+        if (!alternate && native?.unobservedFields?.includes(field)) continue;
         const value = alternate ? author?.fields?.[field] : native?.fields?.[field];
         const level = alternate ? author.state.entries.find(item => item.field === field && !item.stageAmbiguous)?.stageName
             : finite(value) ? bandOf(UNIPOLAR_FIELDS.includes(field) ? 'unipolar' : 'bipolar', value, field).text : null;
         if (!printable(level)) continue;
-        const prior = previous?.relationship?.targetId === currentUserId ? previous.relationship.fields?.[field] : undefined;
+        const prior = previous?.relationship?.targetId === currentUserId && !previous.relationship.unobservedFields?.includes(field)
+            ? previous.relationship.fields?.[field] : undefined;
         const xml = node('relationship', { target: currentUserName, field, level, trend: alternate ? null : trend(value, prior) });
         nodes.push({ part: 'relationship', id: field, target: currentUserId, score: finite(value) ? Math.abs(value) : 0,
             fresh: native?.changes?.some(e => e.field === field && e.kind === 'event'), xml });

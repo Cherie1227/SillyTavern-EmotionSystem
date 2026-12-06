@@ -84,7 +84,7 @@ test('evidenced satisfaction updates drive once while an independent new intenti
     assert.equal(settle({}, desire).state.desires[0].drive, desire.drive);
 });
 
-test('a manual preview calculates the numeric desire without consuming delayed emotion or creating a relation（R-X-20、R-ACT-13）', () => {
+test('a manual preview calculates the numeric desire and leaves unrelated readings at their initial values（R-X-20、R-ACT-13）', () => {
     const observations = accepted({ desire: wrap({ desires: [{
         ...identity, ...evidence(question), response: 'acted', actionImpact: 22, responseEvidence: evidence(question),
     }] }) }, current);
@@ -93,13 +93,14 @@ test('a manual preview calculates the numeric desire without consuming delayed e
     });
     const [character] = calculation.characters;
     assert.equal(calculation.baseline, 'initial');
-    assert.equal(character.emotion, undefined);
+    assert.ok(Object.values(character.emotion.roots).every(root => root.value === 0 && root.sources.length === 0));
     assert.equal(character.desire.desires[0].type, goal);
     assert.equal(character.desire.desires[0].drive, 0);
     assert.equal(character.desire.desires[0].urgency, 10);
     assert.equal(character.desire.desires[0].motivation.response, 'acted');
     assert.equal(character.pendingEmotionFeedback[0].rootId, 'hope');
-    assert.equal(character.relationship, undefined);
+    assert.deepEqual(Object.values(character.relationship.fields), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(character.relationship.changes, []);
 });
 
 test('only a current, positive and target-matched root can prove an inferred desire（R-DES-12、R-EMO-12）', () => {

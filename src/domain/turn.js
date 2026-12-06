@@ -4,7 +4,9 @@ import { reduceDesireTurn } from './desire/index.js';
 import { desirePresentation } from './desire/values.js';
 import { opportunityClosed } from './desire/opportunity.js';
 import { reducePersonalityTurn } from './personality/index.js';
-import { currentPlayerRelationships, reduceRelationshipTurn } from './relationship/index.js';
+import { currentPlayerRelationships, hasExplicitRelationshipStage, nativeRelationshipSource, reduceRelationshipTurn, unobservedRelationshipFields,
+    withMappedRelationshipFields } from './relationship/index.js';
+import { CURRENT_RELATIONSHIP_INPUT_VERSION } from './relationship/values.js';
 import { relationshipPersonalityCandidates, relationshipReviewVotes } from './relationship/candidates.js';
 import { hasRelationshipContext } from './relationship/context.js';
 import { mergeAuthorReadings, reduceAuthorRelationshipTurn } from './author-relationship.js';
@@ -24,7 +26,7 @@ export function prepareTurnFrame(previous, frame, timing) {
     const emotions = samePlayer && clock.tier !== 'epoch' ? previous.emotionCandidates : undefined;
     const history = allowed ? previous.relationshipPersonalityCandidates ?? [] : [];
     const roles = frame.roles.map(role => {
-        const active = previous?.characters?.[role.characterId]?.desire?.desires?.filter(d => d.lifecycle === 'active') ?? [];
+        const active = previous?.characters?.[role.characterId]?.desire?.desires?.filter(d => (d.lifecycle ?? 'active') === 'active') ?? [];
         return active.length ? { ...role, unresolvedDesires: active.map(d => ({
             id: d.id, description: d.type ?? d.rootCategory, rootCategory: d.rootCategory, target: d.target,
             ...(d.motivation?.lastAction && { lastAction: d.motivation.lastAction,
@@ -33,16 +35,28 @@ export function prepareTurnFrame(previous, frame, timing) {
                     || (!d.motivation.lastOutcomeStatus && d.motivation.response === 'acted' && Boolean(d.motivation.lastOutcomeEvidence)) }),
         })) } : role;
     });
-    return { ...frame, roles, personalityCandidates: [...history, ...(allowed ? emotions?.personalityCandidates ?? [] : [])],
+    const relationshipBaselineFields = {};
+    const relationshipStageInitIds = [];
+    for (const { characterId, modules } of roles) {
+        if (!modules.includes('relationship') || !frame.currentUserId || characterId === frame.currentUserId || characterId === '__user__') continue;
+        const source = nativeRelationshipSource(previous?.characters?.[characterId], characterId, frame.currentUserId);
+        const mapped = new Set((frame.ledgerEntries ?? []).filter(entry => entry.characterId === characterId
+            && entry.targetId === frame.currentUserId && entry.enabled !== false).map(entry => entry.mapsTo));
+        relationshipBaselineFields[characterId] = unobservedRelationshipFields(source).filter(field => !mapped.has(field));
+        if (!hasExplicitRelationshipStage(source)) relationshipStageInitIds.push(characterId);
+    }
+    return { ...frame, roles, relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION, relationshipBaselineFields, relationshipStageInitIds,
+        personalityCandidates: [...history, ...(allowed ? emotions?.personalityCandidates ?? [] : [])],
         relationshipCandidates: emotions?.relationshipCandidates ?? [], emotionScene: emotions?.scene,
         forcedDesires: samePlayer ? previous.forcedDesires ?? [] : [],
         separationEligible: roles.filter(role => role.modules.includes('emotion') &&
             previous?.characters?.[role.characterId]?.relationship?.targetId === frame.currentUserId &&
-            Number.isFinite(previous?.characters?.[role.characterId]?.relationship?.fields?.attachment)).map(role => role.characterId),
+            Number.isFinite(previous?.characters?.[role.characterId]?.relationship?.fields?.attachment) &&
+            !previous.characters[role.characterId].relationship.unobservedFields?.includes('attachment')).map(role => role.characterId),
         relationshipFacts: roles.flatMap(({ characterId }) => {
             const relation = previous?.characters?.[characterId]?.relationshipState;
             if (!relation || relation.targetId !== frame.currentUserId) return [];
-            return relation.entries.filter(e => e.kind === 'event').map(e => ({
+            return (relation.entries ?? []).filter(e => e.kind === 'event').map(e => ({
                 ...e.primary, characterId, targetId: relation.targetId, field: e.field, direction: e.direction,
             }));
         }),
@@ -60,6 +74,7 @@ function relationshipEffects(records, profiles) {
 export function settleTurn(previous, { frame, sections = {}, timing = {}, failedSections = [],
     relationshipStatuses = [], injectionConfig, evaluatedRoles = frame.roles }) {
     previous = currentPlayerRelationships(previous, frame.currentUserId);
+    const frameVersion = frame.relationshipInputVersion ?? 1;
     if (failedSections.length) sections = Object.fromEntries(Object.entries(sections).filter(([name]) => !failedSections.includes(name)));
     const attributed = attributeTurnEvidence(sections);
     sections = attributed.sections;
@@ -109,14 +124,12 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
                 desires: inputs.flatMap(row => row.desires ?? []), inferredCandidates: inputs.flatMap(row => row.inferredCandidates ?? []),
                 emotionRoots: character.emotion?.roots, emotionEvents: enabled('desire') ? next.events : [], previousPersonality: prior?.personality,
                 consumedKeys: prior?.desireKeys });
-            if (prior?.desire || result.state.desires.length) {
-                character.desire = result.state;
-                character.desireKeys = result.consumedKeys;
-                character.desireProjections = result.projections.map((projection, index) =>
-                    desirePresentation(result.state.desires[index], projection));
-                character.pendingEmotionFeedback = [...(character.pendingEmotionFeedback ?? []),
-                    ...result.queuedFeedback.map(event => ({ ...event, storyMinute }))];
-            }
+            character.desire = result.state;
+            character.desireKeys = result.consumedKeys;
+            character.desireProjections = result.projections.map((projection, index) =>
+                desirePresentation(result.state.desires[index], projection));
+            character.pendingEmotionFeedback = [...(character.pendingEmotionFeedback ?? []),
+                ...result.queuedFeedback.map(event => ({ ...event, storyMinute }))];
         }
         const events = [];
         if ((modules.includes('relationship') || prior?.relationshipState) && characterId !== currentUserId && currentUserId) {
@@ -132,11 +145,15 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
             else delete character.authorRelationship;
             const initialization = pair.find(row => row.initialization)?.initialization;
             const effects = relationshipEffects(pair, profiles);
-            const source = prior?.relationshipState;
+            const source = nativeRelationshipSource(prior, characterId, currentUserId);
+            const retainedOldPair = pair.length > 0 && pair.every(row => row.relationshipInputVersion === 1);
+            const relationshipInputVersion = retainedOldPair ? 1 : frameVersion;
             let fields = {};
-            if (source || initialization || effects.length) {
+            if (source || initialization || (relationshipInputVersion === CURRENT_RELATIONSHIP_INPUT_VERSION && modules.includes('relationship'))) {
                 const result = reduceRelationshipTurn(source, { characterId, currentUserId, targetId: currentUserId,
-                    initialization, effects, facets: frozenPersonality?.facets, conditionalProfiles: profiles,
+                    relationshipInputVersion,
+                    legacyInitialization: pair.find(row => row.legacyInitialization)?.legacyInitialization,
+                    initialization, baselines: pair.flatMap(row => row.baselines ?? []), effects, facets: frozenPersonality?.facets, conditionalProfiles: profiles,
                     turnId, storyMinute, deltaMinutes: delta, spanTier: tier, mappedFields: mapped.mappedFields });
                 if (result.state) {
                     character.relationshipState = result.state;
@@ -145,12 +162,14 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
                 }
                 diagnostics.push(...result.diagnostics.map(issue => ({ ...issue, code: issue.code ?? issue.reason, section: 'relationship' })));
             }
-            for (const field of mapped.mappedFields) delete fields[field];
-            Object.assign(fields, mapped.fields);
+            fields = withMappedRelationshipFields(fields, mapped);
             events.push(...mapped.changes);
             if (Object.keys(fields).length || mapped.state?.entries.some(entry => entry.field)) {
+                const unobservedFields = unobservedRelationshipFields(character.relationshipState, mapped);
                 character.relationship = { targetId: currentUserId, fields, stage: character.relationshipState?.stage,
-                    position: character.relationshipState?.position, changes: events };
+                    ...(character.relationshipState?.relationshipInputVersion && { relationshipInputVersion: character.relationshipState.relationshipInputVersion }),
+                    position: character.relationshipState?.position, changes: events,
+                    ...(unobservedFields.length && { unobservedFields }) };
             }
             if (enabled('relationship') && sections.relationship
                 && evaluatedRoles.some(role => role.characterId === characterId && role.modules.includes('relationship'))) {
@@ -163,7 +182,9 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
             const delivered = oldCandidates.filter(c => c.characterId === characterId);
             const votes = enabled('personality') ? [...relationshipReviewVotes(delivered, reviews), ...emotionReviewVotes(delivered, reviews)] : [];
             const observations = records.flatMap(row => row.observations ?? []);
-            if (prior?.personality || anchors.length || observations.length || votes.length) {
+            // Unmarked archives only supplied personality to relationship speed after an observed profile existed.
+            if (frameVersion === CURRENT_RELATIONSHIP_INPUT_VERSION || prior?.personality
+                || anchors.length || observations.length || votes.length) {
                 const result = reducePersonalityTurn(prior?.personality, { characterId, turnId, storyMinute, deltaMinutes: delta,
                     anchors, observations, reviewedEvidence: votes, consumedKeys: prior?.personalityKeys });
                 character.personality = result.state;

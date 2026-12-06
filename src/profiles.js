@@ -11,9 +11,9 @@
  * 它跟着角色卡走（key 是 avatar 文件名），跟"用哪个模型、开不开注入"无关。
  */
 
-/** 模型方案：连接四件套 + 两个采样参数 */
+/** 模型方案包含连接、采样参数及返回方式。 */
 export const MODEL_FIELDS = Object.freeze([
-    'apiMode', 'apiUrl', 'apiKey', 'model', 'temperature', 'maxTokens',
+    'apiMode', 'apiUrl', 'apiKey', 'model', 'temperature', 'maxTokens', 'stream',
 ]);
 
 /** 设定方案：判定调度 + 注入开关 + 作者玩法 */

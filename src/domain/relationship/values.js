@@ -4,6 +4,11 @@ import { relationshipPersonalityAnchor } from '../personality/index.js';
 import { approach, atStrict, clamp, decay, EPS } from '../primitives/index.js';
 
 export const RELATIONSHIP_FIELDS = Object.freeze(['liking', 'trust', 'respect', ...UNIPOLAR_FIELDS]);
+export const CURRENT_RELATIONSHIP_INPUT_VERSION = 2;
+export const NEUTRAL_RELATIONSHIP_FIELDS = Object.freeze(Object.fromEntries(RELATIONSHIP_FIELDS.map(field => [field, 0])));
+
+export const validRelationshipValue = (field, value) => RELATIONSHIP_FIELDS.includes(field)
+    && Number.isFinite(value) && value <= 100 && value >= (UNIPOLAR_FIELDS.includes(field) ? 0 : -100);
 
 function stageBands(field) {
     if (!RELATIONSHIP_FIELDS.includes(field)) throw new RangeError('未知的关系字段');

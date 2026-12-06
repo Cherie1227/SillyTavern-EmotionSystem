@@ -1,0 +1,147 @@
+/** Return an ordinary completion payload only when this request's SSE stream is complete. */
+export class StreamFormatError extends Error {}
+
+class CompletionEvents {
+    content = [];
+    usage = null;
+    finishReason;
+    done = false;
+    errorPayload;
+    line = '';
+    previousCR = false;
+    data = [];
+    event = '';
+
+    dispatch() {
+        const data = this.data.join('\n');
+        const event = this.event;
+        this.data = [];
+        this.event = '';
+        if (event === 'error') {
+            let message;
+            try { message = JSON.parse(data); } catch { /* A plain-text error has no structured details. */ }
+            this.errorPayload = message?.error ? message : { error: { message: '供应商返回流式错误' } };
+            this.done = true;
+            return;
+        }
+        if (!data.trim()) {
+            return;
+        }
+        if (event === 'ping') return;
+        if (data.trim() === '[DONE]') {
+            this.done = true;
+            return;
+        }
+        let packet;
+        try { packet = JSON.parse(data); } catch {
+            throw new StreamFormatError('流式数据帧不是完整 JSON');
+        }
+        if (packet?.error) {
+            this.errorPayload = packet;
+            this.done = true;
+            return;
+        }
+        if (packet?.usage) this.usage = packet.usage;
+        if (!Array.isArray(packet?.choices)) {
+            if (packet?.usage) return;
+            throw new StreamFormatError('流式数据帧缺少 choices');
+        }
+        const choice = packet.choices.find((item, index) => (item?.index ?? index) === 0);
+        if (!choice) return;
+        const content = choice.delta?.content ?? choice.text;
+        if (content != null && typeof content !== 'string') throw new StreamFormatError('流式正文格式无效');
+        if (content) {
+            if (this.finishReason) throw new StreamFormatError('结束标记后仍有流式正文');
+            this.content.push(content);
+        }
+        if (choice.finish_reason != null) {
+            const reason = String(choice.finish_reason).trim().toLowerCase();
+            if (!['stop', 'length', 'content_filter', 'tool_calls', 'function_call'].includes(reason)
+                || (this.finishReason && this.finishReason !== reason)) {
+                throw new StreamFormatError('流式结束原因无效');
+            }
+            this.finishReason = reason;
+        }
+    }
+
+    acceptLine(line) {
+        if (line === '') { this.dispatch(); return; }
+        const colon = line.indexOf(':');
+        const field = colon < 0 ? line : line.slice(0, colon);
+        const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /u, '');
+        if (field === 'data') this.data.push(value);
+        if (field === 'event') this.event = value;
+    }
+
+    push(text) {
+        if (!text) return;
+        if (this.previousCR && text.startsWith('\n')) text = text.slice(1);
+        if (!text) { this.previousCR = false; return; }
+        this.previousCR = text.endsWith('\r');
+        const lines = text.split(/\r\n|[\r\n]/u);
+        lines[0] = this.line + lines[0];
+        this.line = lines.pop();
+        for (const line of lines) {
+            this.acceptLine(line);
+            if (this.done) return;
+        }
+    }
+
+    result() {
+        if (!this.done) {
+            if (this.line) this.acceptLine(this.line);
+            this.dispatch();
+        }
+        if (this.errorPayload) return this.errorPayload;
+        if (!this.done && !this.finishReason) throw new StreamFormatError('流式响应提前断开，未收到结束标记');
+        return {
+            choices: [{ message: { content: this.content.join('') }, finish_reason: this.finishReason }],
+            usage: this.usage,
+        };
+    }
+}
+
+/** SillyTavern's relay can forward bytes without the provider's Content-Type. */
+export async function readCompletionBody(response, signal) {
+    const events = new CompletionEvents();
+    const json = [];
+    let mode;
+    const consume = text => {
+        if (!mode) {
+            text = text.trimStart();
+            if (!text) return;
+            mode = text.startsWith('{') || text.startsWith('[') ? 'json' : 'events';
+        }
+        if (mode === 'json') json.push(text);
+        else events.push(text);
+    };
+    const result = () => mode === 'json' ? { text: json.join('') } : { payload: events.result() };
+    if (!response.body?.getReader) {
+        consume(await response.text());
+        return result();
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let eof = false;
+    const cancel = () => { reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+        signal.throwIfAborted();
+        while (!events.done) {
+            const chunk = await reader.read();
+            signal.throwIfAborted();
+            if (chunk.done) {
+                eof = true;
+                consume(decoder.decode());
+                break;
+            }
+            consume(decoder.decode(chunk.value, { stream: true }));
+        }
+        return result();
+    } finally {
+        signal.removeEventListener('abort', cancel);
+        // cancel() is idempotent. Also close a body obtained after the signal had already fired.
+        if (!eof) cancel();
+        reader.releaseLock();
+    }
+}

@@ -9,10 +9,11 @@ const padAxes = new Map([
     ['a', ['低唤醒', '高唤醒']],
     ['d', ['掌控感低', '掌控感高']],
 ]);
+export const CLEAR_PAD_MAGNITUDE = 20;
 const padScale = [
     { min: 0, label: '接近中性' },
     { min: 5, label: '轻微' },
-    { min: 20, label: '明显' },
+    { min: CLEAR_PAD_MAGNITUDE, label: '明显' },
     { min: 45, label: '强烈' },
     { min: 75, label: '极强' },
 ];

@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     apiKey: '',
     model: '',
     temperature: 0.3,
+    stream: false,
     maxTokens: p('P-CALL-01'),
 
     // ——— 判定调度 ———
@@ -98,6 +99,10 @@ export function withDefaults(raw) {
     base.injectionDepth = clampInt(base.injectionDepth, 0, 12, DEFAULT_SETTINGS.injectionDepth);
     if (!Number.isSafeInteger(base.injectionRoleLimit) || base.injectionRoleLimit < 1) base.injectionRoleLimit = p('P-INJ-01');
     if (raw.authorLedgerEnabled === undefined && raw.authorGameInject === true) base.authorLedgerEnabled = true;
+    if (Array.isArray(base.modelProfiles)) {
+        base.modelProfiles = base.modelProfiles.map(profile => profile && typeof profile === 'object' && typeof profile.stream !== 'boolean'
+            ? { ...profile, stream: false } : profile);
+    }
     if (Array.isArray(base.settingProfiles)) {
         base.settingProfiles = base.settingProfiles.map(profile => profile?.authorGameInject === true && profile.authorLedgerEnabled === undefined
             ? { ...profile, authorLedgerEnabled: true } : profile);

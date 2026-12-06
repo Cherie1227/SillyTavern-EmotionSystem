@@ -16,8 +16,10 @@ const englishAttitudes = {
     tension: ['is tense around', 'is relaxed around'], resentment: ['resents?|resented', 'forgives?|forgave'],
 };
 const stageWords = [
-    '陌生人?|素不相识|初次见面', '初识|刚认识|刚相识', '熟识|熟人|老相识|相识多年',
-    '亲近|(?:多年|多年的)?好友|挚友', '亲密|恋人|夫妻|伴侣',
+    '陌生人?|素不相识|从未见过面|尚无往来',
+    '初识|初次接触|初次见面|第一次见面|刚刚?(?:认识|结识|相识)|相识|彼此认识',
+    '熟识|熟悉|熟人|老相识|相识多年|认识已久|彼此熟识',
+    '亲近', '亲密',
 ];
 const endMark = /[。！？.!?；;\n]/u;
 const escape = word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -279,37 +281,118 @@ export function readHistoricalRelationshipEvent(effect, characterId, targetId, c
 function stageMatches(stage, characterId, targetId, text, card, context) {
     const actor = namesOf(characterId, context, card && '{{char}}');
     const user = namesOf(targetId, context, card && '{{user}}');
-    const pair = '(?:' + actor + '(?:与|和|跟)' + user + '|' + user + '(?:与|和|跟)' + actor + ')';
+    const connector = '\\s*(?:与|和|跟|同)\\s*';
+    const pair = '(?:' + actor + connector + user + '|' + user + connector + actor + ')';
     const stagePattern = '(?:' + stageWords[stage] + ')';
-    if (card && new RegExp('^(?:与|和)' + user + '(?:的)?关系\\s*[:：]\\s*' + stagePattern + '$', 'u').test(text)) return true;
-    return new RegExp('^(?:' + pair + '(?:的关系)?(?:现在|目前|原本)?(?:是|为|处于|十分|很|相当|已是|已经|早已是)?'
-        + stagePattern + '(?:阶段|关系)?|' + actor + '(?:与|和)' + user + '(?:关系)?' + stagePattern + ')$', 'u').test(text);
+    if (card && new RegExp('^(?:与|和)' + user + '(?:的)?关系\\s*[:：]\\s*(?:十分|很|相当)?' + stagePattern + '$', 'u').test(text)) return true;
+    return new RegExp('^' + pair + '\\s*(?:(?:的)?关系)?(?:现在|目前)?(?:是|为|处于|十分|很|相当|已是|已经|早已是)?'
+        + stagePattern + '(?:阶段|关系)?$', 'u').test(text);
+}
+
+/** Existing card indices stay stable. Scenario evidence is available to relationship readers only. */
+export function relationshipMaterialsOf(role) {
+    const primary = Array.isArray(role?.materials) ? role.materials : [role?.materials];
+    const extra = Array.isArray(role?.relationshipMaterials) ? role.relationshipMaterials : [];
+    return [...primary, ...extra].filter(nonempty);
+}
+
+// Look for an actual interaction of this pair. A name elsewhere in the same
+// message, a card's game stage or the reply's speaker alone cannot bind an act.
+function narrativeStageMatches(stage, characterId, targetId, text, evidence, card, context) {
+    if (stage === 0) return false;
+    const start = evidence.passageStart ?? text.indexOf(evidence.quote);
+    if (start < 0 || (!Number.isSafeInteger(evidence.passageStart) && text.indexOf(evidence.quote, start + 1) !== -1)) return false;
+    const prefix = text.slice(0, start);
+    if (prefix && !/[。！？.!?；;\r\n]\s*$/u.test(prefix)) return false;
+    const suffix = text.slice(start + evidence.quote.length);
+    if (!/[。！？.!?；;\r\n]\s*$/u.test(evidence.quote) && suffix.trimStart() && !/^\s*[。！？.!?；;\r\n]/u.test(suffix)) return false;
+
+    const actor = namesOf(characterId, context, card && '{{char}}');
+    const user = namesOf(targetId, context, card && '{{user}}');
+    const uncertainFact = /如果|假如|假设|要是|或许|也许|可能|听说|据说|声称|玩笑|想象|梦见|假装|假扮|扮演|伪装|误以为|以为|误会|否认|设想|假定|希望|想要|计划|打算|并非|不是|没有|并没|从未|未曾|不再|还没|尚未|if\b|would\b|pretend|never\b/iu;
+    const gameValue = /攻略值|好感度?\s*[:：%％\d]|(?:阶段|stage)\s*[一二三四五\d]+/iu;
+    const repeated = /经常|时常|总是|常常|(?:近期|最近)常|多次|反复|每(?:周|天|晚)|照例|一向|多年|一直|often|regularly|every (?:day|week)/iu;
+    const close = /(?:彼此|相互|互相)(?:信赖|信任|倾诉|依靠|扶持|照顾)|互诉心事|无话不谈|交心|分享秘密/u;
+    const intimate = /相依为命|相濡以沫|相伴终生|相守多年/u;
+    const joint = '(?:' + actor + '\\s*(?:跟|和|与|同|and)\\s*' + user + '|' + user + '\\s*(?:跟|和|与|同|and)\\s*' + actor + ')';
+    const modifiers = '(?:先前|此前|随后|已经|刚刚|刚|开始|曾经|主动|特意|再次|也|又|仍然|近期|最近|常常|时常|经常|常|多次|反复|每周末?|每天|每晚|总是|一直|多年|照例|一向|都|会)*';
+    const shared = new RegExp('^' + joint + '(?:两人|两个人)?' + modifiers + '(?:一起|一同|互相|相互|彼此|在一起)?'
+        + '(?:见面|聊天|联系|通话|发消息|相处|碰面|赴约|约好|散步|吃饭|聚餐|练习|合作|倾诉|信赖|信任|依靠|扶持|照顾|交心|互诉心事|无话不谈|分享秘密|相依为命|相濡以沫|相伴终生|相守多年)', 'u');
+    const sharedActivity = new RegExp('^' + joint + modifiers + '(?:一起|一同|共同|结伴|相约)(?=\\p{Script=Han})', 'u');
+    const encounter = '(?:接近|联系|约见|邀请|约|结识|认识|碰到|遇见|去找|去接|接送|接|等候|探望|安慰|陪伴|陪|拜访|见到|找到)';
+    const actOn = (who, whom) => who + modifiers + '(?:' + encounter + '(?:了|过)?' + whom + '(?!的)'
+        + '|(?:给|向|跟|同|与)' + whom + '(?:发消息|发微信|写信|打电话|约好|聊天|谈心|商量|请教|道谢|见面|一起|带来|寄来|带了|借了|递了|送了))';
+    const direct = new RegExp('^(?:' + actOn(actor, user) + '|' + actOn(user, actor) + ')', 'u');
+    const english = new RegExp('^(?:' + actor + ' and ' + user + '|' + user + ' and ' + actor + ')\\s+'
+        + '(?:(?:often|regularly)\\s+)?(?:meet|met|talk|have dinner|spend time together)(?:\\s+every (?:day|week))?\\b', 'iu');
+    // A card may introduce its protagonist, give a scene setting, then resume
+    // with a pronoun. Never infer the actor solely from ownership of the card.
+    const antecedent = prefix.split(endMark).map(s => s.trim()).filter(Boolean).reverse()
+        .find(s => !/^(?:原文开场|故事开场|故事背景|场景设定|时间[：:]|地点[：:])/u.test(s));
+    const ownCardSubject = card && antecedent && new RegExp('^' + actor + '(?:[（(]|[，,]|是|今年|\\d+岁)', 'u').test(antecedent);
+    for (const match of evidence.quote.matchAll(/([^。！？.!?；;\r\n]+)([。！？.!?；;\r\n]?)/gu)) {
+        const [sentence, speech] = match[1].trim().split(/[：:]\s*[“「『"]/u, 2);
+        if (!sentence || (speech === undefined && /[？?]/u.test(match[2])) || /(?:吗|么)\s*$/u.test(sentence)
+            || gameValue.test(sentence) || uncertainFact.test(sentence)) continue;
+        const clauses = sentence.split(/[，,]/u);
+        for (let i = 0; i < clauses.length; i++) {
+            let clause = clauses[i].trim();
+            if (ownCardSubject && (i === 0 || (i === 1 && /^(?:为了|为帮助)/u.test(clauses[0])))) {
+                clause = clause.replace(/^(?:他|她|TA)(?=开始|主动|已经|曾经)/u, '{{char}}');
+            }
+            // A named subject can report their own repeated contact in the next clause.
+            const report = /^(?:老实|坦然|如实|坦白地?)?(?:交代|坦承|讲起|提到|回忆起)(.+)$/u.exec(clause);
+            if (report && i) {
+                const prior = clauses[i - 1];
+                const subject = new RegExp('(?:^|的)(' + actor + '|' + user + ')([^的“「『：:]*)$', 'u').exec(prior);
+                // A new addressee or speaking subject breaks the continuation.
+                if (subject && !/(?:让|叫|问|要求|听|对|向|看着|望着|告诉)/u.test(subject[2])
+                    && !new RegExp(actor + '|' + user, 'u').test(subject[2])) clause = subject[1] + report[1];
+            }
+            const fact = shared.exec(clause)?.[0] ?? sharedActivity.exec(clause)?.[0] ?? direct.exec(clause)?.[0] ?? english.exec(clause)?.[0];
+            if (!fact) continue;
+            if (stage === 1 || (stage === 2 && repeated.test(fact))
+                || (stage === 3 && close.test(fact)) || (stage === 4 && intimate.test(fact))) return true;
+        }
+    }
+    return false;
+}
+
+export function relationshipSource(raw, characterId, targetId, context) {
+    if (!nonempty(targetId) || targetId !== context.currentUserId || targetId === characterId || targetId === '__user__'
+        || context.allowRelationshipInitialization !== true || (context.relationshipInitIds && !context.relationshipInitIds.includes(characterId))
+        || !isRecord(raw) || !nonempty(raw.quote)) return null;
+    let evidence, text;
+    if (raw.source === 'card' && !Object.hasOwn(raw, 'messageRef')) {
+        const role = context.roles.find(item => item.characterId === characterId);
+        const materials = relationshipMaterialsOf(role);
+        text = Number.isSafeInteger(raw.materialIndex) ? materials[raw.materialIndex] : null;
+        if (!text || !text.includes(raw.quote) || text.indexOf(raw.quote) !== text.lastIndexOf(raw.quote)) return null;
+        evidence = { materialIndex: raw.materialIndex, quote: raw.quote, evidenceId: sha256(JSON.stringify([
+            'relationship-material', characterId, targetId, raw.materialIndex, text, raw.quote,
+        ])) };
+    } else if (raw.source === 'current' && !Object.hasOwn(raw, 'materialIndex')) {
+        evidence = exactEvidence(raw, { ...context, characterId });
+        if (!evidence) return null;
+        text = context.current.get(evidence.messageRef).text;
+    } else return null;
+    return { text, evidence };
 }
 
 export function readRelationshipInitialization(raw, characterId, targetId, context) {
     if (raw === undefined) return null;
     const invalid = () => context.report('unverified-relationship-initialization');
-    if (context.allowRelationshipInitialization !== true || (context.relationshipInitIds && !context.relationshipInitIds.includes(characterId))
-        || !isRecord(raw) || !Number.isInteger(raw.stage)
-        || raw.stage < 0 || raw.stage > 4 || !Number.isFinite(raw.position) || raw.position < 0 || raw.position > 1
-        || !nonempty(raw.quote)) return invalid();
-    let evidence, text;
-    if (raw.source === 'card' && !Object.hasOwn(raw, 'messageRef')) {
-        const role = context.roles.find(item => item.characterId === characterId);
-        const materials = (Array.isArray(role?.materials) ? role.materials : [role?.materials]).filter(nonempty);
-        text = Number.isSafeInteger(raw.materialIndex) ? materials[raw.materialIndex] : null;
-        if (!text) return invalid();
-        evidence = { materialIndex: raw.materialIndex, quote: raw.quote, evidenceId: sha256(JSON.stringify([
-            'relationship-material', characterId, targetId, raw.materialIndex, text, raw.quote,
-        ])) };
-    } else if (raw.source === 'current' && !Object.hasOwn(raw, 'materialIndex')) {
-        evidence = exactEvidence(raw, context);
-        if (!evidence) return invalid();
-        text = context.current.get(evidence.messageRef).text;
-    } else return invalid();
+    if (!isRecord(raw) || !Number.isInteger(raw.stage) || raw.stage < 0 || raw.stage > 4
+        || !Number.isFinite(raw.position) || raw.position < 0 || raw.position > 1
+        || (context.relationshipStageInitIds && !context.relationshipStageInitIds.includes(characterId))) return invalid();
+    const source = relationshipSource(raw, characterId, targetId, context);
+    if (!source) return invalid();
+    const { text, evidence } = source;
     const located = locate(text, raw.quote, evidence.passageStart);
-    if (!located || /[？?]\s*$/u.test(raw.quote) || !stageMatches(raw.stage, characterId, targetId, located.sentence, raw.source === 'card', context)) return invalid();
-    return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence };
+    const card = raw.source === 'card';
+    const explicit = located && stageMatches(raw.stage, characterId, targetId, located.sentence, card, context);
+    if (!explicit && !narrativeStageMatches(raw.stage, characterId, targetId, text, evidence, card, context)) return invalid();
+    return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence, ...(!explicit && { basis: 'interaction' }) };
 }
 
 export function reconcileRelationshipInitializations(characters, report) {
@@ -324,7 +407,8 @@ export function reconcileRelationshipInitializations(characters, report) {
             group.forEach(row => { delete row.initialization; });
             report('conflicting-relationship-initialization');
         } else {
-            for (const duplicate of group.slice(1)) delete duplicate.initialization;
+            const preferred = group.find(row => row.initialization.basis !== 'interaction') ?? group[0];
+            for (const row of group) if (row !== preferred) delete row.initialization;
         }
     }
 }

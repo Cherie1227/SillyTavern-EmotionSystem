@@ -98,7 +98,7 @@ test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖
     assert.deepEqual(reduceEmotionAndRealtime(first, input), next);
 });
 
-test('无合法时间点沿用时钟高水位，未观测模块无初始状态，拒绝未授权角色（R-CLK-10、R-X-19）', () => {
+test('无合法时间点沿用时钟高水位，未观察的启用模块保留初值，拒绝未授权角色（R-CLK-10、R-X-19）', () => {
     const first = reduceEmotionAndRealtime(undefined, {
         participants,
         timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },
@@ -112,5 +112,7 @@ test('无合法时间点沿用时钟高水位，未观测模块无初始状态�
     assert.equal(result.clock.end, first.clock.end);
     assert.equal(result.clock.source, 'none');
     assert.deepEqual(result.characters, first.characters);
-    assert.equal(result.characters[characterId].emotion, undefined);
+    assert.equal(Object.keys(result.characters[characterId].emotion.roots).length, 17);
+    assert.ok(Object.values(result.characters[characterId].emotion.roots).every(root => root.value === 0 && root.sources.length === 0));
+    assert.equal(result.characters['not-selected'], undefined);
 });

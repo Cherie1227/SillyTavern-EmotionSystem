@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseJudgeResponse } from '../src/judge/response.js';
 import { buildJudgeRequest } from '../src/judge/request.js';
+import { buildJudgeTurn } from '../src/platform/judge-turn.js';
+import { readRelationshipStatus } from '../src/judge/relationship-status.js';
 
 const actor = { characterId: 'actor', name: '许秋', modules: ['relationship'] };
 const user = 'persona:player';
@@ -97,7 +99,7 @@ test('a greeting has no field-specific direction and a legal consequence only su
 
 test('same-call creation requires sourced stage and position; an unrelated or raw number never creates an attitude（R-REL-02）', () => {
     const current = '许秋和林澄是熟人。';
-    const material = '与{{user}}的关系：多年好友。';
+    const material = '与{{user}}的关系：十分亲近。';
     const options = frame(current + '许秋和叶可是恋人。好感85。', { roles: [{ ...actor, materials: [material] }] });
     const init = { source: 'current', stage: 2, position: 0.7, ...E(current) };
     const card = { source: 'card', stage: 3, position: 0.7, materialIndex: 0, quote: material };
@@ -129,4 +131,84 @@ test('only eligible detail requests include archived relation facts or initializ
         assert.equal(view.relationshipCandidates, undefined);
         assert.equal(view.relationshipInitialization, undefined);
     }
+});
+
+test('已有相处事实可以建立熟悉度，单次接送、第三人、疑问和玩法阶段各有边界', () => {
+    const result = (quote, stage, text = quote) => parse(frame(text),
+        [row([], { source: 'current', stage, position: 0.37, ...E(quote) })]).sections.relationship.characters[0]?.initialization;
+    const repeat = '在门廊等车的林澄点头，老实交代最近常碰到许秋并约好傍晚一起散步，随后问：“要下雨吗？”';
+    const joint = '许秋和林澄每周末都一起吃饭。';
+    for (const quote of [repeat, joint, '许秋经常接林澄。']) {
+        const finding = result(quote, 2);
+        assert.equal(finding?.basis, 'interaction', quote);
+        assert.equal(finding.position, 0.37);
+        assert.equal(finding.quote, quote);
+    }
+    const invitation = '许秋邀请林澄一起遛狗。';
+    assert.equal(result(invitation, 1)?.basis, 'interaction');
+    for (const stage of [2, 3, 4]) assert.equal(result(invitation, stage), undefined);
+    for (const quote of ['许秋邀请叶可一起出门，林澄留在家里。', '许秋邀请林澄的朋友。', '许秋经常接林澄吗？',
+        '如果许秋经常接林澄，两个人就熟悉了。', '许秋和林澄的攻略值27%，阶段三。', '林澄告诉叶可许秋心情不错。']) {
+        assert.equal(result(quote, 1), undefined, quote);
+    }
+    assert.equal(result('许秋经常接林澄。', 2, '如果许秋经常接林澄。'), undefined);
+    assert.equal(result('许秋邀请林澄去探望多年未见的朋友。', 2), undefined);
+    assert.equal(result('许秋和林澄是恋人。', 4), undefined);
+});
+
+test('身份与通用起点分别取证，首见是初识，冷淡或敌对的配偶不自动获得亲密分', () => {
+    const numerical = (input, quote, stage) => parse(input, [row([], {
+        source: 'current', stage, position: 0.31, ...E(quote),
+    })]).sections.relationship.characters[0]?.initialization;
+    for (const [quote, stage, label] of [
+        ['许秋与林澄素不相识。', 0, '尚无往来'], ['许秋 与 林澄 初次见面。', 1, '初次接触'],
+        ['许秋与林澄刚刚认识。', 1, '初次接触'], ['许秋与林澄很熟悉。', 2, '熟识'],
+        ['许秋与林澄认识已久。', 2, '熟识'],
+    ]) {
+        const input = frame(quote);
+        assert.equal(readRelationshipStatus(input, 'actor').states[0].label, label);
+        assert.equal(numerical(input, quote, stage)?.stage, stage);
+        assert.equal(numerical(input, quote, stage === 0 ? 1 : 0), undefined);
+    }
+    for (const [identity, clause, level] of [
+        ['配偶', '是夫妻', 4], ['恋人', '是恋人', 4], ['恋人', '是伴侣', 4], ['恋人', '是情侣', 4], ['好友', '是好友', 3], ['密友', '是挚友', 3],
+    ]) {
+        const identityQuote = '许秋和林澄' + clause + '。';
+        const input = frame(identityQuote + '许秋和林澄是仇敌。许秋对林澄十分冷淡。');
+        assert.ok(readRelationshipStatus(input, 'actor').states.some(state => state.identity === identity));
+        assert.equal(numerical(input, identityQuote, level), undefined);
+        assert.equal(numerical(input, '许秋和林澄是仇敌。', 4), undefined);
+    }
+    const close = '许秋与林澄关系十分亲密。';
+    assert.equal(numerical(frame('许秋和林澄是夫妻。' + close), close, 4)?.stage, 4);
+});
+
+test('场景资料只给获准的关系侦察和细判，角色资料索引稳定，人格不能引用场景', () => {
+    const premise = '许秋（Qiu）二十岁。原文开场在城外的小镇。为了帮朋友找人，他开始接近{{user}}。';
+    const quote = '为了帮朋友找人，他开始接近{{user}}。';
+    const character = { characterId: 'actor', characterName: '许秋', materials: ['许秋不喜欢甜食。'],
+        relationshipMaterials: [premise], modules: { relation: { analyze: true }, personality: { analyze: true } } };
+    const turn = buildJudgeTurn({ chat: [{ original_avatar: 'actor', name: '许秋', mes: '傍晚屋里安静下来，许秋回到窗边整理今天刚收到的一叠文件。' }],
+        roles: [character], currentUserId: user, currentUserName: '林澄' });
+    const options = { ...turn.frame, initializePersonality: true, allowRelationshipInitialization: true, relationshipInitIds: ['actor'] };
+    const roster = (frame, request) => JSON.parse(buildJudgeRequest(frame, request)[3].content);
+    for (const stage of ['scout', 'detail']) {
+        const sent = roster(options, { stage });
+        assert.deepEqual(sent.relationshipInitIds, ['actor']);
+        assert.deepEqual(sent.roles[0].materials, ['许秋不喜欢甜食。']);
+        assert.deepEqual(sent.relationshipMaterials, [{ characterId: 'actor', materialIndex: 1, text: premise }]);
+    }
+    assert.equal(roster(options, { focus: [{ characterId: 'actor', modules: ['personality'] }] }).relationshipMaterials, undefined);
+    assert.equal(roster({ ...options, relationshipInitIds: [] }).relationshipMaterials, undefined);
+    const init = { source: 'card', quote, materialIndex: 1, stage: 1, position: 0.16 };
+    const data = { relationship: { characters: [row([], init)] },
+        personality: { characters: [{ characterId: 'actor', anchors: [{ code: '11', level: 2, stability: 'general', scope: 'shared', quote, materialIndex: 1 }] }] } };
+    const out = parseJudgeResponse(JSON.stringify(data), options);
+    assert.equal(out.sections.relationship.characters[0].initialization.basis, 'interaction');
+    assert.ok(out.diagnostics.some(item => item.code === 'invalid-personality-anchor'));
+    const other = { ...options, roles: [{ ...options.roles[0], relationshipMaterials: ['叶可（Ke）二十岁。' + quote] }] };
+    assert.equal(parse(other, [row([], init)]).sections.relationship.characters[0].initialization, undefined);
+    const status = readRelationshipStatus({ ...options, roles: [{ ...options.roles[0], relationshipMaterials: ['许秋和林澄是朋友。'] }] }, 'actor');
+    assert.equal(status.states[0].materialIndex, 1);
+    assert.equal(status.states[0].identity, '朋友');
 });

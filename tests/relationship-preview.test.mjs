@@ -48,17 +48,17 @@ test('repeated relationship introductions can be located by exact offsets (R-X-0
     assert.ok(assess({ initialization }, [], request).parsed.diagnostics.some(d => d.code === 'ambiguous-evidence'));
 });
 
-test('D7 latest-floor preview shows six sampled scores and settles an explicit light shift once（R-REL-02）', () => {
+test('D7 latest-floor preview shows six separate scores and settles an explicit light shift once（R-REL-02）', () => {
     const rules = JSON.parse(buildJudgeRequest(frame)[3].content);
     assert.ok(rules.relationshipInitialization);
     const res = assess({ initialization, effects: [liking, { ...liking, matter: '同一次谈心的另一说法' }] });
     assert.deepEqual(res.parsed.diagnostics, []);
     assert.deepEqual(Object.keys(res.actor.relationship.fields).sort(),
         ['attachment', 'liking', 'resentment', 'respect', 'tension', 'trust']);
-    assertNear(res.actor.relationship.fields.trust, 53.75);
-    assert.equal(res.actor.relationship.fields.attachment, 55);
+    assert.equal(res.actor.relationship.fields.trust, 0);
+    assert.equal(res.actor.relationship.fields.attachment, 0);
     assert.equal(res.actor.relationship.fields.resentment, 0);
-    assert.ok(res.actor.relationship.fields.liking > 53.75);
+    assertNear(res.actor.relationship.fields.liking, 0.55);
     assert.equal(res.actor.relationship.changes.length, 1);
     assert.deepEqual(assess({ initialization, effects: [liking] }).actor, res.actor);
 });
@@ -70,7 +70,7 @@ test('an explicit feeling of greater trust can precede an intention; the intenti
         return assess({ initialization, effects: [{ ...trust, ...cited(sentence) }] }, [], request);
     }
     const accepted = evaluate(withWillingness);
-    assert.ok(accepted.actor.relationship.fields.trust > 53.75);
+    assert.ok(accepted.actor.relationship.fields.trust > 0);
     assert.equal(accepted.actor.relationship.changes.length, 1);
     assert.deepEqual(accepted.actor.relationship.changes[0].corroboration, []);
     for (const sentence of [
@@ -80,22 +80,23 @@ test('an explicit feeling of greater trust can precede an intention; the intenti
         '林澄感到更信任许秋，愿意把驿站钥匙交给她。',
         '许秋感到更信任陶夏，愿意把驿站钥匙交给她。',
         '许秋愿意把驿站钥匙交给林澄。',
-    ]) assertNear(evaluate(sentence).actor.relationship.fields.trust, 53.75, sentence);
+    ]) assertNear(evaluate(sentence).actor.relationship.fields.trust, 0, sentence);
 });
 
-for (const { field, stage, start, shift } of [
-    { field: 'trust', stage: 2, start: starting, shift: '许秋更信任林澄。' },
-    { field: 'attachment', stage: 3, start: '许秋与林澄是好友。', shift: '许秋更依恋林澄。' },
+for (const { field, stage, start, attitude, shift, boundary } of [
+    { field: 'trust', stage: 2, start: starting, attitude: '许秋向来信任林澄。', shift: '许秋更信任林澄。', boundary: 60 },
+    { field: 'attachment', stage: 3, start: '许秋与林澄十分亲近。', attitude: '许秋一直依恋林澄。', shift: '许秋更依恋林澄。', boundary: 80 },
 ]) {
     test(`D8 native ${field} ${stage}→${stage + 1} stays in the relationship; independent behavior votes once（R-X-05）`, () => {
         const behavior = '许秋独自把工具按编号分门别类地收进柜子。';
-        const request = { ...frame, current: [{ ...frame.current[0], text: start + shift + behavior }] };
+        const request = { ...frame, current: [{ ...frame.current[0], text: start + attitude + shift + behavior }] };
         const anchors = [anchor(1, 0)];
         const effect = { field, direction: 1, grade: 'light', strength: 80, matter: '态度变化', ...cited(shift) };
         const observation = { code: '17', direction: 1, contextId: '收纳工具', sourceType: 'present',
             sourceTag: 'nonUser', ...cited(behavior) };
-        for (const [position, expectedBand] of [[0.99, stage + 1], [0.5, stage]]) {
-            const row = { initialization: { source: 'current', stage, position, ...cited(start) } };
+        for (const [value, expectedBand] of [[boundary - 0.2, stage + 1], [boundary - 5, stage]]) {
+            const row = { initialization: { source: 'current', stage, position: 0.5, ...cited(start) },
+                baselines: [{ field, value, source: 'current', ...cited(attitude) }] };
             const baseline = assess(row, anchors, request).actor;
             const changed = { ...row, effects: [effect] };
             const relationOnly = assess(changed, anchors, request);
@@ -121,17 +122,24 @@ for (const { field, stage, start, shift } of [
     });
 }
 
-test('D7 preview does not build numerical state from a bare native score, a mismatched player or an absent start（R-REL-01）', () => {
+test('D7 preview excludes unverified stages and another player while retaining independent current evidence（R-REL-01）', () => {
     const req = { ...frame, roles: [{ ...role, materials: ['好感 85'] }] };
     const forged = { source: 'card', materialIndex: 0, quote: '好感 85', stage: 3, position: 1 };
     for (const row of [{ effects: [liking] }, { initialization: forged, effects: [liking] },
         { initialization, targetId: 'other', effects: [liking] }]) {
         const res = assess(row, [], req);
-        assert.equal(res.actor?.relationship, undefined);
+        const relation = res.actor.relationship;
+        assert.equal(relation.stage, null);
+        assert.equal(relation.targetId, targetId);
+        assert.equal(relation.fields.trust, 0);
+        assertNear(relation.fields.liking, row.targetId ? 0 : 0.55);
+        assert.equal(relation.changes.length, row.targetId ? 0 : 1);
     }
     const failed = calculateJudgementPreview({ frame, timing: {}, failedSections: ['relationship'],
         sections: { relationship: { characters: [{ characterId: actor, targetId, initialization, effects: [] }] } } });
-    assert.equal(failed.calculation, undefined);
+    const relation = failed.calculation.characters.find(row => row.characterId === actor).relationship;
+    assert.deepEqual(Object.values(relation.fields), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(relation.changes, []);
 });
 
 test('D7 binds an exact card condition at the normal decode/preview entry, with one shared current（R-REL-04）', () => {

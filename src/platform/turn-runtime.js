@@ -1,17 +1,20 @@
 import { callDirect } from '../api.js';
 import { buildTurnInjection } from '../domain/injection/index.js';
 import { prepareTurnFrame } from '../domain/turn.js';
+import { relationshipNeedsInitialization } from '../domain/relationship/index.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
 import { runJudgement } from '../judge/run.js';
+import { retainPersonalityCardAnchors } from '../judge/personality.js';
 import { authorEntriesForTurn, checkApiConfig, turnSettingsSnapshot } from '../settings.js';
 import { buildJudgeTurn, isJudgeTurnCurrent } from './judge-turn.js';
 import { projectTurnCalculation } from '../domain/judgement-preview.js';
 import { createVitalProjection } from './turn-vitals.js';
+import { restoreRelationshipFacts } from './relationship-rejudgement.js';
 
 const union = (first = [], next = [], key) => [...new Map([...first, ...next].map(row => [row[key], row])).values()];
 
-function readingSummary(state) {
-    const rows = projectTurnCalculation(state)?.characters ?? [];
+function readingSummary(state, roles) {
+    const rows = projectTurnCalculation(state, 'committed', roles)?.characters ?? [];
     return { storyMinute: state.storyMinute, characters: rows.map(({ characterId, emotion, realtime, desire, relationship, personality }) =>
         ({ characterId, emotions: Object.fromEntries(Object.entries(emotion?.roots ?? {}).map(([key, root]) => [key, root.value])),
             desires: (desire?.desires ?? []).map(({ id, drive, urgency, frustration }) => ({ id, drive, urgency, frustration })),
@@ -32,8 +35,12 @@ export function mergeJudgedTurn(prior, fresh) {
         const kept = (sections[module]?.[field] ?? []).filter(row => module === 'external'
             ? !fresh.frame.ledgerEntries?.some(e => e.characterId === row.characterId && e.key === row.key)
             : !selected.get(row.characterId)?.includes(module));
-        sections[module] = { [field]: [...kept, ...value[field]] };
+        const replacements = module === 'personality'
+            ? retainPersonalityCardAnchors(prior.sections.personality?.characters ?? [], value.characters, prior.frame, fresh.frame, selected)
+            : value[field];
+        sections[module] = { [field]: [...kept, ...replacements] };
     }
+    restoreRelationshipFacts(prior, fresh, sections, selected);
     const roles = union(prior.frame.roles, fresh.frame.roles, 'characterId').map(role => {
         const original = prior.frame.roles.find(row => row.characterId === role.characterId);
         return { ...role, modules: [...new Set([...(original?.modules ?? []), ...role.modules])] };
@@ -175,7 +182,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 !Object.values(prior?.facets ?? {}).some(facet => facet.baselineSource === 'card' || facet.baselineSource === 'story');
         }).map(role => role.characterId);
         const relationshipInitIds = turn.frame.roles.filter(({ characterId, modules }) =>
-            modules.includes('relationship') && previousActors[characterId]?.relationshipState?.targetId !== currentUserId
+            modules.includes('relationship') && relationshipNeedsInitialization(previousActors[characterId]?.relationshipState, currentUserId)
         ).map(role => role.characterId);
         const frame = prepareTurnFrame(view.beforeState, { ...turn.frame, initializePersonality: personalityInitIds.length > 0,
             personalityInitIds, relationshipInitIds, allowRelationshipInitialization: relationshipInitIds.length > 0,
@@ -197,7 +204,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         }
         const result = !frame.roles.length ? { status: 'no-change', calls: 0, diagnostics: [] }
             : apiProblem ? { status: 'failed', reason: 'config', calls: 0, diagnostics: [] }
-            : await runJudgement(frame, { trigger, mode: cfg.judgeMode, maxTokens: cfg.maxTokens, promptPrefix: cfg.judgePromptPrefix,
+            : await runJudgement(frame, { trigger, replacing: view.known, mode: cfg.judgeMode, maxTokens: cfg.maxTokens, promptPrefix: cfg.judgePromptPrefix,
                 call: (messages, opts) => call(cfg, messages, opts), signal: controller.signal, isCurrent });
         if (!isCurrent() || await getCurrentUserId() !== currentUserId) return { status: 'stale' };
         const degraded = result.status === 'failed' && trigger === 'automatic';
@@ -213,7 +220,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             ...(degraded && { judgementFailure: result.reason }),
             relationshipStatuses, injectionRoles: roles.map(({ characterId, characterName, role, modules }) =>
                 ({ characterId, characterName, role, modules })) });
-        const saved = await archive.commit(view, { input, isCurrent, summary: readingSummary,
+        const saved = await archive.commit(view, { input, isCurrent, summary: state => readingSummary(state, input.frame.roles),
             present(state, previous) {
                 const output = project(input, state, previous, getConfig());
                 const consumed = view.known ? view.activeHeadPresentation?.consumed : generation
@@ -227,7 +234,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         inject(saved.state.injection);
         const beforeVitals = await vitals.forView(view, view.known);
         if (!fresh()) return { status: 'stale' };
-        const readings = vitals.apply(saved.recordId, beforeVitals, readingSummary(saved.state).characters);
+        const readings = vitals.apply(saved.recordId, beforeVitals, readingSummary(saved.state, input.frame.roles).characters);
         onResult({ ...result, status: 'accepted', degraded, parsed: { ...result.parsed, sections: input.sections, failedSections: input.failedSections } },
             { ...turn, frame: input.frame }, { state: saved.state, vitals: readings, relationshipStatuses: input.relationshipStatuses }, trigger);
         return result;

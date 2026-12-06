@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { callDirect, fetchModels } from '../src/api.js';
 import { st } from '../src/st.js';
+import { runJudgement } from '../src/judge/run.js';
 
 const config = { apiUrl: ' https://provider.example/v1/chat/completions/ ', apiKey: 'fake-key', model: 'test', maxTokens: 1024 };
 const messages = [{ role: 'user', content: '测试' }];
@@ -31,6 +32,7 @@ test('CUSTOM 判定使用基础地址、应用专用鉴权与每次实际输出�
         assert.deepEqual(JSON.parse(body.custom_include_headers), { Authorization: `Bearer ${stubKey}` });
         assert.equal(Object.hasOwn(body, 'proxy_password'), false);
         assert.equal(body.max_tokens, 200);
+        assert.equal(body.stream, false);
         assert.deepEqual(body.messages, messages);
         return completion('{"emotion":{},"personality":', 'length');
     });
@@ -117,4 +119,178 @@ test('HTTP 错误响应中的 JSON 转义密钥也会被隐去（判定调用契
     mockHost(t, async () => new Response(JSON.stringify({ error: `无效密钥 ${stubKey}` }), { status: 401 }));
     await assert.rejects(callDirect({ ...config, apiKey: stubKey }, messages), error => error.kind === 'auth'
         && !error.message.includes(JSON.stringify(stubKey).slice(1, -1)));
+});
+
+const streamConfig = { ...config, stream: true };
+const pack = (object, newline = '\n') => 'data: ' + JSON.stringify(object) + newline + newline;
+const delta = (content, finish_reason = null) => ({ choices: [{ index: 0, delta: { content }, finish_reason }] });
+
+function byteResponse(text, { chunkSize = 1, close = true, onCancel, contentType } = {}) {
+    const bytes = new TextEncoder().encode(text);
+    let offset = 0;
+    return new Response(new ReadableStream({
+        pull(controller) {
+            if (offset < bytes.length) {
+                controller.enqueue(bytes.subarray(offset, offset + chunkSize));
+                offset += chunkSize;
+            } else if (close) {
+                controller.close();
+            }
+        },
+        cancel: onCancel,
+    }), { headers: contentType ? { 'content-type': contentType } : {} });
+}
+
+test('流式回包按 UTF-8、CR/LF/CRLF、跨行数据和候选序号复原，保留终止帧后的用量', async t => {
+    const events = '\uFEFF: heartbeat\r\nid: 2\r\n\r\n'
+        + 'event: message\r\ndata: {"choices":\r\ndata: [{"delta":{"role":"assistant","reasoning_content":"不可见"}}]}\r\n\r\n'
+        + pack({ choices: [{ index: 1, delta: { content: '另一个候选' } }, { index: 0, delta: { content: '角' } }] }, '\r')
+        + pack(delta('色🙂'), '\r\n') + pack(delta(null, 'stop'))
+        + pack({ choices: [], usage: { total_tokens: 46 } }) + 'data: [DONE]\n\n';
+    const fetch = mockHost(t, async (_url, init) => {
+        assert.equal(JSON.parse(init.body).stream, true);
+        return byteResponse(events);
+    });
+    const result = await callDirect(streamConfig, messages);
+    assert.equal(result.content, '角色🙂');
+    assert.equal(result.finishReason, 'stop');
+    assert.deepEqual(result.usage, { total_tokens: 46 });
+    assert.equal(result.status, 200);
+    assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('显式 DONE 可以在 HTTP 仍开着时结束；有结束原因且干净 EOF 也可用', async t => {
+    let cancelled = 0;
+    const queue = [
+        byteResponse(pack(delta('完成')) + 'data: [DONE]\n\n', { close: false, onCancel: () => cancelled++ }),
+        byteResponse(pack(delta('{"emotion":{},"state":', 'length'), '\r').trimEnd(), { contentType: 'text/event-stream' }),
+        byteResponse(pack(delta('保留')) + 'data: [DONE]'),
+    ];
+    mockHost(t, async () => queue.shift());
+    const done = await callDirect(streamConfig, messages, { timeoutMs: 1000 });
+    assert.equal(done.content, '完成');
+    assert.equal(cancelled, 1);
+    const length = await callDirect(streamConfig, messages);
+    assert.equal(length.content, '{"emotion":{},"state":');
+    assert.equal(length.finishReason, 'length');
+    assert.equal((await callDirect(streamConfig, messages)).content, '保留');
+});
+
+test('供应商忽略 stream 时沿用 JSON 响应；非流式请求也能识别实际的 SSE 类型', async t => {
+    const queue = [
+        byteResponse(' \n' + JSON.stringify({ choices: [{ message: { content: '照常返回🍃', reasoning_content: '私有' }, finish_reason: 'stop' }] }), { contentType: 'application/json' }),
+        byteResponse(pack(delta('普通请求收到 SSE', 'stop')), { contentType: 'text/event-stream;charset=utf-8' }),
+    ];
+    mockHost(t, async () => queue.shift());
+    assert.equal((await callDirect(streamConfig, messages)).content, '照常返回🍃');
+    assert.equal((await callDirect(config, messages)).content, '普通请求收到 SSE');
+});
+
+test('无终止、残帧、矛盾的结束原因和仅有思考正文的流均被拒绝', async t => {
+    const queue = [
+        pack(delta('{}')), pack(delta('{"有效":')) + 'data: {"choices":[', pack(delta('x', 'stop')) + 'data: {"usage":',
+        pack(delta('x', 'unknown')), pack(delta('x', 'stop')) + pack(delta('y')),
+        pack({ choices: [{ delta: { reasoning_content: '应当隐藏' }, finish_reason: 'stop' }] }),
+    ];
+    mockHost(t, async () => byteResponse(queue.shift()));
+    while (queue.length) await assert.rejects(callDirect(streamConfig, messages), { kind: 'parse' });
+});
+
+test('流式 HTTP、内嵌供应商错误与内容过滤均不会把已接收文本作为结果返回', async t => {
+    const queue = [
+        new Response('fake-key 限流', { status: 429 }),
+        byteResponse(pack(delta('半截')) + pack({ error: { message: '余额不足 fake-key' }, quota_error: true })),
+        byteResponse(pack(delta('半截', 'stop')) + 'event: error\ndata: {"message":"fake-key"}\n\n'),
+        byteResponse(pack(delta('半截', 'content_filter'))),
+    ];
+    mockHost(t, async () => queue.shift());
+    for (const expected of ['rate', 'rate', 'server', 'server']) {
+        await assert.rejects(callDirect(streamConfig, messages), error => error.kind === expected
+            && !error.message.includes('fake-key') && !error.message.includes('半截'));
+    }
+});
+
+test('挂起的 SSE 正文仍受主动取消与整次请求超时限制，取消后释放 reader', async t => {
+    let cancelled = 0;
+    let started;
+    mockHost(t, async () => {
+        const response = byteResponse(pack(delta('半截')), { close: false, onCancel: () => cancelled++ });
+        setTimeout(() => started?.(), 0);
+        return response;
+    });
+    await assert.rejects(callDirect(streamConfig, messages, { timeoutMs: 30 }), { kind: 'client-timeout' });
+    const ready = new Promise(resolve => { started = resolve; });
+    const controller = new AbortController();
+    const next = callDirect(streamConfig, messages, { timeoutMs: 0, signal: controller.signal });
+    await ready;
+    controller.abort();
+    await assert.rejects(next, { kind: 'abort' });
+    assert.equal(cancelled, 2);
+});
+
+test('流式传输失败不会调用判定解析；重判只接收新请求的正文', async t => {
+    const frame = { roles: [{ characterId: 'a', modules: ['state'] }], current: [
+        { messageRef: 'floor', speaker: '甲', text: '她终于坐下来，闭上眼睛深吸一口气，缓缓把门口的背包放下。' },
+    ] };
+    const valid = '{"state":{"characters":[]}}';
+    const queue = [pack(delta(valid)), pack(delta('本不应混入第二轮')) + 'data: {bad}\n\n', pack(delta(valid, 'stop'))];
+    const fetch = mockHost(t, async () => byteResponse(queue.shift()));
+    const run = () => runJudgement(frame, {
+        mode: 'single', trigger: 'manual', isCurrent: () => true,
+        call: (messages, options) => callDirect(streamConfig, messages, options),
+    });
+    for (const _ of [0, 1]) {
+        const failed = await run();
+        assert.equal(failed.status, 'failed');
+        assert.equal(failed.parsed, undefined);
+    }
+    const clean = await run();
+    assert.equal(clean.status, 'accepted');
+    assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('超时触发的正式重试用全新缓冲重收整份结果', async t => {
+    const text = '她终于坐下来，闭上眼睛深吸一口气，缓缓把门口的背包放下。';
+    const frame = { roles: [{ characterId: 'a', modules: ['state'] }], current: [{ messageRef: 'floor', text }] };
+    const requests = [
+        byteResponse(pack(delta('{"前一请求绝不能拼入":')), { close: false }),
+        byteResponse(pack(delta('{"state":{"characters":[]}}', 'stop'))),
+    ];
+    const fetch = mockHost(t, async () => requests.shift());
+    const judgement = await runJudgement(frame, {
+        mode: 'single', trigger: 'automatic', timeoutMs: 70,
+        call: (messages, options) => callDirect(streamConfig, messages, options),
+    });
+    assert.equal(judgement.status, 'accepted');
+    assert.equal(judgement.calls, 2);
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.ok(judgement.diagnostics.some(item => item.code === 'network-retry' && item.kind === 'client-timeout'));
+});
+
+test('取得响应头时已取消的流仍关闭底层 body 并解锁', async t => {
+    const controller = new AbortController();
+    let cancelled = 0;
+    const response = byteResponse('', { close: false, onCancel: () => cancelled++ });
+    mockHost(t, async () => {
+        controller.abort();
+        return response;
+    });
+    await assert.rejects(callDirect(streamConfig, messages, { signal: controller.signal }), { kind: 'abort' });
+    assert.equal(response.body.locked, false);
+    assert.equal(cancelled, 1);
+});
+
+test('收到 finish 后底层 reader 报错不等于正常 EOF，既不提交也不重发', async t => {
+    let reads = 0;
+    const response = new Response(new ReadableStream({
+        pull(controller) {
+            if (++reads === 1) controller.enqueue(new TextEncoder().encode(pack(delta('{}', 'stop'))));
+            else controller.error(new TypeError('stream interrupted'));
+        },
+    }));
+    const fetch = mockHost(t, async () => response);
+    await assert.rejects(callDirect(streamConfig, messages), error => error.kind === 'network'
+        && error.detail.replaySafe === false);
+    assert.equal(response.body.locked, false);
+    assert.equal(fetch.mock.callCount(), 1);
 });

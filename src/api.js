@@ -13,6 +13,7 @@
 
 import { st } from './st.js';
 import { normalizeBase, sortModelIds } from './model-list.js';
+import { readCompletionBody, StreamFormatError } from './api-stream.js';
 
 const GENERATE_PATH = '/api/backends/chat-completions/generate';
 const STATUS_PATH = '/api/backends/chat-completions/status';
@@ -64,7 +65,7 @@ function classifyHttp(status) {
 }
 
 /** The deadline and user signal cover the response body as well as headers. */
-async function fetchText(url, init, { signal, timeoutMs, key }) {
+async function fetchBody(url, init, { signal, timeoutMs, key, stream }) {
     if (signal?.aborted) throw new ApiError('abort', '请求已取消');
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new ApiError('config', '超时时间必须是非负整数');
     const controller = new AbortController();
@@ -73,14 +74,20 @@ async function fetchText(url, init, { signal, timeoutMs, key }) {
     const cancel = () => controller.abort();
     const timer = timeoutMs ? setTimeout(() => { expired = true; cancel(); }, timeoutMs) : null;
     signal?.addEventListener('abort', cancel, { once: true });
+    let response;
     try {
-        const response = await fetch(url, { ...init, signal: controller.signal });
-        const text = await response.text();
+        response = await fetch(url, { ...init, signal: controller.signal });
+        const isEventStream = response.headers?.get?.('content-type')?.toLowerCase().includes('text/event-stream');
+        const body = response.ok && stream !== undefined && (stream || isEventStream)
+            ? await readCompletionBody(response, controller.signal) : { text: await response.text() };
         if (controller.signal.aborted) throw new ApiError('abort', '请求已取消');
-        return { response, text, latencyMs: Math.round(performance.now() - startedAt) };
+        return { response, ...body, latencyMs: Math.round(performance.now() - startedAt) };
     } catch (error) {
         if (signal?.aborted) throw new ApiError('abort', '请求已取消');
         if (expired) throw new ApiError('client-timeout', `请求超时（${timeoutMs} 毫秒）`);
+        if (error instanceof StreamFormatError) {
+            throw new ApiError('parse', error.message, { status: response.status, latencyMs: Math.round(performance.now() - startedAt) });
+        }
         // Fetch may reject after the upstream accepted and charged for the request.
         throw new ApiError('network', `网络请求失败：${safeMessage(error?.message ?? error, key)}`, { replaySafe: false });
     } finally {
@@ -96,7 +103,7 @@ function safeMessage(message, key) {
     return text.split(encodedKey).join('[已隐藏]').split(key).join('[已隐藏]').slice(0, 300);
 }
 
-function readPayload({ response, text, latencyMs }, key) {
+function readPayload({ response, text, payload, latencyMs }, key) {
     const { status, statusText } = response;
     if (!response.ok) {
         throw new ApiError(
@@ -105,6 +112,7 @@ function readPayload({ response, text, latencyMs }, key) {
             { status, latencyMs },
         );
     }
+    if (payload !== undefined) return payload;
     try {
         return JSON.parse(text);
     } catch {
@@ -122,17 +130,17 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIME
         ...customConnection(base, key), model, messages,
         temperature: Number(cfg.temperature ?? 0.3),
         max_tokens: Number(maxTokens ?? cfg.maxTokens ?? 1024),
-        stream: false,
+        stream: cfg.stream === true,
     };
-    const result = await fetchText(GENERATE_PATH, {
+    const result = await fetchBody(GENERATE_PATH, {
         method: 'POST', headers: st.getRequestHeaders(), body: JSON.stringify(body),
-    }, { signal, timeoutMs, key });
+    }, { signal, timeoutMs, key, stream: body.stream });
     const payload = readPayload(result, key);
     const { response: { status }, latencyMs } = result;
     // SillyTavern can relay provider failures as an error object with HTTP 200.
     if (payload?.error) {
         const kind = payload.quota_error ? 'rate' : 'server';
-        const message = safeMessage(payload.error.message, key);
+        const message = safeMessage(typeof payload.error === 'string' ? payload.error : payload.error.message, key);
         throw new ApiError(kind, message || '酒馆转发返回错误', { status, latencyMs });
     }
     const choice = payload?.choices?.[0];
@@ -167,7 +175,7 @@ export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2' } = {}) 
 /* ————————————————— 模型列表 ————————————————— */
 
 async function fetchJson(url, init, timeoutMs, key) {
-    return readPayload(await fetchText(url, { ...init, cache: 'no-cache' }, { timeoutMs, key }), key);
+    return readPayload(await fetchBody(url, { ...init, cache: 'no-cache' }, { timeoutMs, key }), key);
 }
 
 /**

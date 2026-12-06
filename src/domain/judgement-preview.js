@@ -1,16 +1,36 @@
 import { settleTurn } from './turn.js';
+import { CURRENT_RELATIONSHIP_INPUT_VERSION } from './relationship/values.js';
+import { projectEmotionReadings } from './emotion/index.js';
+import { reduceRealtimeTurn } from './realtime/index.js';
+import { restorePersonality } from './personality/index.js';
+import { restoreDesire } from './desire/records.js';
+import { currentPlayerRelationships, readNativeRelationshipFields, withMappedRelationshipFields } from './relationship/index.js';
 
-export function projectTurnCalculation(state, baseline = 'committed') {
-    const characters = Object.entries(state.characters).map(([characterId, character]) => ({
-        characterId, emotion: character.emotion, realtime: character.realtime,
-        desire: character.desire, pendingEmotionFeedback: character.pendingEmotionFeedback,
-        personality: character.personality, relationship: character.relationship,
-    }));
+export function projectTurnCalculation(state, baseline = 'committed', roles = []) {
+    const saved = currentPlayerRelationships(state, state.currentUserId)?.characters ?? {};
+    const modulesByActor = new Map(roles.map(role => [role.characterId, role.modules]));
+    const characters = [...new Set([...Object.keys(saved), ...modulesByActor.keys()])].map(characterId => {
+        const character = saved[characterId] ?? {};
+        const modules = modulesByActor.get(characterId) ?? [];
+        const row = { characterId, pendingEmotionFeedback: character.pendingEmotionFeedback };
+        if (character.emotion || modules.includes('emotion')) row.emotion = projectEmotionReadings(character.emotion);
+        if (character.realtime || modules.includes('state')) row.realtime = reduceRealtimeTurn(character.realtime);
+        if (character.personality || modules.includes('personality')) row.personality = restorePersonality(character.personality);
+        if (character.desire || modules.includes('desire')) row.desire = { desires: (character.desire?.desires ?? []).map(restoreDesire) };
+        if (character.relationship || character.relationshipState || modules.includes('relationship')) {
+            const fields = readNativeRelationshipFields(character, characterId, state.currentUserId);
+            if (fields) {
+                row.relationship = { targetId: state.currentUserId, stage: character.relationshipState?.stage,
+                    changes: [], ...character.relationship, fields: withMappedRelationshipFields(fields, character.authorRelationship) };
+            }
+        }
+        return row;
+    });
     return characters.length ? { baseline, storyMinute: state.storyMinute, characters } : undefined;
 }
 
 /** The preview uses the same reducers as a commit but never writes the work copy. */
 export function calculateJudgementPreview(input) {
-    const state = settleTurn(undefined, input);
-    return { calculation: projectTurnCalculation(state, 'initial'), issues: state.diagnostics };
+    const state = settleTurn(undefined, { ...input, frame: { relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION, ...input.frame } });
+    return { calculation: projectTurnCalculation(state, 'initial', input.frame.roles), issues: state.diagnostics };
 }

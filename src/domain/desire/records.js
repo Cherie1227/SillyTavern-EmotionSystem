@@ -7,6 +7,15 @@ import { urgencyFloor } from './values.js';
 const roots = new Set(DESIRE_ROOT_CATEGORIES);
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
 
+/** Complete an existing record without creating a goal or replaying an action. */
+export function restoreDesire(record) {
+    return { ...record, drive: record.drive ?? 0, urgency: record.urgency ?? urgencyFloor(),
+        frustration: record.frustration ?? 0, silentTurns: record.silentTurns ?? 0,
+        ignoredForcedTurns: record.ignoredForcedTurns ?? 0, urgencyCue: record.urgencyCue ?? 'steady',
+        lifecycle: record.lifecycle ?? 'active', inferredFrom: record.inferredFrom ?? [],
+        motivation: { ...record.motivation, response: record.motivation?.response ?? 'none' } };
+}
+
 export function desireId(characterId, { rootCategory, polarity, target = '' } = {}) {
     if (!hasText(characterId) || !roots.has(rootCategory) || typeof target !== 'string') return null;
     if (rootCategory === 'giveTake' ? polarity !== 1 && polarity !== -1 : polarity !== 0) return null;

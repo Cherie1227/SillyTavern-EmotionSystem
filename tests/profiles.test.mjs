@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { MODULE_KEY, readSettings, writeSettings } from '../src/settings.js';
 
 import {
     MODEL_FIELDS,
@@ -25,9 +26,28 @@ test('两套字段互不重叠：换模型不会碰到注入，换注入不会�
     assert.deepEqual(overlap, [], `字段重叠：${overlap.join(', ')}`);
 });
 
-test('模型方案包含连接四件套与两个采样参数（配置方案专项，自包含用例 R-TST-05）', () => {
-    for (const key of ['apiMode', 'apiUrl', 'apiKey', 'model', 'temperature', 'maxTokens']) {
+test('模型方案包含连接、采样和流式设置（配置方案专项，自包含用例 R-TST-05）', () => {
+    for (const key of ['apiMode', 'apiUrl', 'apiKey', 'model', 'temperature', 'maxTokens', 'stream']) {
         assert.ok(MODEL_FIELDS.includes(key), `模型方案缺 ${key}`);
+    }
+});
+
+test('独立 API 默认非流式，已有设置和无 stream 字段的旧模型方案均可往返（配置方案专项，R-TST-05）', () => {
+    const original = { name: '旧方案', model: 'demo' };
+    const store = { [MODULE_KEY]: { modelProfiles: [original] } };
+    const previous = readSettings(store);
+    assert.equal(previous.stream, false);
+    assert.equal(previous.modelProfiles[0].stream, false);
+    assert.equal(Object.hasOwn(original, 'stream'), false);
+
+    const current = writeSettings(store, { stream: true });
+    const profiles = upsertProfile(current.modelProfiles, '新方案', pickFields(current, MODEL_FIELDS));
+    writeSettings(store, { modelProfiles: profiles });
+    const reloaded = JSON.parse(JSON.stringify(store));
+    assert.equal(readSettings(reloaded).stream, true);
+    for (const [name, enabled] of [['旧方案', false], ['新方案', true]]) {
+        const profile = findProfile(readSettings(reloaded).modelProfiles, name);
+        assert.equal(writeSettings(reloaded, pickFields(profile, MODEL_FIELDS)).stream, enabled);
     }
 });
 

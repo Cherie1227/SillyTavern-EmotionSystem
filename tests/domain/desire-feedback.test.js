@@ -224,7 +224,7 @@ test('settled action can drive a later emotion event and that emotion can activa
     const initialEmotion = reduceEmotionTurn(undefined);
     const { desire: next, appliedEvents } = applyDesireFeedback(prior, [action('acted')]);
     const [feedback] = describeDesireEmotionFeedback(next, appliedEvents, { characterId: 'actor' });
-    assert.equal(initialEmotion.state.roots.hope, undefined);
+    assert.deepEqual(initialEmotion.state.roots.hope, { rootId: 'hope', value: 0, sources: [] });
     assert.ok(next.urgency < prior.urgency);
     const nextEmotion = reduceEmotionTurn(initialEmotion.state, {
         characterId: 'actor',

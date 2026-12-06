@@ -36,7 +36,7 @@ test('PAD 和运动接受区间内每个整数，未经观测的轴独立保留�
     for (const invalid of [-101, 101, 4.2, '16', null, true, Infinity, NaN]) {
         assert.equal(isPadReading(invalid), false);
         assert.equal(isMotionReading(invalid), false);
-        assert.equal(reduceRealtimeTurn(null, { observation: { pad: { p: invalid }, motion: invalid } }), null);
+        assert.deepEqual(reduceRealtimeTurn(null, { observation: { pad: { p: invalid }, motion: invalid } }), neutral);
     }
 });
 
@@ -84,9 +84,9 @@ test('§4.3｜时间跨段时缺失维归零并保留有证据的档位，运动
     assert.equal(reduceRealtimeTurn(result, { observation: { motion: '无' } }).motion, 0);
 });
 
-test('T-VITAL-11｜空观察不会初始化；旧存量只在有效时间下推进（R-CLK-10、实时状态专规 §5.3）', () => {
-    assert.equal(reduceRealtimeTurn(null, { observation: { characterId: 'actor' }, deltaMinutes: 180 }), null);
-    assert.equal(reduceRealtimeTurn(null, { observation: { motion: '疾跑', pad: { p: 101 } } }), null);
+test('T-VITAL-11｜空观察使用静息初值，旧存量只在有效时间下推进（R-CLK-10、实时状态专规 §5.3）', () => {
+    assert.deepEqual(reduceRealtimeTurn(null, { observation: { characterId: 'actor' }, deltaMinutes: 180 }), neutral);
+    assert.deepEqual(reduceRealtimeTurn(null, { observation: { motion: '疾跑', pad: { p: 101 } } }), neutral);
     const prior = { ...neutral, pad: { p: 40, a: -40, d: 0 } };
     assert.deepEqual(reduceRealtimeTurn(prior, { deltaMinutes: null }), prior);
     const aged = reduceRealtimeTurn(prior, { deltaMinutes: 180 }).pad;
@@ -124,9 +124,9 @@ test('压力和疲劳按合法 delta 累积，截断小数和越界输入，互�
     assert.deepEqual(reduceRealtimeTurn(prior, {
         observation: { stressDelta: loadObservation(100), fatigueDelta: loadObservation(100, ' ') },
     }).load, { stress: 100, fatigue: 7 });
-    assert.equal(reduceRealtimeTurn(null, {
+    assert.deepEqual(reduceRealtimeTurn(null, {
         observation: { fatigueDelta: loadObservation(4, '很'.repeat(21)) },
-    }), null);
+    }), neutral);
 });
 
 test('可核实的回落作用于轮前存量，之后才写本轮新负荷（R-SEQ-01、实时状态专规 §3.2）', () => {
@@ -148,9 +148,9 @@ test('关闭负荷计算只冻结压力和疲劳，运动与 PAD 继续写入（
         observation: { motion: '背景', pad: { a: '使不上劲', d: '很低' }, fatigueDelta: loadObservation(20) },
     });
     assert.deepEqual(next, { pad: { p: 0, a: 0, d: -80 }, motion: 20, load: prior.load });
-    assert.equal(reduceRealtimeTurn(null, {
+    assert.deepEqual(reduceRealtimeTurn(null, {
         loadEnabled: false, observation: { stressDelta: loadObservation(20) },
-    }), null);
+    }), neutral);
 });
 
 test('T-VITAL-05｜七个心率驱动因子校准锚点（实时状态专规 §4.3、§4.4）', () => {
@@ -183,11 +183,30 @@ test('运动对推算心率的增量沿七个旧校准点插值；呼吸沿用�
     }
 });
 
+test('面色与指尖温度由本角色当前 PAD 对应的明显档位导出（实时状态专规 §3.4、§7.2）', () => {
+    for (const [p, a, d, complexion, fingertips] of [
+        [0, 0, 0, '如常', '如常'],
+        [40, 19, -40, '如常', '如常'],
+        [40, 19, 40, '如常', '如常'],
+        [20, 20, -20, '泛红', '发凉'],
+        [-20, 20, -19, '苍白', '如常'],
+        [-19, 20, -20, '如常', '发凉'],
+        [20, 20, 20, '泛红', '温热'],
+        [19, 20, 20, '如常', '如常'],
+        [20, 20, 19, '泛红', '如常'],
+        [-20, 20, -20, '苍白', '发凉'],
+        [-20, 20, 20, '苍白', '如常'],
+    ]) {
+        const reading = deriveRealtimeReadings({ ...neutral, pad: { p, a, d } });
+        assert.deepEqual([reading.complexion, reading.fingertips], [complexion, fingertips]);
+    }
+});
+
 test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离（实时状态专规 §3.4、§4.2）', () => {
     const state = reduceRealtimeTurn(null, {
         observation: { motion: '强烈', stressDelta: loadObservation(20), fatigueDelta: loadObservation(31) },
     });
-    assert.deepEqual(deriveRealtimeReadings(state), { energy: 69, motion: '高强度活动' });
+    assert.deepEqual(deriveRealtimeReadings(state), { energy: 69, motion: '高强度活动', complexion: '如常', fingertips: '如常' });
     const readings = deriveRealtimeReadings(state, {
         previousHeartRate: 82, heartRateAlpha: 0.35, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 },
     });

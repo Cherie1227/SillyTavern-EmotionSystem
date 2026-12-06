@@ -6,6 +6,25 @@ import { PERSONALITY_LABELS } from '../src/domain/personality-labels.js';
 import { INITIAL_REALTIME_STATE, reduceRealtimeTurn, RESTING_HEART_RATE } from '../src/domain/realtime/index.js';
 import { parseJudgeResponse } from '../src/judge/response.js';
 import { JUDGEMENT_SECTION_LABELS, renderJudgementCards } from '../src/panel/judgement-cards.js';
+import { projectTurnCalculation } from '../src/domain/judgement-preview.js';
+
+test('已保存的数值在失败或无新观察时仍可回看，失败的原文不会出现', () => {
+    const participants = [{ characterId: 'actor', modules: ['emotion', 'relationship', 'personality'] }];
+    const state = { currentUserId: 'player', characters: { actor: { relationship: {
+        targetId: 'player', fields: { trust: -16 }, changes: [],
+    } } } };
+    const container = testContainer();
+    renderJudgementCards(container, { participants, currentUserId: 'player',
+        calculation: projectTurnCalculation(state, 'committed', participants),
+        failedSections: ['relationship', 'personality', 'emotion'],
+        observations: { relationship: { characters: [{ characterId: 'actor', targetId: 'player',
+            effects: [{ field: 'trust', quote: '校验失败的原文' }] }] } } });
+    const metrics = displayedMetrics(container);
+    assert.equal(metrics.信任.value, '-16');
+    assert.equal(metrics.嫉妒.value, '0');
+    assert.equal(metrics.自我暴露意愿.value, '50');
+    assert.doesNotMatch(textOf(container), /校验失败的原文/u);
+});
 
 function testContainer() {
     const document = {
@@ -135,8 +154,8 @@ test('疲劳经过试算后的剩余精力和缺项默认数值直接显示（v2
     assert.deepEqual(metrics.疲劳, { value: '28', source: undefined });
     assert.deepEqual(metrics.剩余精力, { value: '72', source: undefined });
     assert.deepEqual(metrics.压力, { value: '0', source: undefined });
-    assert.deepEqual(metrics.面色, { value: '待接入', source: undefined });
-    assert.deepEqual(metrics.指尖温度, { value: '待接入', source: undefined });
+    assert.deepEqual(metrics.面色, { value: '如常', source: undefined });
+    assert.deepEqual(metrics.指尖温度, { value: '如常', source: undefined });
 });
 
 test('新 PAD 和运动经解码试算后保留非档位中点和零值，原文可以按轴核对（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
@@ -199,7 +218,7 @@ test('旧 PAD 档名和共用引句可照常显示，缺失轴无伪造标签或
     renderJudgementCards(container, { participants, observations });
     let metrics = displayedMetrics(container);
     let text = textOf(container);
-    assert.equal(metrics.愉悦度.value, '待试算');
+    assert.equal(metrics.愉悦度.value, '40');
     assert.equal(metrics.掌控感.value, '0');
     assert.match(text, /愉悦度 · 偏高/u);
     assert.match(text, /唤醒度 · 中等/u);

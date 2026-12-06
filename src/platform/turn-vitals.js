@@ -9,7 +9,7 @@ export function createVitalProjection() {
         if (id && cache.has(id)) return cache.get(id);
         const next = Object.assign(Object.create(null), previous);
         for (const { characterId, realtime } of characters) {
-            if (!realtime?.pad || !realtime.load || !Number.isFinite(realtime.motion)) continue;
+            if (!realtime) continue;
             next[characterId] = projectCharacterVitals(realtime, previous[characterId]?.heartRate?.bpm);
         }
         if (id) {

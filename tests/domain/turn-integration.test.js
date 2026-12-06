@@ -7,6 +7,7 @@ import { relationshipPersonalityCandidates } from '../../src/domain/relationship
 import { createRoleSwitch } from '../../src/domain/roles/index.js';
 import { chatDiagnostics } from '../../src/panel/diagnostics.js';
 import { currentPlayerRelationships } from '../../src/domain/relationship/index.js';
+import { buildTurnInjection } from '../../src/domain/injection/index.js';
 
 const characterId = 'xu.png', currentUserId = 'lin';
 const role = { characterId, name: '许秋', modules: ['emotion', 'desire', 'state', 'relationship', 'personality'] };
@@ -27,11 +28,17 @@ function decodeTurn(previous, input, raw) {
     return settleTurn(previous, { ...input, sections: result.sections, failedSections: result.failedSections });
 }
 function start() {
-    const body = stages + quote;
+    const baseline = '许秋一直很喜欢林澄。';
+    const attachment = '许秋一直很依恋林澄。';
+    const body = stages + baseline + attachment + quote;
     const first = input(undefined, 'first', body);
     first.frame.current[0].sceneId = '茶室';
     const res = decodeTurn(undefined, first, { relationship: { characters: [{ characterId, targetId: currentUserId,
         initialization: { source: 'current', stage: 2, position: 0.99, messageRef: 'first', quote: stages },
+        baselines: [
+            { source: 'current', field: 'liking', value: 59.5, messageRef: 'first', quote: baseline },
+            { source: 'current', field: 'attachment', value: 58, messageRef: 'first', quote: attachment },
+        ],
         effects: [{ field: 'liking', direction: 1, matter: '相识', grade: 'light', strength: 80, messageRef: 'first', quote }],
     }] } });
     return res;
@@ -40,7 +47,8 @@ function start() {
 test('T-X-04/T-SEQ-05 a genuine event crossing is eligible on the following turn and keeps its source clock（R-X-05、R-REL-13、R-SEQ-05）', () => {
     const previous = start();
     assert.deepEqual(previous.relationshipPersonalityCandidates.map(c => c.code), ['41', '07']);
-    assert.equal(previous.characters[characterId].personality, undefined);
+    assert.equal(Object.keys(previous.characters[characterId].personality.facets).length, 59);
+    assert.ok(Object.values(previous.characters[characterId].personality.facets).every(facet => !facet.pendingEvidence.length));
     const next = input(previous, 'second', '许秋端起茶杯，轻轻把杯盖搁在桌面上。', '2026-12-01 12:10');
     const offered = JSON.parse(buildJudgeRequest(next.frame)[3].content).personalityCandidates;
     const candidateRef = offered.find(c => c.code === '41').candidateRef;
@@ -69,7 +77,8 @@ test('T2 rejects self-attribution, descent and two incompatible facet nomination
     const raw = { personality: { characters: [{ characterId, candidateReviews:
         next.frame.personalityCandidates.map(c => ({ code: c.code, candidateRef: c.candidateId, direction: 1 })) }] } };
     const result = decodeTurn(prior, next, raw);
-    assert.equal(result.characters[characterId].personality, undefined);
+    assert.equal(Object.keys(result.characters[characterId].personality.facets).length, 59);
+    assert.ok(Object.values(result.characters[characterId].personality.facets).every(facet => !facet.pendingEvidence.length));
     assert.equal(result.relationshipPersonalityCandidates.length, 2);
 });
 
@@ -92,12 +101,47 @@ test('legacy checkpoints preserve only this character to this player, including 
         const turn = input(old, 'restore', '许秋翻开书。');
         assert.deepEqual(turn.frame.relationshipFacts, []);
         const reconstructed = settleTurn(old, { ...turn, sections: {} });
-        assert.equal(reconstructed.characters[characterId]?.relationship, undefined);
-        assert.equal(reconstructed.characters[characterId]?.relationshipState, undefined);
+        const relation = reconstructed.characters[characterId].relationship;
+        assert.deepEqual(Object.values(relation.fields), [0, 0, 0, 0, 0, 0]);
+        assert.equal(relation.targetId, currentUserId);
+        assert.equal(relation.stage, null);
+        assert.deepEqual(reconstructed.characters[characterId].relationshipState.entries, []);
     }
     delete person.relationshipState;
     person.relationship = { targetId: currentUserId, fields: { trust: 27 } };
     assert.deepEqual(currentPlayerRelationships(old, currentUserId).characters[characterId].relationship.fields, { trust: 27 });
+});
+
+test('a sourced stage alone leaves all six fields at zero and emits no attitude or trend', () => {
+    const prefix = input(undefined, 'first', '许秋独自走到了窗前。');
+    const base = settleTurn(undefined, { ...prefix, sections: {} });
+    const before = base.characters[characterId].relationship;
+    assert.deepEqual(Object.values(before.fields), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(new Set(before.unobservedFields), new Set(Object.keys(before.fields)));
+    assert.doesNotMatch(base.injection, /<relationship\b/u);
+    const next = input(base, 'introduced', stages);
+    assert.ok(!next.frame.separationEligible.includes(characterId));
+    const established = decodeTurn(base, next, { relationship: { characters: [{ characterId, targetId: currentUserId,
+        initialization: { source: 'current', stage: 2, position: 0.4, messageRef: 'introduced', quote: stages }, effects: [] }] } });
+    assert.deepEqual(established.characters[characterId].relationship.changes, []);
+    assert.equal(established.characters[characterId].relationship.stage, 2);
+    assert.deepEqual(Object.values(established.characters[characterId].relationship.fields), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(established.characters[characterId].relationship.unobservedFields, before.unobservedFields);
+    assert.doesNotMatch(established.injection, /<relationship\b/u);
+});
+
+test('a read-only neutral relationship does not displace a character with sourced scores from the injection quota', () => {
+    const ids = ['aaa', 'zzz'];
+    const roles = ids.map((id, i) => ({ ...createRoleSwitch({ characterId: id, role: 'char' }).characterSwitch,
+        characterName: ['许秋', '林冬'][i] }));
+    const unknown = { targetId: currentUserId, fields: { trust: 0 }, unobservedFields: ['trust'] };
+    const actual = { targetId: currentUserId, fields: { trust: 0 } };
+    const result = buildTurnInjection({ roles, currentUserId, currentUserName: '林澄',
+        characters: { aaa: { relationship: unknown }, zzz: { relationship: actual } },
+        current: [{ speakerId: 'aaa', text: '许秋和林冬都在场。' }], settings: { injectionRoleLimit: 1 } });
+    assert.match(result.xml, /<character name="林冬"/u);
+    assert.doesNotMatch(result.xml, /<character name="许秋"/u);
+    assert.deepEqual(result.diagnostics, []);
 });
 
 test('T-INT-05 shared passage has one primary fact, separate actors and positions have separate identities (R-X-07/08)', () => {

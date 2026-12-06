@@ -32,7 +32,7 @@ export function personalityParameters(code, stability, direction) {
 
 /** Generic personality input for §9.3.2. D7 applies field whitelists and any matching conditional profile. */
 export function relationshipPersonalityAnchor(facet) {
-    if (!facet || !Object.hasOwn(volatility, facet.code) || descriptive.has(facet.code) || facet.scope === 'conditional'
+    if (!facet || !Object.hasOwn(volatility, facet.code) || descriptive.has(facet.code) || facet.level === null || facet.scope === 'conditional'
         || !['card', 'unknown'].includes(facet.baselineSource) || !['core', 'general'].includes(facet.stability)
         || !Number.isFinite(facet.baseline) || !Number.isFinite(facet.current)) return null;
     return {
@@ -41,10 +41,27 @@ export function relationshipPersonalityAnchor(facet) {
     };
 }
 
-function initialFacet(code) {
-    const level = code > '29' ? null : code === '13' ? 0 : 1;
-    const baseline = level === null ? null : 50 + p('P-PER-14') * level;
-    return { code, level, baseline, current: baseline, baselineSource: 'unknown', scope: 'shared', stability: 'general', pendingEvidence: [] };
+function scoreAtLevel(code, level) {
+    if (descriptive.has(code)) return null;
+    if (level === null) return 50;
+    return 50 + p('P-PER-14') * level;
+}
+
+function restoreFacet(code, previous) {
+    const priorLevel = Number.isFinite(previous?.baseline) ? (previous.baseline - 50) / p('P-PER-14') : null;
+    const fromAnchor = ['card', 'story'].includes(previous?.baselineSource) && isLevel(priorLevel) ? priorLevel : null;
+    const level = previous?.level ?? fromAnchor ?? (code > '29' ? null : code === '13' ? 0 : 1);
+    const baseline = descriptive.has(code) ? null : previous?.baseline ?? scoreAtLevel(code, level);
+    const current = descriptive.has(code) ? null : previous?.current ?? baseline;
+    return { ...previous, code, level, baseline, current,
+        baselineSource: previous?.baselineSource ?? 'unknown', scope: previous?.scope ?? 'shared',
+        stability: previous?.stability ?? 'general', pendingEvidence: [...(previous?.pendingEvidence ?? [])] };
+}
+
+/** Complete old sparse profiles without voting, changing the clock, or generating anchors. */
+export function restorePersonality(previous) {
+    const facets = Object.fromEntries(activeCodes.map(code => [code, restoreFacet(code, previous?.facets?.[code])]));
+    return { ...previous, facets };
 }
 
 function collectAnchors(anchors, characterId, diagnostics) {
@@ -77,7 +94,7 @@ function applyAnchor(facet, anchor) {
         level = facet.code === '13' ? 0 : anchor.direction === -1 ? -1 : 1;
     }
     const stability = anchor.stability ?? facet.stability;
-    const baseline = level === null ? null : 50 + p('P-PER-14') * level;
+    const baseline = scoreAtLevel(facet.code, level);
     let current = null;
     if (baseline !== null) {
         const offset = Number.isFinite(facet.current) && Number.isFinite(facet.baseline) ? facet.current - facet.baseline : 0;
@@ -116,7 +133,7 @@ function settleEvidence(facet, storyMinute, characterId) {
     const votes = new Map();
     for (const point of points) votes.set(JSON.stringify([point.turnId, point.direction]), point.direction);
     const net = [...votes.values()].reduce((total, direction) => total + direction, 0);
-    if (!net || facet.baseline === null) return null;
+    if (!net || facet.level === null || facet.baseline === null) return null;
     const direction = Math.sign(net);
     const parameters = personalityParameters(facet.code, facet.stability, direction);
     if (Math.abs(net) < parameters.minNet || new Set(points.map(row => row.contextId)).size < parameters.minContexts
@@ -166,12 +183,11 @@ export function reducePersonalityTurn(previous, {
     const newSegment = hasTurn && (spanTier === 'gap' || spanTier === 'epoch') && !consumed.has(clockKey);
     if (newSegment) consumed.add(clockKey);
 
-    const facets = {};
+    const { facets } = restorePersonality(previous);
     for (const code of activeCodes) {
-        let facet = previous?.facets?.[code] ?? initialFacet(code);
         const anchor = acceptedAnchors.get(code);
-        if (anchor) facet = applyAnchor(facet, anchor);
-        facets[code] = { ...facet, pendingEvidence: newSegment ? [] : [...facet.pendingEvidence] };
+        if (anchor) facets[code] = applyAnchor(facets[code], anchor);
+        if (newSegment) facets[code].pendingEvidence = [];
     }
 
     const touched = new Set();

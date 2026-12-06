@@ -8,6 +8,7 @@ import { createRoleSwitch } from '../src/domain/roles/index.js';
 import { settleTurn } from '../src/domain/turn.js';
 import { readArchiveRecord } from '../src/domain/history/archive.js';
 import { sha256 } from '../src/domain/history/digest.js';
+import { st } from '../src/st.js';
 
 const player = 'persona:p.png';
 const roster = ['xu.png', 'chen.png'];
@@ -74,11 +75,12 @@ test('自填判定提示只进入正式调用，清空即恢复默认，档案�
     assert.ok(injections.length > 0 && injections.every(xml => !xml.includes(prefix)));
 });
 
-test('手动重判缺目标或指向第三人保留原关系，正确 user 的显式空观察可替换（R-REL-01、R-X-20）', async () => {
+test('手动重判错向保留原关系，正确玩家的空事件清除本轮变化并保留仍可验证的起点（R-REL-01、R-X-20）', async () => {
     const { runtime, ctx, archive, setPayload } = setup();
     const id = roster[0];
     const quote = '许秋与林澄是熟人。';
-    ctx.chat[1].mes = quote + body;
+    const shift = '许秋对林澄多了一分好感。';
+    ctx.chat[1].mes = quote + shift + body;
     await runtime.initialize('fromNow', [id]);
     const options = { currentUserId: player };
     const { turnId: messageRef } = await archive.open(options);
@@ -87,9 +89,11 @@ test('手动重判缺目标或指向第三人保留原关系，正确 user 的�
         return runtime.run({ trigger: 'manual', selectedIds: new Set([id]) });
     };
     await judge({ characterId: id, targetId: player, initialization: { source: 'current', stage: 2,
-        position: 0.5, quote, messageRef }, effects: [] });
+        position: 0.5, quote, messageRef }, effects: [{ field: 'liking', direction: 1, strength: 18, grade: 'light',
+            matter: '好感增加', quote: shift, messageRef }] });
     const old = (await archive.open(options)).storedInput.sections.relationship;
     assert.equal(old.characters[0].initialization.stage, 2);
+    assert.equal(old.characters[0].effects.length, 1);
     for (const target of [{}, { targetId: 'other-npc' }]) {
         const attempt = await judge({ characterId: id, ...target, effects: [] });
         assert.deepEqual(attempt.diagnostics.find(row => row.code === 'wrong-relationship-target'),
@@ -98,7 +102,7 @@ test('手动重判缺目标或指向第三人保留原关系，正确 user 的�
     }
     await judge({ characterId: id, targetId: player, effects: [] });
     assert.deepEqual((await archive.open(options)).storedInput.sections.relationship.characters,
-        [{ characterId: id, targetId: player, effects: [] }]);
+        [{ characterId: id, targetId: player, effects: [], initialization: old.characters[0].initialization }]);
 });
 
 test('T-DES-11 live desire injection survives head/checkpoint JSON restore without persisting impulse（R-DES-06）', async () => {
@@ -187,6 +191,35 @@ test('display-only vitals follow the accepted reply sequence on refresh, rejudge
     assert.doesNotMatch(JSON.stringify(ctx.chatMetadata), /"heartRate"|"breath"|"bpm"/u);
 });
 
+test('同楼重判保留证据全部失效角色的生理读数，接纳其他角色并可冷恢复（R-X-20）', async () => {
+    let readings;
+    const callbacks = { onView: (_view, vitals) => { readings = vitals; },
+        onResult: (_result, _turn, details) => { readings = details.vitals; } };
+    const { runtime, ctx, archive, setPayload, injections } = setup(callbacks);
+    await runtime.initialize('fromNow', roster);
+    const { turnId: messageRef } = await archive.open({ currentUserId: player });
+    const actor = (characterId, p, d, quote = body) => ({ characterId, pad: { p, a: 40, d, messageRef, quote } });
+    const judge = async rows => {
+        setPayload({ state: { characters: rows } });
+        const result = await runtime.run({ trigger: 'manual', selectedIds: new Set(roster) });
+        assert.equal(result.status, 'accepted');
+    };
+    const signs = id => [readings[id].complexion, readings[id].fingertips];
+    await judge([actor(roster[0], 30, 30), actor(roster[1], -35, -30)]);
+    assert.deepEqual(signs(roster[0]), ['泛红', '温热']);
+    assert.deepEqual(signs(roster[1]), ['苍白', '发凉']);
+    await judge([actor(roster[0], -30, -30, '未出现在本楼'), actor(roster[1], 50, -30)]);
+    assert.deepEqual(signs(roster[0]), ['泛红', '温热']);
+    assert.deepEqual(signs(roster[1]), ['泛红', '发凉']);
+    const restored = setup(callbacks);
+    Object.assign(restored.ctx, structuredClone({ chat: ctx.chat, chatMetadata: ctx.chatMetadata }));
+    await restored.runtime.refresh();
+    assert.deepEqual(signs(roster[0]), ['泛红', '温热']);
+    assert.deepEqual(signs(roster[1]), ['泛红', '发凉']);
+    assert.doesNotMatch(JSON.stringify(ctx.chatMetadata), /"fingertips"|"complexion"/u);
+    assert.doesNotMatch(injections.join(''), /苍白|泛红|温热|发凉/u);
+});
+
 test('host event sequence restores silently, judges a rendered reply once, and persists only safe per-turn inputs（R-X-09）', async () => {
     const { runtime, archive, calls, ctx, cfg, injections } = setup();
     const sync = () => { runtime.cancel(); return runtime.refresh(); };
@@ -251,6 +284,50 @@ test('host backfill offers only story anchors and prefers card evidence for the 
     assert.equal(JSON.parse(calls[1][3].content).storyInitialization, undefined);
 });
 
+test('同楼重判逐维保留仍有卡片依据的人格，替换新判定并撤销旧的当轮观察', async () => {
+    const { runtime, archive, roles, setPayload } = setup();
+    const characterId = roster[0];
+    const honest = '许秋待人真诚。', ordered = '他喜欢按顺序整理工具。', influence = '他喜欢影响他人的决定。';
+    const condition = '只对林澄，他才会透露自己的心事。';
+    roles[0].materials = [honest + ordered, influence, condition];
+    await runtime.initialize('fromNow', [characterId]);
+    const view = () => archive.open({ currentUserId: player });
+    const manual = () => runtime.run({ trigger: 'manual', selectedIds: new Set([characterId]) });
+    const anchor = (code, materialIndex, quote, level = 4) => ({ code, materialIndex, quote, level, stability: 'general' });
+    const update = rows => setPayload({ personality: { characters: rows } });
+    const { turnId: messageRef } = await view();
+    update([{ characterId, anchors: [anchor('01', 0, '待人真诚'), anchor('17', 0, ordered), anchor('35', 1, influence),
+        { ...anchor('60', 2, condition), scope: 'conditional', targetId: player }],
+        observations: [{ code: '17', direction: 1, sourceType: 'present', contextId: '办公室', messageRef, quote: body }] }]);
+    await manual();
+    const initial = (await view()).state.characters[characterId].personality;
+    assert.equal(initial.facets['17'].pendingEvidence.length, 1);
+    assert.equal(initial.relationshipProfiles.length, 1);
+    roles[0].materials = [influence, honest + ordered + '他住在河边。', condition];
+    update([{ characterId, anchors: [anchor('17', 1, ordered, 2)] }]);
+    await manual();
+    const after = await view();
+    const profile = after.state.characters[characterId].personality;
+    assert.equal(Object.keys(profile.facets).length, 59);
+    assert.equal(profile.facets['01'].current, 82);
+    assert.equal(profile.facets['35'].anchorEvidence.materialIndex, 0);
+    assert.equal(profile.facets['17'].current, 66);
+    assert.deepEqual(profile.facets['17'].pendingEvidence, []);
+    assert.equal(profile.relationshipProfiles[0].targetId, player);
+    update([]);
+    await manual();
+    const repeated = (await view()).state.characters[characterId].personality;
+    assert.deepEqual(repeated, profile);
+    roles[0].materials = ['许秋从不待人真诚。' + ordered, '只对外人，他才会透露自己的心事。'];
+    await manual();
+    const edited = (await view()).state.characters[characterId].personality;
+    assert.equal(edited.facets['01'].baselineSource, 'unknown');
+    assert.equal(edited.facets['35'].current, 50);
+    assert.equal(edited.facets['35'].level, null);
+    assert.equal(edited.relationshipProfiles, undefined);
+    assert.equal(edited.facets['17'].current, 66);
+});
+
 test('automatic total failure commits zero observations; failed manual replacement preserves the prior accepted turn（R-X-20）', async () => {
     const { runtime, archive, calls, setResponse } = setup();
     await runtime.initialize('fromNow', roster);
@@ -265,6 +342,36 @@ test('automatic total failure commits zero observations; failed manual replaceme
     saved = await archive.open({ currentUserId: player });
     assert.equal(saved.revision, revision);
     assert.equal(calls.length, 2);
+});
+
+test('直连手动重判收到完整 JSON 片段后断流，保留原已确认楼且不重发（R-CALL-04、R-X-20）', async t => {
+    const { runtime, archive, ctx, cfg } = setup({ call: undefined });
+    const previousHeaders = st.getRequestHeaders;
+    st.getRequestHeaders = () => ({ 'Content-Type': 'application/json' });
+    t.after(() => { st.getRequestHeaders = previousHeaders; });
+    const view = await runtime.initialize('fromNow', roster);
+    const messageRef = view.resolveMessageId(ctx.chat[1], 1);
+    const responses = [];
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+        const sent = JSON.parse(init.body);
+        responses.push(sent.stream);
+        const value = sent.stream ? -12 : 15;
+        const content = JSON.stringify({ state: { characters: [
+            { characterId: 'xu.png', pad: { p: { value, messageRef, quote: body } } },
+        ] } });
+        if (!sent.stream) return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] });
+        const chunk = JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: null }] });
+        return new Response('data: ' + chunk + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    const run = () => runtime.run({ trigger: 'manual', selectedIds: new Set(['xu.png']) });
+    assert.equal((await run()).status, 'accepted');
+    const saved = structuredClone(ctx.chatMetadata.emotion_system_v2.archive);
+    cfg.stream = true;
+    assert.equal((await run()).status, 'failed');
+    assert.deepEqual(responses, [false, true]);
+    assert.deepEqual(ctx.chatMetadata.emotion_system_v2.archive, saved);
+    const reopened = await archive.open({ currentUserId: player });
+    assert.equal(reopened.storedInput.sections.state.characters[0].pad.p, 15);
 });
 
 test('latest-floor manual replacement preserves a different character and creates no second floor record（R-X-20）', async () => {

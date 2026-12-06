@@ -118,7 +118,7 @@ test('T-EMO-08/13/17 · repair slows at high values and resolves only with effec
     near(strong.state.roots.anger.value, 48.45);
     assert.equal(strong.state.roots.anger.sources[0].resolved, false);
     const next = reduceEmotionTurn(strong.state, { observations: [repair(event('followup', 50))] });
-    assert.deepEqual(next.state, { roots: {} });
+    assert.deepEqual(next.state, reduceEmotionTurn(undefined).state);
     assert.equal(next.events[0].sourceValue, 0);
     const boundary = reduceEmotionTurn(stateWith(29), {
         observations: [repair(event('resolve', 10))],
@@ -159,9 +159,11 @@ test('T-EMO-10/11/12/18b · decay uses source tiers, the max floor and bounded e
     const epoch = reduceEmotionTurn(stateWith(95), { deltaMinutes: 5000 });
     near(epoch.state.roots.anger.sources[0].value, 11.5);
     assert.equal(epoch.state.roots.anger.sources[0].resolved, false);
-    assert.deepEqual(reduceEmotionTurn(before, { deltaMinutes: 5000 }).state.roots, {});
+    assert.deepEqual(reduceEmotionTurn(before, { deltaMinutes: 5000 }).state, reduceEmotionTurn(undefined).state);
     near(reduceEmotionTurn(stateWith(11.5), { deltaMinutes: 100 }).state.roots.anger.sources[0].value, 11.5);
-    assert.deepEqual(reduceEmotionTurn(before, { deltaMinutes: null }).state, before);
+    const unaged = reduceEmotionTurn(before, { deltaMinutes: null }).state;
+    assert.deepEqual(unaged.roots.anger, before.roots.anger);
+    assert.equal(Object.keys(unaged.roots).length, 17);
 });
 
 test('T-EMO-11b · recovery shifts actual half-life without changing the shared span threshold（R-CLK-06、R-X-17）', () => {
@@ -210,14 +212,14 @@ test('consumed keys survive source deletion and only qualified feedback creates 
         observations: [repair(event('repair', 100, { sourceId: 'desire' }))],
         consumedKeys: first.consumedKeys,
     });
-    assert.deepEqual(closed.state.roots, {});
+    assert.deepEqual(closed.state, reduceEmotionTurn(undefined).state);
     const qualified = stimulus(event('qualified', 9, { reliefQualified: true }), 'relief');
     const retry = reduceEmotionTurn(closed.state, {
         queuedFeedback: [original, stimulus(event('invalid', 99), 'relief'), qualified],
         observations: [qualified, stimulus(event('unknown', 100), 'surprise')],
         consumedKeys: closed.consumedKeys,
     });
-    assert.deepEqual(Object.keys(retry.state.roots), ['relief']);
+    assert.deepEqual(Object.values(retry.state.roots).filter(root => root.value > 0).map(root => root.rootId), ['relief']);
     assert.deepEqual(retry.events.map(x => x.evidenceId), ['qualified']);
     assert.equal(EMOTION_ROOT_IDS.length, 17);
 });

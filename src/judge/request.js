@@ -1,4 +1,5 @@
 import { availableRelationshipFacts } from './relationship.js';
+import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
 import { PERSONALITY_LABEL_INDEX } from '../domain/personality-labels.js';
 import { realtimeScaleGuide } from '../domain/realtime/scales.js';
 import { JUDGE_MODULES } from './response.js';
@@ -15,7 +16,7 @@ const SYSTEM_PREFIX = Object.freeze([
 emotion: {characters:[{characterId,roots:[{rootId,stimulus:[{sourceId,strength,relevance,E,targetId?,targetEvidence?:{E}}],repair:[{sourceId,strength,E,targetId?,targetEvidence?:{E}}]}]}]}
 desire: {characters:[{characterId,inferredCandidates:[{rootCategory,target,polarity,rootId,E}],desires:[{id 或 type+rootCategory+target+polarity+E,driveDelta?:{direction,strength,E},response?,responseEvidence?:{E},actionImpact?,outcome?:{status,strength,E},readiness?,readinessEvidence?:{E},replySignal?:{kind,rootId?,before?,after?,E},silenceKind?,silenceEvidence?:{E},abandon?:{E}}]}]}
 state: {characters:[{characterId,pad?:{p?:{value,E},a?:{value,E},d?:{value,E}},motion?:integer,motionEvidence?:{E},stressDelta?:{amount,cause,E},fatigueDelta?:{amount,cause,E}}]}
-relationship: {characters:[{characterId,targetId,initialization?,effects:[{field,direction,grade?,strength,matter,E,actionQuote?,proof?:{reaction?:{E},judgement?:{E},irreversible?:{E}},corroboration?:[{matter,E} 或 {evidenceRef}]}]}]}
+relationship: {characters:[{characterId,targetId,initialization?,baselines?:[{field,value,source,quote,materialIndex? 或 messageRef?}],effects:[{field,direction,grade?,strength,matter,E,actionQuote?,proof?:{reaction?:{E},judgement?:{E},irreversible?:{E}},corroboration?:[{matter,E} 或 {evidenceRef}]}]}]}
 personality: {characters:[{characterId,observations:[{code,direction,contextId,sourceType,sourceTag,E}]}]}
 运行范围若附加独立输出定义，遵守该定义。细判如需记录推理，可在最后给 rationale 字段，正文观察中不写过程。没有任何观察时输出 {}。`,
     `判定规则：只处理名册及 focus（如有）中明确允许的角色与模块。输出证据与当轮观测，不给累计数值、档位推演或行动决定。
@@ -124,12 +125,29 @@ function rosterSection(frame, stage, focus) {
         .filter(role => role.modules.includes('relationship')).map(role => role.characterId));
     const detailRelationshipRoles = new Set((focus ?? roles)
         .filter(role => relationshipRoles.has(role.characterId) && role.modules.includes('relationship')).map(role => role.characterId));
-    if (stage === 'detail' && detailRelationshipRoles.size && isText(frame.currentUserId)) {
-        const relationshipInitIds = [...detailRelationshipRoles].filter(id => !frame.relationshipInitIds || frame.relationshipInitIds.includes(id));
-        if (frame.allowRelationshipInitialization === true && relationshipInitIds.length) {
-            roster.relationshipInitIds = relationshipInitIds;
-            roster.relationshipInitialization = '可在获准的角色对当前玩家的 relationship.characters[] 内附 initialization:{stage,position,source,quote,messageRef 或 materialIndex}。stage 0陌生、1初识、2熟识、3亲近、4亲密。position 表示该阶段内已有的进展，按材料中两人已有的具体相处事实在 0–1 内取相应程度，不套用预设分位。source=current 引用 current 的 messageRef；source=card 引用该角色已提供资料的 materialIndex（从 0 起）。引用完整原句，须能辨明双方和已有关系。单独的“好感85”等玩法数字不能推导心理阶段。没有明确依据时省略。';
+    const relationshipInitIds = [...detailRelationshipRoles].filter(id => (!frame.relationshipInitIds || frame.relationshipInitIds.includes(id))
+        && (!frame.relationshipStageInitIds || frame.relationshipStageInitIds.includes(id)
+            || !frame.relationshipBaselineFields || frame.relationshipBaselineFields[id]?.length));
+    if (isText(frame.currentUserId) && frame.allowRelationshipInitialization === true && relationshipInitIds.length) {
+        roster.relationshipInitIds = relationshipInitIds;
+        roster.relationshipStageInitIds = relationshipInitIds.filter(id => !frame.relationshipStageInitIds || frame.relationshipStageInitIds.includes(id));
+        roster.relationshipBaselineFields = Object.fromEntries(relationshipInitIds.map(id => [id,
+            RELATIONSHIP_FIELDS.filter(field => !frame.relationshipBaselineFields || frame.relationshipBaselineFields[id]?.includes(field))]));
+        const supplemental = rows(frame.roles).flatMap((role, index) => {
+            if (!relationshipInitIds.includes(role.characterId)) return [];
+            const offset = roles[index].materials?.length ?? 0;
+            return rows(role.relationshipMaterials).filter(isText).map((text, extraIndex) =>
+                ({ characterId: role.characterId, materialIndex: offset + extraIndex, text }));
+        });
+        if (supplemental.length) roster.relationshipMaterials = supplemental;
+        if (stage === 'scout') {
+            roster.task += ' relationshipInitIds 中的角色需检查与当前玩家的已有关系。角色资料、关系专用的 relationshipMaterials 或本轮正文若有双方相处事实，或 relationshipBaselineFields 缺少的任一已有态度（哪怕没有阶段、当轮没有变化），也提名 relationship。';
+        } else {
+            roster.relationshipBaselines = '阶段只说明相处程度。只为 relationshipBaselineFields 明列的字段提交 baselines，可单独报一项，也可同时报有独立依据的多项。field 为 liking 好感、trust 信任、respect 尊重（-100～100），attachment 依恋、tension 紧张、resentment 积怨（0～100）。按原文所表明的已有态度及程度取 value，极值须有相应的极端表述，不取固定分位。角色对当前玩家长期喜欢、戒备、不自在、怨恨等各归对应一项；刚发生的单次邀约、情绪和态度变化请走相应的观察，不作为原有态度。同一事实同一项仅报一次。有明确的原有积怨才报非零；没有证据省略，不填零补齐。身份、相处阶段、作者指标及对第三人的态度都不能换算。用角色和玩家在原文中的实际指代与上下文理解不同语言的叙述，可据长期行为、内心及习惯表达判断，无须出现字段词。复杂句可附 fieldEvidence:{actorQuote,targetQuote,predicateQuote,reason}，前三项从同条 quote 中逐字摘取，reason 简述为何这处表示该角色对玩家的已有态度。每项附自己的 source、quote 和当前 messageRef 或角色资料 materialIndex。';
+            roster.relationshipInitialization = '只为 relationshipStageInitIds 检查 与当前玩家的通用关系起点。有证据时，即使本轮无态度变化也单独返回 relationship.characters[] 的 {characterId,targetId,initialization:{stage,position,source,quote,messageRef 或 materialIndex},effects:[]}；有本轮变化时照常附 effects。stage 0陌生、1初识、2熟识、3亲近、4亲密。按实际相处深度判断：直接接触、反复往来、相互信赖或长期亲密各看事实，不要求原文写出阶段名。首次见面属于初识。一次邀约不能证明恋人或亲密。恋人、配偶、好友、仇敌等身份由身份栏独立读取，单有身份不报通用起点；作者的攻略值、玩法阶段、假想或未来目标不得换算为通用起点。优先采用能反映目前关系的原文，不用过去的开场设定覆盖其后已发生的变化。position 在 0–1 内按原文确定，不取固定分位。source=current 从 current 取 messageRef 和连续完整原句；source=card 可用角色 materials（从 0 数）或 relationshipMaterials 该角色明列的 materialIndex。原文须能辨明双方及相处事实，可连引相邻上下文以解析指代。证据不足则省略 initialization。';
         }
+    }
+    if (stage === 'detail' && detailRelationshipRoles.size && isText(frame.currentUserId)) {
         const facts = availableRelationshipFacts(frame).filter(row => detailRelationshipRoles.has(row.characterId))
             .map(({ characterId, targetId, field, direction, evidenceId, matter, quote }) =>
                 ({ characterId, targetId, field, direction, evidenceId, matter, quote }));

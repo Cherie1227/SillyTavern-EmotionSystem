@@ -3,6 +3,7 @@ import { clamp } from '../domain/primitives/index.js';
 import { DESIRE_ROOT_CATEGORIES } from '../domain/desire/emotion-links.js';
 import { isMotionReading, isPadReading } from '../domain/realtime/scales.js';
 import { readHistoricalRelationshipEvent, readRelationshipEvent, readRelationshipInitialization, reconcileRelationshipInitializations, verifyRelationshipEffect } from './relationship.js';
+import { readRelationshipBaseline, reconcileRelationshipBaselines } from './relationship-baselines.js';
 import { readJudgeJson } from './response-json.js';
 import { createDesireActorCheck } from './desire-actor.js';
 import { hasDeferralEvidence, hasRestraintTrace } from './desire-action.js';
@@ -329,6 +330,7 @@ function normalizeRelationship(character, context) {
         return context.report('wrong-relationship-target', { characterId, index: context.rowIndex, fields: ['targetId'] });
     }
     const initialization = readRelationshipInitialization(character.initialization, characterId, targetId, context);
+    const baselines = collect(character.baselines, reading => readRelationshipBaseline(reading, characterId, targetId, context), context.report);
     const effects = collect(character.effects, effect => {
         if (!verifyRelationshipEffect(effect, targetId, context)) return null;
         const strength = strengthOf(effect.strength, context.report);
@@ -355,7 +357,7 @@ function normalizeRelationship(character, context) {
             ...(effect.grade && { grade: effect.grade }), ...evidence,
         };
     }, context.report);
-    return { targetId, effects, ...(initialization && { initialization }) };
+    return { targetId, effects, ...(initialization && { initialization }), ...(baselines.length && { baselines }) };
 }
 
 function normalizePersonality(character, context) {
@@ -395,7 +397,7 @@ const characterFields = {
     emotion: ['roots', 'separation'],
     desire: ['inferredCandidates', 'desires'],
     state: ['pad', 'motion', 'stressDelta', 'fatigueDelta'],
-    relationship: ['initialization', 'effects'],
+    relationship: ['initialization', 'baselines', 'effects'],
     personality: ['anchors', 'observations', 'candidateReviews'],
 };
 const characterPayloadFields = new Set(Object.values(characterFields).flat());
@@ -407,7 +409,15 @@ function containsObservation(normalized, field) {
     return value !== undefined;
 }
 
-function normalizeLedger(reading, context) {
+function hasAcceptedObservation(key, row) {
+    if (key !== 'desire') return characterFields[key].some(field => containsObservation(row, field));
+    // A registered id and its default "none"/0 values survive even if its only action was rejected.
+    return row.inferredCandidates.length > 0 || row.desires.some(desire =>
+        desire.evidenceId || desire.responseEvidence || desire.readinessEvidence || desire.silenceEvidence
+        || desire.abandon || desire.driveDelta || desire.outcome || desire.replySignal?.evidenceId || desire.silenceKind === 'ignored');
+}
+
+export function normalizeLedger(reading, context) {
     if (!isRecord(reading) || !nonempty(reading.key) || !context.authorized.has(reading.characterId)) {
         return context.report('unauthorized-ledger-reading');
     }
@@ -429,8 +439,10 @@ function normalizeSection(key, raw, context) {
         return { ledgerReadings: raw.ledgerReadings.map(reading => normalizeLedger(reading, context)).filter(Boolean) };
     }
     const failedActors = new Set();
+    const disputedActors = new Set();
+    const protectReplacement = context.replacing && ['emotion', 'desire', 'state', 'relationship'].includes(key);
     let unknownActor = false;
-    const characters = raw.characters.map((character, index) => {
+    let characters = raw.characters.map((character, index) => {
         const characterId = character?.characterId;
         if (!context.authorized.get(characterId)?.has(key)) {
             unknownActor = true;
@@ -438,16 +450,33 @@ function normalizeSection(key, raw, context) {
                 : !nonempty(characterId) ? 'missing-character-id' : 'unauthorized-character';
             return context.report(code, { index, fields: ['characterId'] });
         }
-        const normalized = normalizeCharacter[key](character, { ...context, characterId, rowIndex: index });
+        if (protectReplacement && key !== 'desire' && characterFields[key].some(field => containsObservation(character, field))) {
+            disputedActors.add(characterId);
+        }
+        const report = protectReplacement ? (code, location) => {
+            disputedActors.add(characterId);
+            return context.report(code, location);
+        } : context.report;
+        const normalized = normalizeCharacter[key](character, { ...context, characterId, rowIndex: index, report });
         const foreign = Object.keys(character).filter(field => characterPayloadFields.has(field) && !characterFields[key].includes(field));
         if (foreign.length && !characterFields[key].some(field => containsObservation(normalized, field))) {
             failedActors.add(characterId);
-            return context.report('misplaced-character-payload', { characterId, index, fields: foreign });
+            return report('misplaced-character-payload', { characterId, index, fields: foreign });
         }
         if (foreign.length) context.report('ignored-foreign-character-fields', { characterId, index, fields: foreign });
         if (!normalized) failedActors.add(characterId);
         return normalized ? { characterId, ...normalized } : null;
     }).filter(Boolean);
+    if (key === 'relationship') {
+        reconcileRelationshipInitializations(characters, context.report);
+        reconcileRelationshipBaselines(characters, context.report);
+    }
+    if (disputedActors.size) {
+        // An empty duplicate row is insufficient to turn rejected claims into an explicit clearing.
+        for (const row of characters) if (hasAcceptedObservation(key, row)) disputedActors.delete(row.characterId);
+        for (const id of disputedActors) failedActors.add(id);
+        characters = characters.filter(row => !disputedActors.has(row.characterId));
+    }
     if ((failedActors.size || unknownActor) && !characters.length) return null;
     if (unknownActor) {
         for (const [characterId, modules] of context.authorized) if (modules.has(key)) failedActors.add(characterId);
@@ -455,7 +484,6 @@ function normalizeSection(key, raw, context) {
     for (const characterId of failedActors) {
         if (!characters.some(row => row.characterId === characterId)) context.failedCharacterSections.push({ characterId, section: key });
     }
-    if (key === 'relationship') reconcileRelationshipInitializations(characters, context.report);
     if (key === 'personality') reconcilePersonalityAnchors(characters, context.report);
     return { characters };
 }

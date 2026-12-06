@@ -4,7 +4,7 @@ import { EPS } from '../primitives/index.js';
 import { activationFor, effectiveLink, inferredActivationFor } from './emotion-links.js';
 import { applyDesireFeedback, describeDesireEmotionFeedback } from './feedback.js';
 import { compareDesireEvidencePosition, locateCurrentDesireEvidence, observedDesireFeedback } from './observed-feedback.js';
-import { createDesire, desireId, pairedEmotionEvents } from './records.js';
+import { createDesire, desireId, pairedEmotionEvents, restoreDesire } from './records.js';
 import { rankWeightFor } from './ranking.js';
 import { ageDesire, computeImpulse, decideWindow, updateDrive, updateUrgency, urgencyFloor } from './values.js';
 
@@ -156,7 +156,7 @@ export function reduceDesireTurn(previous, {
     characterId, currentUserId, current = [], desires = [], inferredCandidates = [],
     deltaMinutes, previousMinute, storyMinute, observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
 }) {
-    const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, desire]));
+    const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, restoreDesire(desire)]));
     const records = new Map(existing);
     const consumed = new Set(consumedKeys);
     const observedTurn = observationComplete ? completionKey(characterId, current) : null;
@@ -182,6 +182,6 @@ export function reduceDesireTurn(previous, {
         projections.push({ id, impulse, window: decideWindow(desire, impulse), rankScore });
         queuedFeedback.push(...feedback);
     }
-    if (observedTurn !== null) consumed.add(observedTurn);
+    if (observedTurn !== null && records.size) consumed.add(observedTurn);
     return { state, projections, queuedFeedback, consumedKeys: [...consumed] };
 }

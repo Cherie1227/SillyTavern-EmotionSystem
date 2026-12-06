@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reduceRelationshipTurn, replayRelationshipFields } from '../../src/domain/relationship/index.js';
+import { readNativeRelationshipFields, reduceRelationshipTurn, relationshipNeedsInitialization, replayRelationshipFields,
+    unobservedRelationshipFields } from '../../src/domain/relationship/index.js';
+import { NEUTRAL_RELATIONSHIP_FIELDS, RELATIONSHIP_FIELDS } from '../../src/domain/relationship/values.js';
 
 const seed = { characterId: 'a', currentUserId: 'u', targetId: 'u', initialization: {
     stage: 2, position: 1, source: 'card', quote: 'A和U是熟人', evidenceId: 'init',
 } };
 const turn = (state, turnId, effects = [], extra = {}) => reduceRelationshipTurn(state, { ...seed, turnId, effects, ...extra });
+const baseline = (field, value, quote = '卡中已明确的态度') => ({ field, value, quote, source: 'card', materialIndex: 0, evidenceId: 'card-' + field });
 function event(id, grade = 'meaningful', extra = {}) {
     const fact = { factKey: id, evidenceId: 'e-' + id, quote: '原文' + id, matter: '事' + id, messageRef: 'm' + id, sceneId: 's' };
     return { field: 'liking', direction: 1, strength: 50, grade, ...fact, proof: { reaction: fact }, ...extra };
@@ -18,7 +21,7 @@ function stronger(id, grade, extra = {}) {
 const approx = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
 
 test('T-REL-05/T-REL-12 independent meaningful 60→61.85, exact replay, alias/grade/matter change cannot recharge（R-REL-03、R-REL-09、R-X-09）', () => {
-    const first = turn(null, '1', [event('one')], { storyMinute: 0 });
+    const first = turn(null, '1', [event('one')], { storyMinute: 0, baselines: [baseline('liking', 60)] });
     approx(first.fields.liking, 61.85);
     assert.equal(first.state.counters.suppressedByCap, 1);
     const retry = turn(first.state, '1', [event('one')], { storyMinute: 12 });
@@ -125,12 +128,131 @@ test('only tracked subject to frozen player may initialize or write（R-REL-01�
     for (const override of [{ currentUserId: '' }, { targetId: 'npc' }, { characterId: 'u' }, { qualified: false }]) {
         assert.equal(turn(null, '1', [event('a')], override).state, null);
     }
-    assert.equal(turn(null, '1', [], { initialization: undefined }).state, null);
+    const unresolved = turn(null, '1', [], { initialization: undefined });
+    assert.deepEqual(unresolved.fields, NEUTRAL_RELATIONSHIP_FIELDS);
+    assert.equal(unresolved.state.stage, null);
+    assert.deepEqual(unresolved.changes, []);
     const a = turn(null, '1', [event('a', 'meaningful', { targetId: 'npc' })]);
     assert.equal(a.changes.length, 0);
     assert.equal(turn(a.state, '2', [], { characterId: 'npc2' }).fields, null);
     assert.equal(turn(null, '1', [event('a')], { characterId: 'npc2' }).changes.length, 1);
     assert.equal(turn(null, '1', [], { initialization: { ...seed.initialization, targetId: 'npc' } }).state, null);
+});
+
+test('neutral display has no facts, time decay or inferred score; interaction familiarity is distinct from native attitudes', () => {
+    const init = { ...seed.initialization, stage: 1, basis: 'interaction' };
+    const empty = turn(null, '1', [], { initialization: undefined });
+    const observed = turn(empty.state, '2', [], { initialization: init, spanTier: 'epoch', deltaMinutes: 80000 });
+    for (const result of [empty, observed, turn(null, '1', [], { initialization: init })]) {
+        assert.deepEqual(result.fields, NEUTRAL_RELATIONSHIP_FIELDS);
+        assert.deepEqual(unobservedRelationshipFields(result.state), RELATIONSHIP_FIELDS);
+        assert.deepEqual(result.changes, []);
+        assert.deepEqual(result.state.entries, []);
+        assert.equal(relationshipNeedsInitialization(result.state, 'u'), true);
+    }
+    assert.equal(observed.state.initialization.basis, 'interaction');
+    assert.equal(observed.state.stage, 1);
+    const late = turn(observed.state, '3', [], { initialization: undefined, spanTier: 'epoch', deltaMinutes: 80000 });
+    assert.deepEqual(late.fields, NEUTRAL_RELATIONSHIP_FIELDS);
+    const known = turn(late.state, '4');
+    assert.equal(relationshipNeedsInitialization(known.state, 'u'), true);
+    assert.deepEqual(known.fields, NEUTRAL_RELATIONSHIP_FIELDS);
+});
+
+test('late independent field readings preserve established scores, pending weak facts, journal and budgets', () => {
+    const one = turn(null, '1', [event('real'), event('weak', 'daily', { field: 'trust' })], { initialization: undefined });
+    assert.ok(one.fields.liking > 0);
+    assert.equal(one.fields.trust, 0);
+    assert.ok(!unobservedRelationshipFields(one.state).includes('liking'));
+    assert.ok(unobservedRelationshipFields(one.state).includes('trust'));
+    const prior = structuredClone(one.state);
+    const calibrated = turn(one.state, '2', [], { spanTier: 'epoch', deltaMinutes: 80000,
+        baselines: [baseline('trust', 60), baseline('liking', 35)] });
+    assert.deepEqual(calibrated.changes, []);
+    assert.deepEqual(calibrated.state.entries.slice(0, -1), prior.entries);
+    assert.equal(calibrated.state.entries.at(-1).kind, 'baseline');
+    assert.deepEqual(one.state, prior);
+    assert.equal(calibrated.fields.liking, one.fields.liking);
+    assert.equal(calibrated.fields.trust, 60);
+    assert.deepEqual(unobservedRelationshipFields(calibrated.state), ['respect', 'attachment', 'tension', 'resentment']);
+    const retry = turn(calibrated.state, '2');
+    assert.deepEqual(retry.state, calibrated.state);
+    const three = turn(calibrated.state, '3', [event('weak2', 'daily', { field: 'trust' }), event('weak3', 'daily', { field: 'trust' })]);
+    assert.equal(three.changes[0].weakCount, 2);
+    assert.ok(three.fields.trust > 60);
+    assert.deepEqual(replayRelationshipFields(JSON.parse(JSON.stringify(three.state))), three.fields);
+});
+
+test('partial same-player legacy scores survive migration including explicit zero; mapped and cross-player scores stay separate', () => {
+    const view = { relationship: { targetId: 'u', fields: { liking: 0, respect: -3, trust: 75 } },
+        authorRelationship: { state: { targetId: 'u', characterId: 'a' }, mappedFields: ['trust'], fields: { trust: 75 } } };
+    assert.deepEqual(readNativeRelationshipFields(view, 'a', 'u'), { ...NEUTRAL_RELATIONSHIP_FIELDS, respect: -3 });
+    assert.deepEqual(readNativeRelationshipFields(view, 'a', 'u2'), NEUTRAL_RELATIONSHIP_FIELDS);
+    assert.equal(readNativeRelationshipFields(view, 'u', 'u'), null);
+    const old = { characterId: 'a', targetId: 'u', fields: { liking: 0, respect: -3 } };
+    const stageOnlyView = { relationship: { ...old, stage: 2, position: 0.7 } };
+    assert.deepEqual(readNativeRelationshipFields(stageOnlyView, 'a', 'u'), { ...NEUTRAL_RELATIONSHIP_FIELDS, respect: -3 });
+    const raw = structuredClone(old);
+    const recovered = turn(old, '1', [], { initialization: undefined });
+    assert.deepEqual(unobservedRelationshipFields(recovered.state), ['trust', 'attachment', 'tension', 'resentment']);
+    const fixed = turn(recovered.state, '2');
+    assert.deepEqual(fixed.fields, { ...turn(null, '2').fields, liking: 0, respect: -3 });
+    assert.deepEqual(turn(old, '1').fields, fixed.fields);
+    assert.deepEqual(readNativeRelationshipFields({ relationshipState: fixed.state }, 'a', 'u'), fixed.fields);
+    assert.deepEqual(old, raw);
+});
+
+test('each field requires independent evidence, including an established neutral score and unresolved past resentment', () => {
+    const first = turn(null, 'start', [], { initialization: undefined, baselines: [
+        baseline('trust', -37, 'A长期防备U。'), baseline('resentment', 23, 'A至今仍然记恨U。'),
+        baseline('attachment', 0, 'A不依赖U。'),
+    ] });
+    assert.equal(first.state.stage, null);
+    assert.deepEqual(first.fields, { ...NEUTRAL_RELATIONSHIP_FIELDS, trust: -37, resentment: 23 });
+    assert.deepEqual(unobservedRelationshipFields(first.state), ['liking', 'respect', 'tension']);
+    assert.deepEqual(first.changes, []);
+    assert.deepEqual(first.state.counters.byGrade, {});
+    assert.deepEqual(first.state.entries.map(row => row.kind), ['baseline', 'baseline', 'baseline']);
+    const later = turn(first.state, 'later', [], { initialization: { ...seed.initialization, stage: 4 }, baselines: [
+        baseline('attachment', 92), baseline('trust', 63), baseline('respect', 16, 'A很敬佩U。'),
+    ] });
+    assert.equal(later.state.stage, 4);
+    assert.deepEqual(later.fields, { ...first.fields, respect: 16 });
+    assert.deepEqual(later.changes, []);
+    assert.deepEqual(replayRelationshipFields(structuredClone(later.state)), later.fields);
+});
+
+test('one quoted field cannot be counted twice as both an existing attitude and a current event', () => {
+    const item = event('attitude', 'daily', { proof: {} });
+    const existing = { ...baseline('liking', 18), source: 'current', messageRef: item.messageRef, quote: item.quote, evidenceId: item.evidenceId };
+    const stored = turn(null, 'a', [item], { baselines: [existing] });
+    assert.deepEqual(stored.changes, []);
+    assert.equal(stored.fields.liking, 18);
+    assert.equal(stored.state.entries.length, 1);
+    const retry = turn(stored.state, 'b', [item]);
+    assert.deepEqual(retry.changes, []);
+    const actual = turn(null, 'c', [{ ...item, grade: 'light', explicitShift: true }], { baselines: [existing] });
+    assert.equal(actual.changes[0].before, 0);
+    assert.ok(actual.fields.liking > 0 && actual.fields.liking < 2);
+    assert.equal(actual.state.entries[0].kind, 'event');
+});
+
+test('old contract, stored checkpoint and retained legacy initial values replay separately from the current contract', () => {
+    const archived = turn(null, 'old', [], { relationshipInputVersion: 1 });
+    assert.deepEqual(archived.fields, { liking: 60, trust: 60, respect: 60, attachment: 60, tension: 60, resentment: 0 });
+    assert.equal(turn(null, 'no-base', [event('old')], { relationshipInputVersion: 1, initialization: undefined }).state, null);
+    assert.deepEqual(replayRelationshipFields(JSON.parse(JSON.stringify(archived.state))), archived.fields);
+    const loaded = turn(archived.state, 'new', [], { baselines: [baseline('respect', 12)] });
+    assert.deepEqual(loaded.fields, archived.fields);
+    const replaced = turn(null, 'old', [], { legacyInitialization: seed.initialization,
+        initialization: { ...seed.initialization, stage: 3, position: 0.1 } });
+    assert.deepEqual(replaced.fields, archived.fields);
+    assert.equal(replaced.state.stage, 3);
+    assert.deepEqual(turn(null, 'new').fields, NEUTRAL_RELATIONSHIP_FIELDS);
+    const prefix = turn(null, 'revised-prefix', [], { initialization: undefined, baselines: [baseline('trust', -12)] });
+    const oldChild = turn(prefix.state, 'old-child', [], { relationshipInputVersion: 1 });
+    assert.deepEqual(oldChild.fields, { ...archived.fields, trust: -12 });
+    assert.deepEqual(replayRelationshipFields(oldChild.state), oldChild.fields);
 });
 
 test('restoring a misattributed row, discontinuity, out-of-range value, or malformed budget marker cannot change the pair（R-REL-01、R-REL-09）', () => {
@@ -182,7 +304,7 @@ test('major and decisive independent ceilings charge nonzero only, no downgrade 
 });
 
 test('source order independent of model list order; crossing evidence available only for actual event crossing（R-REL-13、R-X-05）', () => {
-    const near = { initialization: { ...seed.initialization, position: 0.97 } };
+    const near = { baselines: [baseline('liking', 59.25)] };
     const a = event('z', 'meaningful', { messageOrder: 0, position: 8, lineage: ['origin'] });
     const b = event('a', 'meaningful', { messageOrder: 1, position: 0 });
     const forward = turn(null, 't', [a, b], near);
@@ -203,6 +325,7 @@ test('7.5 charged to major, third independently calculated +2 clips to +0.5, inh
     const a = turn(null, 'a', [stronger('a', 'major', { direction: -1, strength: 10 }),
         stronger('b', 'major', { direction: -1, strength: 10 })], {
         storyMinute: 0, initialization: { ...seed.initialization, stage: 4, position: (start - 85) / 15 },
+        baselines: [baseline('liking', start)],
     });
     const copy = JSON.parse(JSON.stringify(a.state));
     const child = turn(copy, 'fork', [stronger('c', 'major', { strength: 0 })], { storyMinute: 800 });

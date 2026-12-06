@@ -106,8 +106,14 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
             const flag = moduleSettings[module];
             if (settings[flag] === false || override?.[flag] === false) return false;
             const row = known.get(id);
-            return module === 'relation' ? id !== currentUserId && (row?.relationship?.targetId === currentUserId
-                || row?.authorRelationship?.state?.targetId === currentUserId) : Boolean(row?.[stateKeys[module]]);
+            if (module !== 'relation') return Boolean(row?.[stateKeys[module]]);
+            if (id === currentUserId || !currentUserId) return false;
+            const pair = row?.relationship;
+            const author = row?.authorRelationship?.state;
+            return (pair?.targetId === currentUserId && (pair.characterId === undefined || pair.characterId === id)
+                && Object.entries(pair.fields ?? {}).some(([field, value]) => Number.isFinite(value) && !pair.unobservedFields?.includes(field)))
+                || (author?.targetId === currentUserId && author.characterId === id
+                    && author.entries?.some(entry => entry.field && entry.stageName && !entry.stageAmbiguous));
         },
     });
     for (const code of ['skippedNotPresent', 'truncatedByQuota']) {

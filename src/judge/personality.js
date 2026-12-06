@@ -1,7 +1,7 @@
 import { sha256 } from '../domain/history/digest.js';
 import { hasRelationshipContext } from '../domain/relationship/context.js';
 import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
-import { isRecord, nonempty, ownerNames } from './response-evidence.js';
+import { indexCurrentMessages, isRecord, nonempty, ownerNames } from './response-evidence.js';
 
 const stabilities = new Set(['core', 'general', 'local']);
 
@@ -69,19 +69,75 @@ export function readPersonalityAnchors(records, characterId, context) {
         }
         const { code, level, stability, materialIndex, quote } = row;
         anchors.push({ code, level, stability, scope: row.scope ?? 'shared', baselineSource: 'card', materialIndex, quote, ...condition,
+            sentenceDigest: sha256(quotedSentence(material, quote)),
             evidenceId: sha256(JSON.stringify(['role-material', characterId, materialIndex, material, quote])) });
     }
     return anchors;
 }
 
+const anchorKey = (id, anchor) => JSON.stringify([id, anchor.code, anchor.targetId ?? null, anchor.contextId ?? null]);
+
+// Retain the sentence that gave the quote its meaning. A substring may still
+// match after the author has negated it or qualified who it applies to.
+function quotedSentence(text, quote) {
+    const at = text?.indexOf(quote) ?? -1;
+    if (at < 0) return null;
+    const boundary = /[。！？.!?\r\n]/u;
+    const prefix = text.slice(0, at).split(boundary).at(-1);
+    const rest = text.slice(at + quote.length);
+    const end = rest.search(boundary);
+    const suffix = boundary.test(quote.at(-1)) ? '' : end < 0 ? rest : rest.slice(0, end + 1);
+    return (prefix + quote + suffix).trim();
+}
+
+/** Only card baselines survive an omission on a successful same-turn replacement. */
+export function retainPersonalityCardAnchors(previous, current, previousFrame, frame, selected) {
+    const rows = current.map(row => ({ ...row, anchors: [...(row.anchors ?? [])] }));
+    const renewed = new Set(rows.flatMap(row => row.anchors.filter(a => a.baselineSource === 'card')
+        .map(a => anchorKey(row.characterId, a))));
+    const context = { ...frame, current: indexCurrentMessages(frame.current ?? []), knownTargets: frame.knownTargets ?? [],
+        report: () => null };
+    for (const { characterId, anchors = [] } of previous) {
+        if (!selected.get(characterId)?.includes('personality')) continue;
+        const materials = frame.roles.find(role => role.characterId === characterId)?.materials ?? [];
+        const oldMaterials = previousFrame.roles.find(role => role.characterId === characterId)?.materials ?? [];
+        for (const anchor of anchors) {
+            const key = anchorKey(characterId, anchor);
+            if (anchor.baselineSource !== 'card' || renewed.has(key) || !nonempty(anchor.quote)) continue;
+            const original = oldMaterials[anchor.materialIndex];
+            const oldSentence = quotedSentence(original, anchor.quote);
+            // Older archives only have the digest of the original material and index.
+            // Another module may have been rejudged after the materials were reordered.
+            const matchesSource = material => {
+                const sentence = quotedSentence(material, anchor.quote);
+                if (!sentence) return false;
+                if (anchor.sentenceDigest) return sha256(sentence) === anchor.sentenceDigest;
+                const originalId = text => sha256(JSON.stringify(['role-material', characterId, anchor.materialIndex, text, anchor.quote]));
+                return originalId(material) === anchor.evidenceId ||
+                    (sentence === oldSentence && originalId(original) === anchor.evidenceId);
+            };
+            const index = materials[anchor.materialIndex] && matchesSource(materials[anchor.materialIndex])
+                ? anchor.materialIndex : materials.findIndex(matchesSource);
+            if (index < 0) continue;
+            const [verified] = readPersonalityAnchors([{ ...anchor, materialIndex: index }], characterId, context);
+            if (!verified) continue;
+            let row = rows.find(item => item.characterId === characterId);
+            if (!row) { row = { characterId, anchors: [] }; rows.push(row); }
+            row.anchors.push(verified);
+            renewed.add(key);
+        }
+    }
+    reconcilePersonalityAnchors(rows, () => null);
+    return rows;
+}
+
 /** Suppress contradictory nominations even if the model split one role into several rows. */
 export function reconcilePersonalityAnchors(characters, report) {
-    const keyOf = (row, anchor) => JSON.stringify([row.characterId, anchor.code, anchor.targetId ?? null, anchor.contextId ?? null]);
     const claimed = new Map();
     const conflicts = new Set();
     for (const row of characters) {
         for (const anchor of row.anchors ?? []) {
-            const key = keyOf(row, anchor);
+            const key = anchorKey(row.characterId, anchor);
             const previous = claimed.get(key);
             if (!previous) claimed.set(key, anchor);
             else if (previous.baselineSource !== anchor.baselineSource) {
@@ -98,7 +154,7 @@ export function reconcilePersonalityAnchors(characters, report) {
     for (const row of characters) {
         if (!row.anchors) continue;
         row.anchors = row.anchors.filter(anchor => {
-            const key = keyOf(row, anchor);
+            const key = anchorKey(row.characterId, anchor);
             if (claimed.get(key) !== anchor) return false;
             claimed.delete(key);
             return true;

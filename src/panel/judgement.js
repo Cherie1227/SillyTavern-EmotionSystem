@@ -27,6 +27,7 @@ export function participantRows(people) {
         characterName: person.name,
         aliases: person.aliases,
         materials: person.materials,
+        relationshipMaterials: person.relationshipMaterials,
         paused: person.paused === true,
     }));
 }
@@ -159,7 +160,7 @@ export function bindJudgementPanel(root, {
             resultPage.publish({ status: 'accepted', diagnostics: [],
                 parsed: { sections: input.sections, failedSections: input.failedSections ?? [] } },
             { frame: input.frame, targetMessageIndex: view.activeHeadPosition ?? getContext().chat.length - 1 },
-            { calculation: projectTurnCalculation(view.state), issues: view.state.diagnostics, committed: true, vitals,
+            { calculation: projectTurnCalculation(view.state, 'committed', input.frame.roles), issues: view.state.diagnostics, committed: true, vitals,
                 relationshipStatuses: input.relationshipStatuses ?? [], notices, navigate: false });
         },
         onResult(result, turn, { state, relationshipStatuses, vitals }, trigger) {
@@ -168,7 +169,7 @@ export function bindJudgementPanel(root, {
             if (turn.diagnostics.truncatedByQuota.length) notices.push(`因角色数量上限，跳过 ${turn.diagnostics.truncatedByQuota.length} 人。`);
             if (turn.diagnostics.relationshipSkips.length) notices.push('未能确认当前玩家身份，已跳过关系判定。');
             if (initBlock && state) initBlock.hidden = true;
-            resultPage.publish(result, turn, { calculation: state && projectTurnCalculation(state), issues: state?.diagnostics,
+            resultPage.publish(result, turn, { calculation: state && projectTurnCalculation(state, 'committed', turn.frame.roles), issues: state?.diagnostics,
                 committed: Boolean(state), navigate: trigger === 'manual', notices, relationshipStatuses, vitals });
         },
     });

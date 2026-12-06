@@ -1,8 +1,9 @@
 import {
-    RELATIONSHIP_FIELDS, initialRelationshipFields, limitRelationshipCrossing, relationshipDecay,
+    CURRENT_RELATIONSHIP_INPUT_VERSION, NEUTRAL_RELATIONSHIP_FIELDS, RELATIONSHIP_FIELDS, initialRelationshipFields, limitRelationshipCrossing, relationshipDecay,
     relationshipDelta, relationshipNovelty, relationshipSpeed, relationshipSpeedAnchors,
-    relationshipStrengthBand, validRelationshipStage,
+    relationshipStrengthBand, validRelationshipStage, validRelationshipValue,
 } from './values.js';
+import { isRelationshipChangeEvidence, sharesRelationshipEvidence } from './evidence.js';
 
 const windows = {
     meaningful: { minutes: 180, amount: 3 },
@@ -15,6 +16,72 @@ const list = value => Array.isArray(value) ? value : [];
 const key = (...parts) => JSON.stringify(parts);
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const order = value => Number.isFinite(value) ? value : Infinity;
+
+export function hasExplicitRelationshipStage(state) {
+    return validRelationshipStage(state?.stage, state?.position) && state.initialization?.basis !== 'interaction';
+}
+
+function legacyBasis(state) {
+    if (state?.legacyInitialization && state.legacyInitialization.basis !== 'interaction'
+        && validRelationshipStage(state.legacyInitialization.stage, state.legacyInitialization.position)) return state.legacyInitialization;
+    return state?.relationshipInputVersion !== CURRENT_RELATIONSHIP_INPUT_VERSION && hasExplicitRelationshipStage(state)
+        && text(state.initialization?.quote) && text(state.initialization.evidenceId) ? state : null;
+}
+
+export function relationshipNeedsInitialization(state, targetId) {
+    return state?.targetId !== targetId || !hasExplicitRelationshipStage(state) || unobservedRelationshipFields(state).length > 0;
+}
+
+function retainedFields(source, omit = []) {
+    return Object.fromEntries(RELATIONSHIP_FIELDS.filter(field => !omit.includes(field) && validRelationshipValue(field, source?.[field]))
+        .map(field => [field, source[field]]));
+}
+
+// Some old saves have a displayed fields object but no native event journal. A mapped author
+// value in that object must never be restored as a native score.
+export function nativeRelationshipSource(character, characterId, targetId) {
+    if (!text(characterId) || !text(targetId) || characterId === targetId || characterId === '__user__') return null;
+    const native = character?.relationshipState;
+    if (native && (native.characterId !== characterId || native.targetId !== targetId)) return null;
+    if (Array.isArray(native?.entries)) return native;
+    const view = character?.relationship;
+    if (view?.targetId !== targetId || (view.characterId !== undefined && view.characterId !== characterId)) return native ?? null;
+    const mapped = character.authorRelationship;
+    const omit = mapped?.state?.targetId === targetId && mapped.state.characterId === characterId ? mapped.mappedFields ?? [] : [];
+    const fields = retainedFields(view.fields ?? view.values, [...omit, ...(view.unobservedFields ?? [])]);
+    if (native) return { ...native, fields: { ...fields, ...retainedFields(native.fields ?? native.values) } };
+    if (!Object.keys(fields).length && !validRelationshipStage(view.stage, view.position)) return null;
+    return { characterId, targetId, stage: view.stage, position: view.position, relationshipInputVersion: view.relationshipInputVersion, fields };
+}
+
+/** Pure projection for saved and pre-judgement views. Does not claim a stage for an unknown pair. */
+export function readNativeRelationshipFields(character, characterId, targetId) {
+    if (!text(characterId) || !text(targetId) || characterId === targetId || characterId === '__user__') return null;
+    const source = nativeRelationshipSource(character, characterId, targetId);
+    if (Array.isArray(source?.entries)) return replayRelationshipFields(source) ?? { ...NEUTRAL_RELATIONSHIP_FIELDS };
+    const legacy = legacyBasis(source);
+    const basis = legacy ? initialRelationshipFields(legacy.stage, legacy.position) : NEUTRAL_RELATIONSHIP_FIELDS;
+    return { ...basis, ...retainedFields(source?.fields ?? source?.values) };
+}
+
+export function unobservedRelationshipFields(state, author) {
+    const known = new Set(legacyBasis(state) ? RELATIONSHIP_FIELDS
+        : Object.keys(retainedFields(state?.restoredFields ?? state?.fields ?? state?.values)));
+    for (const entry of state?.entries ?? []) if (entry.kind === 'baseline' || entry.delta !== 0) known.add(entry.field);
+    for (const field of author?.mappedFields ?? []) {
+        if (validRelationshipValue(field, author.fields?.[field])) known.add(field);
+        else known.delete(field);
+    }
+    return RELATIONSHIP_FIELDS.filter(field => !known.has(field));
+}
+
+export function withMappedRelationshipFields(nativeFields, author) {
+    const fields = { ...nativeFields };
+    for (const field of author?.mappedFields ?? []) {
+        if (RELATIONSHIP_FIELDS.includes(field)) fields[field] = validRelationshipValue(field, author.fields?.[field]) ? author.fields[field] : 0;
+    }
+    return fields;
+}
 
 /** A displayed relationship may omit the actor stored in the enclosing character key.
  * An explicit mismatch or an unidentified target can never refer to this player. */
@@ -36,13 +103,12 @@ export function currentPlayerRelationships(state, currentUserId) {
         if (badAuthor) delete next.authorRelationship;
         if (badView) {
             delete next.relationship;
-            const fields = !badState && native ? { ...replayRelationshipFields(native) } : {};
-            if (!badAuthor && author) {
-                for (const field of author.mappedFields ?? []) delete fields[field];
-                Object.assign(fields, author.fields);
-            }
+            const fields = withMappedRelationshipFields(!badState && native ? replayRelationshipFields(native) : {}, badAuthor ? null : author);
+            const unknown = unobservedRelationshipFields(next.relationshipState, next.authorRelationship)
+                .filter(field => Object.hasOwn(fields, field));
             if (Object.keys(fields).length) next.relationship = { targetId: currentUserId, fields,
-                stage: next.relationshipState?.stage, position: next.relationshipState?.position, changes: [] };
+                stage: next.relationshipState?.stage, position: next.relationshipState?.position, changes: [],
+                ...(unknown.length && { unobservedFields: unknown }) };
         }
         characters[actor] = next;
     }
@@ -69,8 +135,13 @@ function differentOrigin(a, b) {
 }
 
 const quoteBody = quote => quote.trim().replace(/[。！.!\s]+$/u, '');
-const validValue = (field, value) => Number.isFinite(value) && value <= 100
-    && value >= (['liking', 'trust', 'respect'].includes(field) ? -100 : 0);
+
+function validBaseline(row, state) {
+    return row && validRelationshipValue(row.field, row.value) && text(row.evidenceId) && text(row.quote)
+        && (row.characterId === undefined || row.characterId === state.characterId)
+        && (row.targetId === undefined || row.targetId === state.targetId)
+        && ((row.source === 'current' && text(row.messageRef)) || (row.source === 'card' && Number.isSafeInteger(row.materialIndex) && row.materialIndex >= 0));
+}
 
 function actualGrade(effect, requested, proof, sources, lastDecisive) {
     const level = grades.indexOf(requested);
@@ -89,31 +160,51 @@ function actualGrade(effect, requested, proof, sources, lastDecisive) {
 
 // Initialization and committed event rows are authoritative. There is no writable views copy.
 export function replayRelationshipFields(state) {
-    if (!state || !validRelationshipStage(state.stage, state.position) || !Array.isArray(state.entries)
+    if (!state || !Array.isArray(state.entries)
         || !text(state.characterId) || !text(state.targetId) || state.characterId === state.targetId || state.characterId === '__user__') return null;
-    const fields = initialRelationshipFields(state.stage, state.position);
-    if (state.restoredFields) {
-        for (const field of RELATIONSHIP_FIELDS) {
-            if (!validValue(field, state.restoredFields[field])) return null;
-            fields[field] = state.restoredFields[field];
-        }
+    const knownStage = validRelationshipStage(state.stage, state.position);
+    if (!knownStage && (state.stage !== null || state.position !== null)) return null;
+    const at = state.calibrationIndex;
+    const legacy = legacyBasis(state);
+    if (at !== undefined && (!legacy || !Number.isInteger(at) || at < 0 || at > state.entries.length)) return null;
+    const basis = legacy ? initialRelationshipFields(legacy.stage, legacy.position) : NEUTRAL_RELATIONSHIP_FIELDS;
+    const fields = { ...(at === undefined ? basis : NEUTRAL_RELATIONSHIP_FIELDS) };
+    const known = new Set();
+    for (const [field, value] of Object.entries(state.restoredFields ?? {})) {
+        if (value == null && RELATIONSHIP_FIELDS.includes(field)) continue;
+        if (!validRelationshipValue(field, value)) return null;
+        fields[field] = value;
+        known.add(field);
     }
-    for (const entry of state.entries) {
+    for (let i = 0; i <= state.entries.length; i++) {
+        // Apply the sourced baseline at its original boundary. Earlier event rows and their
+        // budgets stay byte-for-byte intact, including weak evidence with zero delta.
+        if (i === at) for (const field of RELATIONSHIP_FIELDS) if (!known.has(field)) fields[field] = basis[field];
+        if (i === state.entries.length) break;
+        const entry = state.entries[i];
+        if (entry?.kind === 'baseline') {
+            if (entry.characterId !== state.characterId || entry.targetId !== state.targetId || !validBaseline(entry, state)
+                || known.has(entry.field) || (legacy && (at === undefined || i >= at))) return null;
+            fields[entry.field] = entry.value;
+            known.add(entry.field);
+            continue;
+        }
         if (!RELATIONSHIP_FIELDS.includes(entry?.field) || entry.characterId !== state.characterId || entry.targetId !== state.targetId
-            || fields[entry.field] !== entry.before || !validValue(entry.field, entry.after) || entry.after - entry.before !== entry.delta
+            || fields[entry.field] !== entry.before || !validRelationshipValue(entry.field, entry.after) || entry.after - entry.before !== entry.delta
             || !['event', 'decay'].includes(entry.kind)) return null;
         if (entry.kind === 'event' && (!validFact(entry.primary, state) || entry.primary.factKey !== entry.factKey
             || entry.primary.evidenceId !== entry.evidenceId || !grades.includes(entry.grade) || ![-1, 1].includes(entry.direction))) return null;
         fields[entry.field] = entry.after;
+        if (entry.delta !== 0) known.add(entry.field);
     }
     return fields;
 }
 
 function newState(previous, input, diagnostics) {
-    const origin = previous ?? input.initialization;
-    if (!origin || !validRelationshipStage(origin.stage, origin.position)
-        || (origin.characterId !== undefined && origin.characterId !== input.characterId)
-        || (origin.targetId !== undefined && origin.targetId !== input.targetId)) return null;
+    const init = input.initialization;
+    if (init && (!validRelationshipStage(init.stage, init.position)
+        || (init.characterId !== undefined && init.characterId !== input.characterId)
+        || (init.targetId !== undefined && init.targetId !== input.targetId))) return null;
     if (previous && Array.isArray(previous.entries) && Array.isArray(previous.turnIds)
         && Array.isArray(previous.budgetGaps) && previous.counters?.byGrade) {
         if (previous.budgetGaps.some(gap => !RELATIONSHIP_FIELDS.includes(gap?.field) || !Object.hasOwn(windows, gap.grade)
@@ -122,19 +213,23 @@ function newState(previous, input, diagnostics) {
         return { ...previous, entries: [...previous.entries], turnIds: [...previous.turnIds],
             budgetGaps: [...previous.budgetGaps], counters: { ...previous.counters, byGrade: { ...previous.counters.byGrade } } };
     }
+    const origin = previous ?? init;
+    if (origin && (origin.stage != null || origin.position != null) && !validRelationshipStage(origin.stage, origin.position)) return null;
     const state = {
-        characterId: input.characterId, targetId: input.targetId, stage: origin.stage, position: origin.position,
-        initialization: previous ? previous.initialization ?? null : { ...input.initialization },
+        characterId: input.characterId, targetId: input.targetId, stage: origin?.stage ?? null, position: origin?.position ?? null,
+        initialization: previous?.initialization ?? (!previous && origin ? { ...origin } : null),
         firstMinute: null, lastMinute: null, entries: [], turnIds: [], budgetGaps: [],
         counters: { byGrade: {}, suppressedByCap: 0, suppressedByNovelty: 0 },
     };
+    if (previous?.relationshipInputVersion === CURRENT_RELATIONSHIP_INPUT_VERSION || (!legacyBasis(previous) && input.relationshipInputVersion !== 1)) {
+        state.relationshipInputVersion = CURRENT_RELATIONSHIP_INPUT_VERSION;
+    }
     if (previous) {
         // A restored checkpoint with no event history cannot start out with empty budgets.
         const fields = previous.fields ?? previous.values;
-        if (!RELATIONSHIP_FIELDS.every(field => validValue(field, fields?.[field]))) return null;
-        state.restoredFields = Object.fromEntries(RELATIONSHIP_FIELDS.map(field => [field, fields[field]]));
+        state.restoredFields = retainedFields(fields);
         state.lastMinute = Number.isFinite(previous.lastMinute) ? previous.lastMinute : null;
-        state.budgetGaps = RELATIONSHIP_FIELDS.flatMap(field => Object.keys(windows).map(grade => ({
+        state.budgetGaps = Object.keys(state.restoredFields).flatMap(field => Object.keys(windows).map(grade => ({
             field, grade, minute: Number.isFinite(input.storyMinute) ? input.storyMinute : state.lastMinute,
         })));
         diagnostics.push({ reason: 'incomplete-relationship-history' });
@@ -145,6 +240,31 @@ function newState(previous, input, diagnostics) {
 function createHistory() {
     return { facts: new Set(), evidence: new Set(), matters: new Map(), weak: new Map(),
         staticAttitudes: new Map(), budgets: new Map(), decisive: new Map() };
+}
+
+function applyBaselines(state, fields, input, effects, diagnostics) {
+    const unknown = new Set(unobservedRelationshipFields(state));
+    const grouped = new Map();
+    for (const row of list(input.baselines)) {
+        if (!validBaseline(row, state)) {
+            diagnostics.push({ reason: 'unverified-relationship-baseline', field: row?.field });
+            continue;
+        }
+        if (!unknown.has(row.field) || input.mappedFields?.includes(row.field)) continue;
+        if (!grouped.has(row.field)) grouped.set(row.field, []);
+        grouped.get(row.field).push(row);
+    }
+    for (const [field, rows] of grouped) {
+        if (new Set(rows.map(row => row.value)).size > 1) {
+            diagnostics.push({ reason: 'conflicting-relationship-baseline', field });
+            continue;
+        }
+        const row = rows.sort((a, b) => compareText(a.evidenceId, b.evidenceId))[0];
+        if (state.entries.some(entry => entry.kind === 'event' && entry.field === field && sharesRelationshipEvidence(row, { ...entry.primary, field }))
+            || effects.some(effect => sharesRelationshipEvidence(row, effect) && isRelationshipChangeEvidence(effect))) continue;
+        state.entries.push({ ...row, kind: 'baseline', characterId: state.characterId, targetId: state.targetId, turnId: input.turnId });
+        fields[field] = row.value;
+    }
 }
 
 function staticAttitude(field, direction, factKind, explicitShift) {
@@ -252,11 +372,38 @@ export function reduceRelationshipTurn(previous, input) {
         || (previous && (previous.characterId !== characterId || previous.targetId !== targetId))) {
         return refused('relationship-identity-mismatch');
     }
+    if (input.relationshipInputVersion === 1 && !previous && !input.initialization) return refused('missing-relationship-initialization');
     const state = newState(previous, input, diagnostics);
     if (!state) return refused(previous ? 'incomplete-relationship-history' : 'missing-relationship-initialization');
+    if (state.turnIds.includes(turnId)) {
+        const fields = replayRelationshipFields(state);
+        return fields ? { state, fields, changes, diagnostics } : refused('incomplete-relationship-history');
+    }
+    const modern = input.relationshipInputVersion !== 1;
+    if (modern && !legacyBasis(state)) state.relationshipInputVersion = CURRENT_RELATIONSHIP_INPUT_VERSION;
+    const init = input.initialization;
+    const saved = modern ? input.legacyInitialization : state.relationshipInputVersion === CURRENT_RELATIONSHIP_INPUT_VERSION ? init : null;
+    if (saved && !legacyBasis(state) && saved.basis !== 'interaction' && validRelationshipStage(saved.stage, saved.position)
+        && text(saved.evidenceId) && text(saved.quote) && ['card', 'current'].includes(saved.source)
+        && (saved.characterId === undefined || saved.characterId === characterId) && (saved.targetId === undefined || saved.targetId === targetId)) {
+        state.legacyInitialization = { ...saved };
+        state.calibrationIndex = state.entries.length;
+        if (!init && state.stage === null) {
+            state.stage = saved.stage;
+            state.position = saved.position;
+            state.initialization = { ...saved };
+        }
+    }
+    const upgraded = previous && init && !hasExplicitRelationshipStage(state)
+        && (init.basis !== 'interaction' || state.stage === null || init.stage > state.stage);
+    if (upgraded) {
+        state.stage = init.stage;
+        state.position = init.position;
+        state.initialization = { ...init };
+        if (!modern && init.basis !== 'interaction') state.calibrationIndex = state.entries.length;
+    }
     const fields = replayRelationshipFields(state);
     if (!fields) return refused('incomplete-relationship-history');
-    if (state.turnIds.includes(turnId)) return { state, fields, changes, diagnostics };
     state.turnIds.push(turnId);
     if (Number.isFinite(input.storyMinute)) {
         state.lastMinute = Math.max(state.lastMinute ?? input.storyMinute, input.storyMinute);
@@ -269,9 +416,10 @@ export function reduceRelationshipTurn(previous, input) {
     }
     const history = createHistory();
     for (const entry of state.entries) indexEvent(history, entry);
-    if (previous && input.spanTier === 'epoch') {
+    if (previous && !upgraded && validRelationshipStage(state.stage, state.position) && input.spanTier === 'epoch') {
+        const unknown = new Set(unobservedRelationshipFields(state));
         for (const field of RELATIONSHIP_FIELDS) {
-            if (input.mappedFields?.includes(field)) continue;
+            if (unknown.has(field) || input.mappedFields?.includes(field)) continue;
             const before = fields[field];
             const after = relationshipDecay({ ...input, field, value: before, stage: state.stage, position: state.position });
             if (after === before) continue;
@@ -300,6 +448,8 @@ export function reduceRelationshipTurn(previous, input) {
         }
     }
     const anchors = relationshipSpeedAnchors(input.facets);
+    if (modern && list(input.baselines).length) applyBaselines(state, fields, input, effects, diagnostics);
+    const baselines = effects.length ? state.entries.filter(row => row.kind === 'baseline') : [];
     for (const effect of effects) {
         if (!directions.get(key('fact', effect.field, effect.factKey)) || !directions.get(key('quote', effect.field, effect.evidenceId))) {
             diagnostics.push({ reason: 'conflicting-relationship-direction', field: effect.field, evidenceId: effect.evidenceId });
@@ -307,7 +457,8 @@ export function reduceRelationshipTurn(previous, input) {
         }
         const restatement = staticAttitude(effect.field, effect.direction, effect.factKind, effect.explicitShift)
             && history.staticAttitudes.get(effect.field) === effect.direction;
-        if (restatement || history.facts.has(key(effect.field, effect.factKey)) || history.evidence.has(key(effect.field, effect.evidenceId))) {
+        if (restatement || history.facts.has(key(effect.field, effect.factKey)) || history.evidence.has(key(effect.field, effect.evidenceId))
+            || baselines.some(row => sharesRelationshipEvidence(row, effect))) {
             diagnostics.push({ reason: 'duplicate-relationship-fact', field: effect.field, evidenceId: effect.evidenceId });
             continue;
         }
