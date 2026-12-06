@@ -197,7 +197,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         }
         const result = !frame.roles.length ? { status: 'no-change', calls: 0, diagnostics: [] }
             : apiProblem ? { status: 'failed', reason: 'config', calls: 0, diagnostics: [] }
-            : await runJudgement(frame, { trigger, mode: cfg.judgeMode, maxTokens: cfg.maxTokens,
+            : await runJudgement(frame, { trigger, mode: cfg.judgeMode, maxTokens: cfg.maxTokens, promptPrefix: cfg.judgePromptPrefix,
                 call: (messages, opts) => call(cfg, messages, opts), signal: controller.signal, isCurrent });
         if (!isCurrent() || await getCurrentUserId() !== currentUserId) return { status: 'stale' };
         const degraded = result.status === 'failed' && trigger === 'automatic';

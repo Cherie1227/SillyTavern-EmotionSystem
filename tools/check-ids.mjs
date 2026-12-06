@@ -65,7 +65,7 @@ function collectDeclaredIds(html) {
     return declared;
 }
 
-const [entry, roster, pickers, intake, worldbook, judgement, judgeResult, surface, guides, diagnostics, html] = await Promise.all([
+const [entry, roster, pickers, intake, worldbook, judgement, judgeResult, surface, guides, diagnostics, judgePrompt, html] = await Promise.all([
     read('index.js'),
     read('src/panel/roster.js'),
     read('src/panel/pickers.js'),
@@ -76,6 +76,7 @@ const [entry, roster, pickers, intake, worldbook, judgement, judgeResult, surfac
     read('src/panel/surface.js'),
     read('src/panel/injection-settings.js'),
     read('src/panel/diagnostics.js'),
+    read('src/panel/judge-prompt.js'),
     read('settings.html'),
 ]);
 
@@ -84,8 +85,12 @@ const used = collectUsedIds([
     ['src/panel/intake.js', intake], ['src/panel/worldbook-roles.js', worldbook],
     ['src/panel/judgement.js', judgement], ['src/panel/judgement-result.js', judgeResult], ['src/panel/surface.js', surface],
     ['src/panel/injection-settings.js', guides], ['src/panel/diagnostics.js', diagnostics],
+    ['src/panel/judge-prompt.js', judgePrompt],
 ]);
 const declared = collectDeclaredIds(html);
+for (const [, ids] of html.matchAll(/\saria-describedby="([\w\s-]+)"/g)) {
+    for (const id of ids.trim().split(/\s+/)) if (id && !used.has(id)) used.set(id, 'settings.html');
+}
 
 const missing = [...used].filter(([id]) => !declared.has(id) && !RUNTIME_IDS.has(id));
 const unused = [...declared].filter((id) => !used.has(id));

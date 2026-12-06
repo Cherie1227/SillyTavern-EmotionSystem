@@ -55,6 +55,25 @@ test('手动重判中一名角色的错分区不能覆盖已有读数，同区�
     assert.deepEqual((await archive.open({ currentUserId: player })).storedInput.sections.state.characters, []);
 });
 
+test('自填判定提示只进入正式调用，清空即恢复默认，档案和正文注入不带自填文字（R-CALL-01）', async () => {
+    const { runtime, ctx, cfg, calls, injections } = setup();
+    const selectedIds = new Set([roster[0]]);
+    const prefix = '项目提示词测试，只用于判定调用。';
+    await runtime.initialize('fromNow', [...selectedIds]);
+    const judge = () => runtime.run({ trigger: 'manual', selectedIds });
+    await judge();
+    cfg.judgePromptPrefix = prefix;
+    await judge();
+    cfg.judgePromptPrefix = '';
+    await judge();
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[1][0], { role: 'system', content: prefix });
+    assert.deepEqual(calls[1].slice(1), calls[0]);
+    assert.deepEqual(calls[2], calls[0]);
+    assert.ok(!JSON.stringify(ctx.chatMetadata).includes(prefix));
+    assert.ok(injections.length > 0 && injections.every(xml => !xml.includes(prefix)));
+});
+
 test('手动重判缺目标或指向第三人保留原关系，正确 user 的显式空观察可替换（R-REL-01、R-X-20）', async () => {
     const { runtime, ctx, archive, setPayload } = setup();
     const id = roster[0];

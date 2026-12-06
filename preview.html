@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>情绪系统 v2 · 面板预览</title>
 <link rel="stylesheet" href="style.css">
 <style>
@@ -89,12 +90,13 @@
         <span style="opacity:.6">这是 settings.html + style.css 的真实渲染，只把酒馆的 CSS 变量按默认深色主题补齐</span>
         <button id="toggle-theme">切浅色</button>
     </div>
-    <p class="note">打开面板可预览角色、判定结果和设置三个页签。聊天和模型操作在酒馆中使用。</p>
+    <p class="note">打开面板可预览角色、判定结果和设置三个页签。预览中的提示词设置仅在本页生效。</p>
     <div id="extensions_settings2"></div>
     <div id="extensionsMenu"></div>
 </div>
 <script type="module">
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
+import { bindJudgePrompt } from './src/panel/judge-prompt.js';
 
 const host = document.getElementById('extensions_settings2');
 try {
@@ -104,6 +106,8 @@ try {
     content.innerHTML = await response.text();
     mountPanelSurface(content, host);
     bindPanelViews(content);
+    const settings = {};
+    bindJudgePrompt(content, { getConfig: () => settings, patchConfig: patch => Object.assign(settings, patch) });
 } catch (error) {
     host.textContent = '请从本地 HTTP 服务打开预览。' + error.message;
 }

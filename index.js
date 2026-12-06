@@ -25,6 +25,7 @@ import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
 import { bindInjectionSettings } from './src/panel/injection-settings.js';
+import { bindJudgePrompt } from './src/panel/judge-prompt.js';
 import { bindDiagnosticCopy, chatDiagnostics } from './src/panel/diagnostics.js';
 import { createChatArchive } from './src/platform/chat-archive.js';
 import { makeGuard } from './src/platform/context.js';
@@ -399,6 +400,7 @@ async function mount() {
         getContext,
         saveRules: rules => persist({ preprocessRules: rules }),
     });
+    bindJudgePrompt(wrapper, { getConfig: () => cfg, patchConfig: persist });
     const personas = import('../../../../scripts/personas.js').catch(() => null);
     const getCurrentUserId = async () => {
         const persona = await personas;

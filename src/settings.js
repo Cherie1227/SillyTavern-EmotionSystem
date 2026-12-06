@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
     // ——— 判定调度 ———
     judgeEnabled: true,
+    judgePromptPrefix: '',
     maxCharactersPerCall: p('P-JUDGE-02'),
     contextWindow: p('P-INP-01'), // 面板 4–40
     triggerOnRegenerate: false,

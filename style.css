@@ -503,6 +503,33 @@
     overflow: auto;
 }
 
+#emov2_judge_prompt .emov2-prompt-field {
+    display: block;
+    margin-block: 0.65rem 0.3rem;
+}
+
+#emov2_judge_prompt textarea {
+    box-sizing: border-box;
+    width: 100%;
+    resize: vertical;
+}
+
+#emov2_judge_prompt > details {
+    margin-block: 0.5rem;
+}
+
+#emov2_judge_prompt .emov2-actions {
+    flex-flow: row wrap;
+    align-items: center;
+}
+
+@media (max-width: 600px) {
+    #emov2_judge_prompt .menu_button {
+        min-height: 2.5rem;
+        min-width: 3.5rem;
+    }
+}
+
 .emov2-role-entry {
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--SmartThemeBorderColor);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildJudgeRequest } from '../src/judge/request.js';
+import { buildJudgeRequest, defaultJudgeSystemMessages } from '../src/judge/request.js';
 import { runJudgement } from '../src/judge/run.js';
 
 const fixture = () => ({
@@ -52,6 +52,20 @@ test('T-CALL-01/02 固定前三段，角色材料和语境不能提供证据标�
     });
     assert.deepEqual(section(single, 5), { current: first.current });
     assert.equal(single.some(message => /external|history-source/.test(message.content)), false);
+});
+
+test('判定输入提示词留空维持默认请求，填写时前置独立系统消息（R-CALL-01）', () => {
+    const frame = fixture();
+    const prefix = ' 使用项目术语。\n保持原有输出格式。 ';
+    for (const stage of ['scout', 'detail']) {
+        const standard = buildJudgeRequest(frame, { stage });
+        assert.deepEqual(defaultJudgeSystemMessages(), standard.slice(0, 3));
+        assert.deepEqual(buildJudgeRequest(frame, { stage, promptPrefix: '' }), standard);
+        assert.deepEqual(buildJudgeRequest(frame, { stage, promptPrefix: '  \n\t' }), standard);
+        const customized = buildJudgeRequest(frame, { stage, promptPrefix: prefix });
+        assert.deepEqual(customized[0], { role: 'system', content: prefix });
+        assert.deepEqual(customized.slice(1), standard);
+    }
 });
 
 test('只向模型提供获准角色已登记的账本键，并且不泄露账本值（R-X-12）', () => {

@@ -99,6 +99,7 @@ export async function runJudgement(frame, {
     decode = parseJudgeResponse,
     mode = p('P-CALL-02'),
     trigger = 'automatic',
+    promptPrefix = '',
     maxTokens = p('P-CALL-01'),
     timeoutMs = p('P-CALL-04'),
     signal,
@@ -128,7 +129,7 @@ export async function runJudgement(frame, {
     if (typeof call !== 'function') throw new TypeError('缺少判定 API');
 
     async function send(stage, focus) {
-        const messages = buildJudgeRequest(snapshot, { stage, focus });
+        const messages = buildJudgeRequest(snapshot, { stage, focus, promptPrefix });
         const options = Object.freeze({ stage, signal, timeoutMs, maxTokens: stage === 'scout' ? SCOUT_MAX_TOKENS : maxTokens });
         while (true) {
             const before = availability();

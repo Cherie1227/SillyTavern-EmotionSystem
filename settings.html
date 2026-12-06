@@ -161,6 +161,21 @@
                 <input type="number" id="emov2_context_window" class="text_pole" min="4" max="40" step="1">
             </div>
 
+            <details id="emov2_judge_prompt">
+                <summary>输入提示词管理</summary>
+                <label class="emov2-prompt-field" for="emov2_judge_prompt_prefix">破限提示词（选填）</label>
+                <textarea id="emov2_judge_prompt_prefix" class="text_pole" rows="3" aria-describedby="emov2_judge_prompt_hint"></textarea>
+                <p id="emov2_judge_prompt_hint" class="emov2-hint">填写后作为正式判定的第一条系统消息。留空时直接使用下方内置提示。</p>
+                <div class="emov2-actions">
+                    <button type="button" class="menu_button" data-prompt="save">保存</button>
+                    <button type="button" class="menu_button" data-prompt="clear">清空</button>
+                    <span data-prompt="status" class="emov2-hint" role="status"></span>
+                </div>
+                <details><summary>系统指令</summary><pre data-prompt="default" class="emov2-readable-preview"></pre></details>
+                <details><summary>输出格式</summary><pre data-prompt="default" class="emov2-readable-preview"></pre></details>
+                <details><summary>判定规则</summary><pre data-prompt="default" class="emov2-readable-preview"></pre></details>
+            </details>
+
             <details>
                 <summary>正文预处理与试读</summary>
                 <p class="emov2-hint">折叠块内容按普通正文处理。需要排除时，按标签名添加排除规则并填写 <code>details</code>。</p>
