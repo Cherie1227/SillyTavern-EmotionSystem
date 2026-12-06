@@ -386,7 +386,6 @@ async function mount() {
     const wrapper = document.createElement('div');
     wrapper.id = 'emov2_panel';
     wrapper.innerHTML = html;
-    mountPanelSurface(wrapper, host);
     const views = bindPanelViews(wrapper);
 
     cfg = readSettings(extension_settings);
@@ -436,9 +435,39 @@ async function mount() {
             liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
                 getRoles: () => participantRows(listJudgementParticipants()),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
-                ...options });
+                ...options,
+                onView(view, vitals) { options.onView?.(view, vitals); void dashboard?.refresh(); },
+                onResult(result, turn, payload, trigger) { options.onResult?.(result, turn, payload, trigger); void dashboard?.refresh(); } });
             return liveRuntime;
         },
+    });
+    const dashboard = mountPanelSurface(wrapper, host, {
+        moduleDir: MODULE_DIR,
+        async getSnapshot() {
+            const context = getContext();
+            const currentUserId = await getCurrentUserId();
+            const view = context.chatId ? await archive.open({ currentUserId }) : null;
+            const input = view?.activeHeadInput ?? view?.storedInput;
+            const characters = Object.fromEntries(Object.entries(view?.state?.characters ?? {}).map(([id, character]) => [id, {
+                name: character.name, relationshipState: character.relationshipState,
+                relationship: character.relationship, authorRelationship: character.authorRelationship,
+            }]));
+            return {
+                version: '0.8.0',
+                roles: listJudgementParticipants().filter(person => ['char', 'npc'].includes(person.kind))
+                    .map(person => ({ id: person.key, name: person.name, kind: person.kind })),
+                currentUserId, currentUserName: context.name1,
+                state: { characters },
+                frame: input?.frame && { currentUserId: input.frame.currentUserId,
+                    currentUserName: input.frame.currentUserName, ledgerEntries: input.frame.ledgerEntries },
+                sections: input?.sections?.relationship && { relationship: input.sections.relationship },
+                relationshipStatuses: input?.relationshipStatuses,
+                calculation: { characters: Object.entries(characters).map(([characterId, character]) => ({ characterId, relationship: character.relationship })) },
+                busy: Boolean(liveRuntime?.pending()),
+            };
+        },
+        onJudge: characterId => judgementPanel.runLatest(characterId),
+        onCancel: () => liveRuntime?.cancel(),
     });
     const rolePanel = bindWorldbookRolePanel(wrapper, {
         importer: createWorldbookRoleImporter({

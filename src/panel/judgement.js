@@ -173,7 +173,7 @@ export function bindJudgementPanel(root, {
         },
     });
 
-    async function runManual() {
+    async function runManual({ characterId } = {}) {
         if (manualRequest) return;
         if (selection === null) refreshRoles();
         const request = {};
@@ -183,8 +183,8 @@ export function bindJudgementPanel(root, {
         cancel.disabled = false;
         status.textContent = '正在判定最新一楼…';
         try {
-            const result = await runtime.run({ trigger: 'manual', selectedIds: new Set(selection ?? []), moduleSwitches: analysisFlags,
-                includeAuthorMarkup: readAuthor?.checked === true });
+            const result = await runtime.run({ trigger: 'manual', selectedIds: characterId ? new Set([characterId]) : new Set(selection ?? []), moduleSwitches: analysisFlags,
+                includeAuthorMarkup: characterId ? true : readAuthor?.checked === true });
             if (manualRequest !== request) return;
             if (result.status === 'accepted') status.textContent = '已保存到本聊天。';
             else if (result.status === 'skipped') status.textContent = SKIP_REASON[result.reason] ?? '当前楼层无法判定。';
@@ -195,11 +195,13 @@ export function bindJudgementPanel(root, {
             }
             else if (result.reason === 'config') status.textContent = '正式判定需要配置独立 API。';
             else status.textContent = '请查看判定结果。';
+            return { ...result, message: status.textContent };
         } catch (error) {
             if (manualRequest === request) {
                 status.textContent = `判定未保存 · ${error.message}`;
                 resultPage.showAttempt(status.textContent);
             }
+            return { status: 'failed', message: status.textContent };
         } finally {
             if (manualRequest === request) {
                 manualRequest = null;
@@ -234,6 +236,7 @@ export function bindJudgementPanel(root, {
     return {
         refreshRoles,
         runtime,
+        runLatest: characterId => runManual({ characterId }),
         invalidate() { runtime.cancel(); clearResult(); refreshRoles(); },
         resetChat() {
             runtime.cancel();

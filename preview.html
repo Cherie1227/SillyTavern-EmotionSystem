@@ -104,7 +104,11 @@ try {
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const content = document.createElement('div');
     content.innerHTML = await response.text();
-    mountPanelSurface(content, host);
+    mountPanelSurface(content, host, {
+        moduleDir: new URL('.', import.meta.url),
+        getSnapshot: async () => ({ roles: [] }),
+        onJudge: async () => ({ message: '预览模式未执行判定。' }),
+    });
     bindPanelViews(content);
     const settings = {};
     bindJudgePrompt(content, { getConfig: () => settings, patchConfig: patch => Object.assign(settings, patch) });

@@ -1,4 +1,7 @@
-const PANEL_TITLE = '情绪系统面板';
+import { mountDashboard } from './dashboard.js';
+
+const PANEL_TITLE = '心迹 · 情绪看板';
+const SETTINGS_TITLE = '情绪系统 · 插件设置';
 
 function createButton(doc, text, className) {
     const button = doc.createElement('button');
@@ -8,7 +11,7 @@ function createButton(doc, text, className) {
     return button;
 }
 
-export function mountPanelSurface(content, settingsHost) {
+export function mountPanelSurface(content, settingsHost, { moduleDir, getSnapshot, onJudge, onCancel } = {}) {
     const doc = content.ownerDocument;
     const label = doc.createElement('label');
     label.className = 'checkbox_label';
@@ -21,61 +24,61 @@ export function mountPanelSurface(content, settingsHost) {
     settingsHost.appendChild(label);
 
     const dialog = doc.createElement('dialog');
-    if (!doc.body || typeof dialog.showModal !== 'function') return;
+    if (!doc.body || typeof dialog.showModal !== 'function') return {};
 
-    dialog.className = 'emov2-dialog';
-    dialog.setAttribute('aria-label', PANEL_TITLE);
-
+    dialog.className = 'emov2-dialog emov2-settings-dialog';
+    dialog.setAttribute('aria-label', SETTINGS_TITLE);
     const header = doc.createElement('header');
     header.className = 'emov2-dialog-header';
     const title = doc.createElement('h2');
-    title.textContent = PANEL_TITLE;
+    title.textContent = SETTINGS_TITLE;
     const close = createButton(doc, '关闭', 'menu_button emov2-dialog-close');
     close.autofocus = true;
     header.append(title, close);
-
     const body = doc.createElement('div');
     body.className = 'emov2-dialog-body';
     body.appendChild(content);
     dialog.append(header, body);
     doc.body.appendChild(dialog);
 
-    let focusReturn;
-    function open(opener) {
-        if (dialog.open) return;
-        focusReturn = opener;
-        dialog.showModal();
-    }
+    const dashboard = mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel,
+        onOpenSettings(view) {
+            const select = { roles: '#emov2_tab_roles', result: '#emov2_tab_result', settings: '#emov2_tab_settings' }[view] ?? '#emov2_tab_settings';
+            content.querySelector(select)?.click();
+            if (!dialog.open) dialog.showModal();
+        } });
+    const openButton = createButton(doc, '打开心迹看板', 'menu_button emov2-open-dashboard');
+    openButton.setAttribute('aria-haspopup', 'dialog');
+    settingsHost.appendChild(openButton);
     close.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => {
-        if (focusReturn?.isConnected) focusReturn.focus();
-    });
+    dialog.addEventListener('close', () => dashboard.focus());
 
     function installWandEntry() {
         const menu = doc.getElementById('extensionsMenu');
         if (!menu) return false;
         if (menu.querySelector('.emov2-wand-entry')) return true;
-
         const entry = doc.createElement('div');
         entry.className = 'extension_container emov2-wand-entry';
         const button = createButton(doc, PANEL_TITLE, 'list-group-item emov2-wand-button');
         button.setAttribute('aria-haspopup', 'dialog');
-        button.addEventListener('click', () => {
+        const open = () => {
             const wand = doc.getElementById('extensionsMenuButton');
             if (wand && wand.tabIndex < 0 && !wand.hasAttribute('tabindex')) wand.tabIndex = -1;
-            open(wand ?? button);
-        });
+            dashboard.open(wand ?? button);
+        };
+        button.addEventListener('click', open);
         entry.appendChild(button);
         menu.appendChild(entry);
         return true;
     }
-
+    openButton.addEventListener('click', () => dashboard.open(openButton));
     if (!installWandEntry() && typeof MutationObserver === 'function') {
         const observer = new MutationObserver(() => {
             if (installWandEntry()) observer.disconnect();
         });
         observer.observe(doc.body, { childList: true });
     }
+    return { refresh: dashboard.refresh };
 }
 
 export function bindPanelViews(content) {

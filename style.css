@@ -1,3 +1,27 @@
+/* The default surface is the immersive dashboard; legacy controls live in settings. */
+.emov2-dashboard-dialog {
+    box-sizing: border-box;
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-width: 100vw;
+    max-height: 100vh;
+    max-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    background: #050506;
+}
+.emov2-dashboard-dialog[open] { display: block; }
+.emov2-dashboard-dialog::backdrop { background: #050506; }
+.emov2-dashboard-frame { display: block; width: 100%; height: 100%; border: 0; }
+.emov2-dashboard-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 24px; color: #eee; background: #050506; }
+.emov2-dashboard-loading[hidden] { display: none; }
+.emov2-open-dashboard { margin: 8px 0; }
+
 /*
  * 情绪系统 v2 — 面板样式
  * 只用酒馆已有的 CSS 变量，跟随主题；不写死颜色，避免浅色主题下不可读。
