@@ -35,13 +35,13 @@ function displayedMetrics(node) {
             [label.textContent, { value: value.textContent, source: source?.textContent }])));
 }
 
-test('可读人格维度名称覆盖全部现行判定码位', () => {
+test('可读人格维度名称覆盖全部现行判定码位（R-PER-01）', () => {
     assert.deepEqual(Object.keys(PERSONALITY_LABELS).sort(), Object.keys(p('P-PER-01')).sort());
     assert.equal(PERSONALITY_LABELS['17'], '条理');
     assert.equal(PERSONALITY_LABELS['30'], undefined);
 });
 
-test('五区结果按角色展示，试算数值和已校验的判定观察分开', () => {
+test('五区结果按角色展示，试算数值和已校验的判定观察分开（R-X-20）', () => {
     const container = testContainer();
     const roles = [{ characterId: 'actor', name: '角色甲', modules: ['emotion', 'desire', 'state', 'relationship', 'personality'] }];
     const targetId = 'persona:target.png';
@@ -81,9 +81,9 @@ test('五区结果按角色展示，试算数值和已校验的判定观察分�
     assert.deepEqual(metrics.愉悦度, { value: '40', source: undefined });
     assert.deepEqual(metrics.唤醒度, { value: '0', source: undefined });
     assert.deepEqual(metrics.运动强度, { value: '0', source: undefined });
-    assert.deepEqual(metrics.静息心率, { value: '72 次/分', source: undefined });
+    assert.deepEqual(metrics.心率, { value: '72 次/分', source: undefined });
     assert.deepEqual(metrics.剩余精力, { value: '100', source: undefined });
-    assert.equal(metrics.呼吸.value, '待校准');
+    assert.equal(metrics.呼吸.value, '17 次/分');
     const summary = textOf(card);
     assert.match(summary, /给予 · 对象 用户乙 · 已行动/u);
     assert.match(summary, /对用户乙：依恋上升倾向 · 观察强度 35/u);
@@ -93,7 +93,7 @@ test('五区结果按角色展示，试算数值和已校验的判定观察分�
     assert.ok(!descendants(card).some(node => node.tagName === 'img'));
 });
 
-test('请求范围和校验失败控制展示，显式观察为零依然显示', () => {
+test('请求范围和校验失败控制展示，显式观察为零依然显示（R-CALL-06）', () => {
     const container = testContainer();
     renderJudgementCards(container, {
         participants: [{ characterId: 'actor', name: '角色乙', modules: ['emotion', 'state', 'personality'] }],
@@ -119,7 +119,7 @@ test('请求范围和校验失败控制展示，显式观察为零依然显示',
     assert.equal(container.children.length, 0);
 });
 
-test('疲劳经过试算后的剩余精力和缺项默认数值直接显示', () => {
+test('疲劳经过试算后的剩余精力和缺项默认数值直接显示（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const container = testContainer();
     const observation = { characterId: 'actor', fatigueDelta: { amount: 28, cause: '一直站着', quote: '站得腿酸。' } };
     assert.equal(RESTING_HEART_RATE, 72);
@@ -139,7 +139,7 @@ test('疲劳经过试算后的剩余精力和缺项默认数值直接显示', ()
     assert.deepEqual(metrics.指尖温度, { value: '待接入', source: undefined });
 });
 
-test('新 PAD 和运动经解码试算后保留非档位中点和零值，原文可以按轴核对', () => {
+test('新 PAD 和运动经解码试算后保留非档位中点和零值，原文可以按轴核对（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const container = testContainer();
     const participants = [{ characterId: 'actor', name: '角色甲', modules: ['state'] }];
     const quotes = {
@@ -176,7 +176,21 @@ test('新 PAD 和运动经解码试算后保留非档位中点和零值，原文
     assert.doesNotMatch(text, /待试算|undefined/u);
 });
 
-test('旧 PAD 档名和共用引句可照常显示，缺失轴无伪造标签或证据', () => {
+test('无本轮观察的角色继续显示已结算的六项状态和剩余精力；心率因子可核对（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
+    const container = testContainer();
+    const before = { pad: { p: -23, a: 18, d: 3 }, motion: 90, load: { stress: 24, fatigue: 37 } };
+    const realtime = reduceRealtimeTurn(before, { deltaMinutes: 0 });
+    renderJudgementCards(container, { participants: [{ characterId: 'actor', name: '角色甲', modules: ['state'] }],
+        observations: {}, calculation: { baseline: 'committed', characters: [{ characterId: 'actor', realtime }] } });
+    const metrics = displayedMetrics(container);
+    for (const [label, value] of Object.entries({ 愉悦度: '-23', 唤醒度: '18', 掌控感: '3', 运动强度: '90',
+        压力: '24', 疲劳: '37', 剩余精力: '63', 静息基线: '72', 唤醒影响: '+7.2', 运动影响: '+70', 压力影响: '+3.6' })) {
+        assert.equal(metrics[label].value, value);
+    }
+    assert.doesNotMatch(textOf(container), /查看原文依据|压力变化观察|愉悦度 ·/u);
+});
+
+test('旧 PAD 档名和共用引句可照常显示，缺失轴无伪造标签或证据（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const container = testContainer();
     const quote = '她惬意地靠在窗边。';
     const row = { characterId: 'actor', pad: { p: '偏高', a: '中等', quote } };

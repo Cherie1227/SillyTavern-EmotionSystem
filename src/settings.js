@@ -8,6 +8,9 @@
 
 import { p } from './domain/params/index.js';
 import { normalizePreprocessRules } from './input/filter.js';
+import { buildGuides, defaultGuideText } from './domain/injection/guides.js';
+import { validateAuthorEntries } from './domain/author-relationship.js';
+import { EMOTION_ROOT_IDS } from './domain/emotion/index.js';
 
 export const MODULE_KEY = 'emotion_system_v2';
 export const SCHEMA_VERSION = 10;
@@ -40,7 +43,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     injectRelationship: true,     // P-INJ-22
     injectPersonality: true,      // P-INJ-23
     injectBodyState: true,        // P-INJ-26
-    emotionTopN: 4,               // P-INJ-02
+    injectionRoleLimit: p('P-INJ-01'),
+    readingGuide: {},
+    emotionTopN: p('P-INJ-02'),
     desireTopN: 2,                // P-INJ-04
 
     // ——— 按角色覆盖（全局配置，不进存档、不参与重放哈希）———
@@ -50,6 +55,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
     // ——— 作者玩法 ———
     authorGameInject: false,      // P-INJ-17（ledger.inject），默认关闭
+    authorLedgerEnabled: false,
+    authorLedgerEntries: [],
+    authorHintsByCard: {},
 
     // ——— 首次启用只问一次，写进存档后不可改 ———
     initMode: null,               // 'fromNow' | 'backfill'
@@ -87,7 +95,13 @@ export function withDefaults(raw) {
     base.maxCharactersPerCall = clampInt(base.maxCharactersPerCall, 1, 5, DEFAULT_SETTINGS.maxCharactersPerCall);
     base.contextWindow = clampInt(base.contextWindow, 4, 40, DEFAULT_SETTINGS.contextWindow);
     base.injectionDepth = clampInt(base.injectionDepth, 0, 12, DEFAULT_SETTINGS.injectionDepth);
-    base.emotionTopN = clampInt(base.emotionTopN, 1, 3, 4);
+    if (!Number.isSafeInteger(base.injectionRoleLimit) || base.injectionRoleLimit < 1) base.injectionRoleLimit = p('P-INJ-01');
+    if (raw.authorLedgerEnabled === undefined && raw.authorGameInject === true) base.authorLedgerEnabled = true;
+    if (Array.isArray(base.settingProfiles)) {
+        base.settingProfiles = base.settingProfiles.map(profile => profile?.authorGameInject === true && profile.authorLedgerEnabled === undefined
+            ? { ...profile, authorLedgerEnabled: true } : profile);
+    }
+    base.emotionTopN = clampInt(base.emotionTopN, 1, EMOTION_ROOT_IDS.length, p('P-INJ-02'));
     base.desireTopN = clampInt(base.desireTopN, 1, 3, 2);
     base.temperature = clampNum(base.temperature, 0, 2, 0.3);
     base.maxTokens = clampInt(base.maxTokens, 64, 32768, DEFAULT_SETTINGS.maxTokens);
@@ -115,13 +129,48 @@ export function readSettings(extensionSettings) {
 
 /** 写回。调用方负责随后 saveSettingsDebounced() */
 export function writeSettings(extensionSettings, patch) {
-    if (!extensionSettings[MODULE_KEY]) extensionSettings[MODULE_KEY] = {};
-    const current = extensionSettings[MODULE_KEY];
-    for (const [key, value] of Object.entries(patch)) {
-        if (key in DEFAULT_SETTINGS) current[key] = value;
-    }
-    Object.assign(current, withDefaults({ ...DEFAULT_SETTINGS, ...current }));
-    return current;
+    const current = extensionSettings[MODULE_KEY] ?? {};
+    const next = withDefaults({ ...withDefaults(current), ...patch });
+    if (next.authorGameInject && !next.authorLedgerEnabled) throw new RangeError('开启作者玩法注入前须启用记账');
+    if (Object.hasOwn(patch, 'authorLedgerEntries')) validateAuthorEntries(next.authorLedgerEntries);
+    if (Object.hasOwn(patch, 'readingGuide')) buildGuides(next, true);
+    extensionSettings[MODULE_KEY] = Object.assign(current, next);
+    return extensionSettings[MODULE_KEY];
+}
+
+export function authorEntriesForTurn(config, characterIds, currentUserId) {
+    if (config?.authorLedgerEnabled !== true || !Array.isArray(config.authorLedgerEntries) || !currentUserId) return [];
+    const ids = new Set(characterIds);
+    return config.authorLedgerEntries.filter(row => ids.has(row.characterId) && row.characterId !== currentUserId
+        && row.targetId === currentUserId && row.enabled !== false).map(row => {
+            const result = Object.fromEntries(['key', 'characterId', 'targetId', 'kind', 'mapsTo', 'inverted', 'frozenAt', 'stageFloorAfter']
+                .filter(key => ['string', 'number', 'boolean'].includes(typeof row[key])).map(key => [key, row[key]]));
+            result.stages = (row.stages ?? []).map(stage => Object.fromEntries(['name', 'from', 'to', 'behavior']
+                .filter(key => typeof stage[key] === 'string' || Number.isFinite(stage[key])).map(key => [key, stage[key]])));
+            if (row.range) result.range = row.range.slice(0, 2).map(Number);
+            if (row.stepRule) result.stepRule = { min: row.stepRule.min, max: row.stepRule.max };
+            if (row.stageMap) result.stageMap = Object.fromEntries(result.stages.filter(s =>
+                Object.hasOwn(row.stageMap, s.name)).map(s => [s.name, row.stageMap[s.name]]));
+            return result;
+        });
+}
+
+// Explicit allowlist: API credentials, model profiles, connection endpoints and unrelated host settings never leave settings.
+export function turnSettingsSnapshot(config, roles = []) {
+    const keys = ['enabled', 'injectEnabled', 'injectionDepth', 'injectionRoleLimit', 'emotionTopN', 'desireTopN',
+        'injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject',
+        'authorLedgerEnabled'];
+    const resolved = withDefaults(config);
+    const snapshot = Object.fromEntries(keys.map(key => [key, resolved[key]]));
+    snapshot.readingGuide = Object.fromEntries(Object.keys(defaultGuideText()).filter(key =>
+        typeof resolved.readingGuide?.[key] === 'string').map(key => [key, resolved.readingGuide[key]]));
+    snapshot.characterModuleOverrides = Object.fromEntries(Object.entries(resolved.characterModuleOverrides ?? {}).map(([id, flags]) =>
+        [id, Object.fromEntries(['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject']
+            .filter(key => typeof flags?.[key] === 'boolean').map(key => [key, flags[key]]))]));
+    const hints = Object.fromEntries(roles.filter(role => role.role === 'char')
+        .map(({ characterId }) => [characterId, resolved.authorHintsByCard?.[characterId]]).filter(([, hint]) => typeof hint === 'string' && hint));
+    if (Object.keys(hints).length) snapshot.authorHintsByCard = hints;
+    return snapshot;
 }
 
 /** API 配置是否填齐（面板要能一眼看出配没配好） */

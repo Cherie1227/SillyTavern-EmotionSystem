@@ -80,6 +80,20 @@ function normalizeMessage(message) {
     };
 }
 
+// The host adapter reuses frozen descriptors for unchanged messages. Avoid rehashing
+// historical long replies on every append; mutable callers still get full validation.
+const normalizedMessages = new WeakMap();
+function normalizedIdentity(message) {
+    if (!Object.isFrozen(message)) return normalizeMessage(message);
+    if (!normalizedMessages.has(message)) {
+        const normalized = normalizeMessage(message);
+        Object.freeze(normalized.anchor);
+        Object.freeze(normalized.variant);
+        normalizedMessages.set(message, Object.freeze(normalized));
+    }
+    return normalizedMessages.get(message);
+}
+
 /**
  * Match within one chat using host IDs or extension IDs persisted on messages.
  * Fallback anchors may identify a renamed floor, but can only resolve a unique match.
@@ -87,7 +101,7 @@ function normalizeMessage(message) {
  */
 export function reconcileMessageIdentities(previous, messages) {
     const prior = [...(previous?.entries ?? []).filter(entry => entry.messageId), ...(previous?.unresolved ?? [])];
-    const current = messages.map(normalizeMessage);
+    const current = messages.map(normalizedIdentity);
     const priorById = new Map(prior.map(entry => [entry.messageId, entry]));
     if (priorById.size !== prior.length) throw new TypeError('Duplicate stored message identity');
 

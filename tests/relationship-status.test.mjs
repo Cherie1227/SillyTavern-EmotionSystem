@@ -13,7 +13,7 @@ const frame = (text, materials = []) => ({
 });
 const valueOf = result => result?.states.map(({ identity, label }) => [identity, label]);
 
-test('current status is attributable and retains the original line; card status survives an argument', () => {
+test('current status is attributable and retains the original line; card status survives an argument（R-REL-01）', () => {
     const material = '与{{user}}的关系：恋人。';
     const result = readRelationshipStatus(frame('许秋和林澄吵了一架。', [material]), actor);
     assert.deepEqual(valueOf(result), [['恋人', '交往已确立']]);
@@ -24,7 +24,7 @@ test('current status is attributable and retains the original line; card status 
     assert.match(result.states[0].evidenceId, /^[\da-f]{64}$/u);
 });
 
-test('explicitly established relationship and breakup update only their own line, in story order', () => {
+test('explicitly established relationship and breakup update only their own line, in story order（R-REL-01）', () => {
     const material = '许秋和林澄是同事。';
     const prompt = frame('林澄和许秋正式成为恋人。许秋和林澄正式分手了。', [material]);
     const result = readRelationshipStatus(prompt, actor);
@@ -35,7 +35,7 @@ test('explicitly established relationship and breakup update only their own line
     assert.deepEqual(valueOf(next), [['恋人', '交往已确立']]);
 });
 
-test('truce differs from reconciliation and one-sided hostility differs from mutual enmity', () => {
+test('truce differs from reconciliation and one-sided hostility differs from mutual enmity（R-REL-01）', () => {
     const material = ['许秋和林澄是仇敌。'];
     const truce = readRelationshipStatus(frame('许秋与林澄签订了停战协议。许秋单方面仇视林澄。', material), actor);
     assert.deepEqual(valueOf(truce), [['仇敌', '已停战'], ['角色单方敌视', '敌视']]);
@@ -44,7 +44,7 @@ test('truce differs from reconciliation and one-sided hostility differs from mut
     assert.equal(readRelationshipStatus(frame('林澄单方面仇视许秋。罗宁与林澄是仇敌。'), actor), null);
 });
 
-test('speculation, negative phrasing, other people, and quoted status examples do not create identities', () => {
+test('speculation, negative phrasing, other people, and quoted status examples do not create identities（R-REL-01）', () => {
     const lines = [
         '许秋和罗宁是恋人。',
         '林澄想和许秋成为恋人。',
@@ -66,7 +66,7 @@ test('speculation, negative phrasing, other people, and quoted status examples d
     assert.equal(readRelationshipStatus(duplicate, actor), null);
 });
 
-test('the frozen player and participant names must be unambiguous and novel status needs relationship permission', () => {
+test('the frozen player and participant names must be unambiguous and novel status needs relationship permission（R-REL-01）', () => {
     const input = frame('许秋和林澄是恋人。');
     assert.equal(readRelationshipStatus({ ...input,
         knownTargets: [...input.knownTargets, { characterId: 'same-name', name: '林澄' }],
@@ -75,7 +75,7 @@ test('the frozen player and participant names must be unambiguous and novel stat
     assert.equal(readRelationshipStatus(input, actor), null);
 });
 
-test('same-pair identities can coexist without ambiguous claims resetting them', () => {
+test('same-pair identities can coexist without ambiguous claims resetting them（R-REL-01）', () => {
     const live = '许秋与林澄既是同事，也是恋人。';
     assert.deepEqual(valueOf(readRelationshipStatus(frame(live), actor)), [['同事', '同事'], ['恋人', '交往已确立']]);
     const ambiguous = '许秋与林澄是前任。许秋与林澄是恋人。';
@@ -86,7 +86,7 @@ test('same-pair identities can coexist without ambiguous claims resetting them',
     assert.deepEqual(valueOf(stable), [['密友', '密友']]);
 });
 
-test('marital evidence changes marriage status, and low familiarity is not inferred from missing data', () => {
+test('marital evidence changes marriage status, and low familiarity is not inferred from missing data（R-REL-01）', () => {
     const married = ['与{{user}}的关系：配偶。'];
     const separation = '许秋与林澄开始分居了。';
     const divorce = '许秋与林澄已经离婚了。';

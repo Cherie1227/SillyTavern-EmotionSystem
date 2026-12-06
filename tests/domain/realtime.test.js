@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 import { p } from '../../src/domain/params/index.js';
 import { deriveRealtimeReadings, reduceRealtimeTurn } from '../../src/domain/realtime/index.js';
 import { isMotionReading, isPadReading, motionReadingLabel, padReadingLabel } from '../../src/domain/realtime/scales.js';
@@ -8,7 +9,7 @@ import { parseJudgeResponse } from '../../src/judge/response.js';
 const neutral = { pad: { p: 0, a: 0, d: 0 }, motion: 0, load: { stress: 0, fatigue: 0 } };
 const loadObservation = (amount, cause = '剧情中明确的负荷变化') => ({ amount, cause });
 
-test('T-VITAL-09｜旧判定的 PAD 五档与运动七档使用原锚点，旧文字保持可读', () => {
+test('T-VITAL-09｜旧判定的 PAD 五档与运动七档使用原锚点，旧文字保持可读（实时状态专规 §5.2、九档修订的旧档兼容）', () => {
     for (const [label, anchor] of [['很高', 80], ['偏高', 40], ['中等', 0], ['偏低', -40], ['很低', -80]]) {
         const result = reduceRealtimeTurn(null, { observation: { pad: { p: label, a: label, d: label } } });
         assert.deepEqual(result.pad, { p: anchor, a: anchor, d: anchor });
@@ -22,7 +23,7 @@ test('T-VITAL-09｜旧判定的 PAD 五档与运动七档使用原锚点，旧�
     }
 });
 
-test('PAD 和运动接受区间内每个整数，未经观测的轴独立保留', () => {
+test('PAD 和运动接受区间内每个整数，未经观测的轴独立保留（实时状态九档修订、§5.3 各轴独立覆盖与衰减）', () => {
     for (let value = -100; value <= 100; value++) {
         const prior = { ...neutral, pad: { p: 10.75, a: -21.25, d: 5.5 }, motion: 26 };
         const current = { pad: { p: value }, ...(value >= 0 && { motion: value }) };
@@ -39,7 +40,7 @@ test('PAD 和运动接受区间内每个整数，未经观测的轴独立保留'
     }
 });
 
-test('九档边界含两端；PAD 的方向按轴解释，运动按身体活动量解释', () => {
+test('九档边界含两端；PAD 的方向按轴解释，运动按身体活动量解释（实时状态九档修订，PAD 与运动分档边界）', () => {
     const axes = [['p', '不悦', '愉悦'], ['a', '低唤醒', '高唤醒'], ['d', '掌控感低', '掌控感高']];
     for (const [axis, negative, positive] of axes) {
         for (const value of [-4, 0, 4]) assert.equal(padReadingLabel(axis, value), '接近中性');
@@ -61,17 +62,19 @@ test('九档边界含两端；PAD 的方向按轴解释，运动按身体活动�
     }
 });
 
-test('T-VITAL-07/08｜观察维覆盖，缺失维按故事时间衰减一次并保留符号', () => {
+test('T-VITAL-07/08｜观察维覆盖，缺失维按故事时间衰减一次并保留符号（R-SEQ-01、实时状态专规 §5.3）', () => {
     const prior = Object.freeze({ ...neutral, pad: Object.freeze({ p: -40, a: 40, d: -40 }) });
     const result = reduceRealtimeTurn(prior, {
         observation: { pad: { p: '很高', d: '高' } },
         deltaMinutes: 90,
     });
-    assert.deepEqual(result.pad, { p: 80, a: 40 * 2 ** -0.5, d: -40 * 2 ** -0.5 });
+    assert.equal(result.pad.p, 80);
+    assertNear(result.pad.a, 40 * 2 ** -0.5);
+    assertNear(result.pad.d, -40 * 2 ** -0.5);
     assert.deepEqual(prior.pad, { p: -40, a: 40, d: -40 });
 });
 
-test('§4.3｜时间跨段时缺失维归零并保留有证据的档位，运动缺省保持', () => {
+test('§4.3｜时间跨段时缺失维归零并保留有证据的档位，运动缺省保持（R-CLK-10、实时状态专规 §5.3）', () => {
     const prior = { ...neutral, pad: { p: 80, a: -40, d: -80 }, motion: 90 };
     const result = reduceRealtimeTurn(prior, {
         observation: { pad: { a: '偏高' } }, deltaMinutes: p('P-SPAN-01') + 1,
@@ -81,15 +84,18 @@ test('§4.3｜时间跨段时缺失维归零并保留有证据的档位，运动
     assert.equal(reduceRealtimeTurn(result, { observation: { motion: '无' } }).motion, 0);
 });
 
-test('T-VITAL-11｜空观察不会初始化；旧存量只在有效时间下推进', () => {
+test('T-VITAL-11｜空观察不会初始化；旧存量只在有效时间下推进（R-CLK-10、实时状态专规 §5.3）', () => {
     assert.equal(reduceRealtimeTurn(null, { observation: { characterId: 'actor' }, deltaMinutes: 180 }), null);
     assert.equal(reduceRealtimeTurn(null, { observation: { motion: '疾跑', pad: { p: 101 } } }), null);
     const prior = { ...neutral, pad: { p: 40, a: -40, d: 0 } };
     assert.deepEqual(reduceRealtimeTurn(prior, { deltaMinutes: null }), prior);
-    assert.deepEqual(reduceRealtimeTurn(prior, { deltaMinutes: 180 }).pad, { p: 20, a: -20, d: 0 });
+    const aged = reduceRealtimeTurn(prior, { deltaMinutes: 180 }).pad;
+    assertNear(aged.p, 20);
+    assertNear(aged.a, -20);
+    assert.equal(aged.d, 0);
 });
 
-test('T-VITAL-10｜D3 校验逐字证据后才给实时状态，错误引句不会覆盖 PAD', () => {
+test('T-VITAL-10｜D3 校验逐字证据后才给实时状态，错误引句不会覆盖 PAD（R-INJ-09、实时状态专规 §5.4）', () => {
     const prior = { ...neutral, pad: { p: 40, a: 0, d: 0 } };
     const current = [{ messageRef: 'm130', text: '林澄一路奔跑。' }];
     const content = JSON.stringify({ state: { characters: [{
@@ -104,11 +110,12 @@ test('T-VITAL-10｜D3 校验逐字证据后才给实时状态，错误引句不�
     const [observation] = parsed.sections.state.characters;
     assert.equal(observation.pad, undefined);
     const next = reduceRealtimeTurn(prior, { observation, deltaMinutes: 180 });
-    assert.deepEqual(next.pad, { p: 20, a: 0, d: 0 });
+    assertNear(next.pad.p, 20);
+    assert.deepEqual([next.pad.a, next.pad.d], [0, 0]);
     assert.equal(next.motion, 90);
 });
 
-test('压力和疲劳按合法 delta 累积，截断小数和越界输入，互不抄值', () => {
+test('压力和疲劳按合法 delta 累积，截断小数和越界输入，互不抄值（实时状态专规 §3.2、§5.4 负荷增量）', () => {
     const prior = { ...neutral, load: { stress: 28, fatigue: 7 } };
     const next = reduceRealtimeTurn(prior, {
         observation: { stressDelta: loadObservation(4.99), fatigueDelta: loadObservation(-110) },
@@ -122,7 +129,7 @@ test('压力和疲劳按合法 delta 累积，截断小数和越界输入，互�
     }), null);
 });
 
-test('可核实的回落作用于轮前存量，之后才写本轮新负荷', () => {
+test('可核实的回落作用于轮前存量，之后才写本轮新负荷（R-SEQ-01、实时状态专规 §3.2）', () => {
     const prior = { ...neutral, load: { stress: 2, fatigue: 52 } };
     const next = reduceRealtimeTurn(prior, {
         deltaMinutes: 420,
@@ -133,7 +140,7 @@ test('可核实的回落作用于轮前存量，之后才写本轮新负荷', ()
     assert.deepEqual(reduceRealtimeTurn(prior, { deltaMinutes: 420 }).load, prior.load);
 });
 
-test('关闭负荷计算只冻结压力和疲劳，运动与 PAD 继续写入', () => {
+test('关闭负荷计算只冻结压力和疲劳，运动与 PAD 继续写入（实时状态专规 §7.5 负荷开关）', () => {
     const prior = { ...neutral, load: { stress: 28, fatigue: 31 } };
     const next = reduceRealtimeTurn(prior, {
         loadEnabled: false,
@@ -146,7 +153,7 @@ test('关闭负荷计算只冻结压力和疲劳，运动与 PAD 继续写入', 
     }), null);
 });
 
-test('T-VITAL-05｜七个心率驱动因子校准锚点', () => {
+test('T-VITAL-05｜七个心率驱动因子校准锚点（实时状态专规 §4.3、§4.4）', () => {
     const cases = [
         [0, 0, 0, 68, 76],
         [-60, 0, 0, 48, 62],
@@ -164,7 +171,7 @@ test('T-VITAL-05｜七个心率驱动因子校准锚点', () => {
     }
 });
 
-test('运动对推算心率的增量沿七个旧校准点插值；呼吸沿用连续运动值', () => {
+test('运动对推算心率的增量沿七个旧校准点插值；呼吸沿用连续运动值（实时状态专规 §4.3.1、§4.4）', () => {
     const points = [[0, 0], [5, 5], [20, 12.5], [45, 21.5], [70, 40], [90, 70], [100, 95]];
     for (const [motion, delta] of [...points, [7, 6], [29, 15.74], [30, 16.1], [79, 53.5], [80, 55], [99, 92.5]]) {
         const readings = deriveRealtimeReadings({ ...neutral, motion }, {
@@ -172,11 +179,11 @@ test('运动对推算心率的增量沿七个旧校准点插值；呼吸沿用�
         });
         assert.ok(Math.abs(readings.heartRate.breakdown.motion - delta) < 1e-9);
         assert.ok(Math.abs(readings.heartRate.bpm - (72 + 0.35 * delta)) < 1e-9);
-        assert.equal(readings.breath, 17 + 0.16 * motion);
+        assertNear(readings.breath, 17 + 0.16 * motion);
     }
 });
 
-test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离', () => {
+test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离（实时状态专规 §3.4、§4.2）', () => {
     const state = reduceRealtimeTurn(null, {
         observation: { motion: '强烈', stressDelta: loadObservation(20), fatigueDelta: loadObservation(31) },
     });
@@ -184,20 +191,23 @@ test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离'
     const readings = deriveRealtimeReadings(state, {
         previousHeartRate: 82, heartRateAlpha: 0.35, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 },
     });
-    assert.deepEqual(readings.heartRate, {
-        bpm: 82 + (145 - 82) * 0.35, breakdown: { baseline: 72, arousal: 0, motion: 70, load: 3 },
-    });
-    assert.equal(readings.breath, 31.4);
+    assertNear(readings.heartRate.bpm, 82 + (145 - 82) * 0.35);
+    const { baseline, arousal, motion, load } = readings.heartRate.breakdown;
+    assert.equal(baseline, 72);
+    assertNear(arousal, 0);
+    assertNear(motion, 70);
+    assertNear(load, 3);
+    assertNear(readings.breath, 31.4);
     assert.deepEqual(JSON.parse(JSON.stringify(state)), {
         pad: { p: 0, a: 0, d: 0 }, motion: 90, load: { stress: 20, fatigue: 31 },
     });
 });
 
-test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落', () => {
+test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落（实时状态专规 §4.2、明确停止后按公式回落裁定）', () => {
     const running = reduceRealtimeTurn(neutral, { observation: { motion: '强烈' } });
     const options = { heartRateAlpha: 0.45, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 } };
     const steady = deriveRealtimeReadings(reduceRealtimeTurn(running), { ...options, previousHeartRate: 142 });
-    assert.equal(steady.heartRate.bpm, 142);
+    assertNear(steady.heartRate.bpm, 142);
     assert.equal(steady.motion, '高强度活动');
 
     const parsed = parseJudgeResponse(JSON.stringify({
@@ -216,7 +226,7 @@ test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落', () =
         const expected = 72 + (142 - 72) * (1 - options.heartRateAlpha) ** step;
         assert.ok(Math.abs(readings.heartRate.bpm - expected) < 1e-9);
         assert.ok(readings.heartRate.bpm < previousHeartRate);
-        assert.equal(readings.breath, 17);
+        assertNear(readings.breath, 17);
         assert.equal(readings.motion, '静止');
         previousHeartRate = readings.heartRate.bpm;
         state = reduceRealtimeTurn(state);

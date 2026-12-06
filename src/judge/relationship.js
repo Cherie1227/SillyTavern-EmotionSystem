@@ -29,9 +29,10 @@ function namesOf(id, context, token) {
 }
 
 // Always inspect the complete sentence, even if a shorter nomination removed its negation or object.
-function locate(text, quote) {
-    const start = text.indexOf(quote);
-    if (start < 0 || text.indexOf(quote, start + 1) >= 0) return null;
+function locate(text, quote, passageStart) {
+    const start = passageStart ?? text.indexOf(quote);
+    if (start < 0 || text.slice(start, start + quote.length) !== quote ||
+        (passageStart === undefined && text.indexOf(quote, start + 1) >= 0)) return null;
     let left = start;
     while (left > 0 && !endMark.test(text[left - 1])) left--;
     if (text.slice(left, start).trim()) return null;
@@ -48,7 +49,7 @@ function readFact(raw, matter, context) {
     const evidence = exactEvidence(raw, context);
     if (!evidence) return null;
     const message = context.current.get(evidence.messageRef);
-    const located = locate(message.text, evidence.quote);
+    const located = locate(message.text, evidence.quote, evidence.passageStart);
     if (!located) return context.report('ambiguous-relationship-fact');
     const { start, sentence } = located;
     const factKey = sha256(JSON.stringify([evidence.messageRef, message.turnId ?? message.variant?.turnId
@@ -71,7 +72,7 @@ function attitudeReading(clause, actor, user, field) {
         const polarity = i === 0 ? 1 : -1;
         const word = '(?:' + terms + ')';
         const marker = '(?:从此|因此|终于|如今|现在|自此)?';
-        const prefix = '^' + actor + '\\s*' + marker + '(?:心里|心底|打心底里|发自内心地|渐渐地?|明显地?)?';
+        const prefix = '^' + actor + '\\s*' + marker + '(?:心里|心底|打心底里|发自内心地|渐渐地?|明显地?)?(?:感到)?';
         const prior = '(?:很|仍然|一直)?';
         const forms = [
             prefix + '(?:对|向)' + user + '\\s*' + marker + '(' + changeWords + ')?' + prior + word + '(?:了)?$',
@@ -165,8 +166,16 @@ function classify(characterId, targetId, effect, fact, context) {
     }
     if (readings.filter(Boolean).length !== 1) return null;
     const reading = readings[selected];
-    const acts = clauses.filter((_, i) => i !== selected).map(clause => supportingAct(clause, actor, user));
-    if (acts.some(act => !act)) return null;
+    const acts = [];
+    for (const [index, clause] of clauses.entries()) {
+        if (index === selected) continue;
+        const act = supportingAct(clause, actor, user);
+        if (act) acts.push(act);
+        // An additional independent action need not prove the preceding explicit attitude.
+        // Keep the whole quote, but never count that extra clause as corroboration.
+        else if (index <= selected || !/^(?:也|同时|并且|愿意(?:把|将))/u.test(clause)
+            || /装作|演戏|表演|演给|谎|否认|掩饰|伪装|并不|其实不|其实没|不是/u.test(sentence)) return null;
+    }
     const reaction = reading.shift && acts.length > 0;
     const kind = acts.map(act => act.side + ':' + act.kind).sort().join('+');
     return {
@@ -246,6 +255,27 @@ export function readRelationshipEvent(effect, characterId, targetId, context) {
     return { ...primary, ...(reading.shift && { explicitShift: true }), ...readGradeEvidence(effect, characterId, targetId, primary, reading, context) };
 }
 
+/** Recheck the original accepted facts under the same D7 attribution and grading rules. */
+export function readHistoricalRelationshipEvent(effect, characterId, targetId, candidate, context) {
+    const records = effect.evidenceRefs.map(id => candidate.evidenceRefs.find(ref => ref?.evidenceId === id));
+    if (records.some(ref => !ref?.message || ref.message.messageRef !== ref.messageRef
+        || ref.characterId !== characterId || ref.targetId !== targetId)) return null;
+    const current = new Map(records.map(ref => [ref.messageRef, ref.message]));
+    const archived = { ...context, current, relationshipFacts: [] };
+    const [primary, ...others] = records;
+    const quoted = ref => ({ messageRef: ref.messageRef, quote: ref.quote,
+        ...(Number.isInteger(ref.passageStart) && { passageStart: ref.passageStart, passageEnd: ref.passageEnd }) });
+    const proof = {};
+    for (const key of ['reaction', 'judgement', 'irreversible']) {
+        if (effect.proof?.[key]?.evidenceRef === primary.evidenceId) proof[key] = quoted(primary);
+    }
+    const event = readRelationshipEvent({ ...effect, ...quoted(primary), proof,
+        corroboration: others.map(ref => ({ ...quoted(ref), matter: ref.sourceId })) }, characterId, targetId, archived);
+    if (!event || event.evidenceId !== primary.evidenceId) return null;
+    return { ...event, sceneId: primary.sceneId, storyMinute: primary.storyMinute, originTurnId: primary.turnId,
+        lineage: records.flatMap(ref => ref.lineage ?? []), candidateRef: candidate.candidateId, evidenceRefs: effect.evidenceRefs };
+}
+
 function stageMatches(stage, characterId, targetId, text, card, context) {
     const actor = namesOf(characterId, context, card && '{{char}}');
     const user = namesOf(targetId, context, card && '{{user}}');
@@ -259,7 +289,8 @@ function stageMatches(stage, characterId, targetId, text, card, context) {
 export function readRelationshipInitialization(raw, characterId, targetId, context) {
     if (raw === undefined) return null;
     const invalid = () => context.report('unverified-relationship-initialization');
-    if (context.allowRelationshipInitialization !== true || !isRecord(raw) || !Number.isInteger(raw.stage)
+    if (context.allowRelationshipInitialization !== true || (context.relationshipInitIds && !context.relationshipInitIds.includes(characterId))
+        || !isRecord(raw) || !Number.isInteger(raw.stage)
         || raw.stage < 0 || raw.stage > 4 || !Number.isFinite(raw.position) || raw.position < 0 || raw.position > 1
         || !nonempty(raw.quote)) return invalid();
     let evidence, text;
@@ -276,7 +307,7 @@ export function readRelationshipInitialization(raw, characterId, targetId, conte
         if (!evidence) return invalid();
         text = context.current.get(evidence.messageRef).text;
     } else return invalid();
-    const located = locate(text, raw.quote);
+    const located = locate(text, raw.quote, evidence.passageStart);
     if (!located || /[？?]\s*$/u.test(raw.quote) || !stageMatches(raw.stage, characterId, targetId, located.sentence, raw.source === 'card', context)) return invalid();
     return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence };
 }

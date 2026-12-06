@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseJudgeResponse } from '../../src/judge/response.js';
+import { buildJudgeRequest } from '../../src/judge/request.js';
+import { prepareTurnFrame, settleTurn } from '../../src/domain/turn.js';
+import { relationshipPersonalityCandidates } from '../../src/domain/relationship/candidates.js';
+import { createRoleSwitch } from '../../src/domain/roles/index.js';
+import { chatDiagnostics } from '../../src/panel/diagnostics.js';
+import { currentPlayerRelationships } from '../../src/domain/relationship/index.js';
+
+const characterId = 'xu.png', currentUserId = 'lin';
+const role = { characterId, name: '许秋', modules: ['emotion', 'desire', 'state', 'relationship', 'personality'] };
+const stages = '许秋与林澄是熟人。';
+const quote = '许秋对林澄多了一分好感，也坦言自己一直把与亲友相伴看得很重。';
+const injectionConfig = { roles: [{ ...createRoleSwitch({ characterId, role: 'char' }).characterSwitch, characterName: '许秋' }] };
+function input(previous, floor, text, stamp = '2026-12-01 12:00') {
+    const [date, time] = stamp.split(' ');
+    const timing = { absoluteText: '<!-- SDC-start | date=' + date + ' | time=' + time + ' -->', elapsedText: text };
+    const frame = prepareTurnFrame(previous, { currentUserId, currentUserName: '林澄', roles: [role],
+        current: [{ messageRef: floor, turnId: floor, speakerId: characterId, speaker: '许秋', isUser: false, text }],
+        allowRelationshipInitialization: true, initializePersonality: true }, timing);
+    return { timing, frame, injectionConfig };
+}
+function decodeTurn(previous, input, raw) {
+    const result = parseJudgeResponse(JSON.stringify(raw), input.frame);
+    assert.deepEqual(result.diagnostics, []);
+    return settleTurn(previous, { ...input, sections: result.sections, failedSections: result.failedSections });
+}
+function start() {
+    const body = stages + quote;
+    const first = input(undefined, 'first', body);
+    first.frame.current[0].sceneId = '茶室';
+    const res = decodeTurn(undefined, first, { relationship: { characters: [{ characterId, targetId: currentUserId,
+        initialization: { source: 'current', stage: 2, position: 0.99, messageRef: 'first', quote: stages },
+        effects: [{ field: 'liking', direction: 1, matter: '相识', grade: 'light', strength: 80, messageRef: 'first', quote }],
+    }] } });
+    return res;
+}
+
+test('T-X-04/T-SEQ-05 a genuine event crossing is eligible on the following turn and keeps its source clock（R-X-05、R-REL-13、R-SEQ-05）', () => {
+    const previous = start();
+    assert.deepEqual(previous.relationshipPersonalityCandidates.map(c => c.code), ['41', '07']);
+    assert.equal(previous.characters[characterId].personality, undefined);
+    const next = input(previous, 'second', '许秋端起茶杯，轻轻把杯盖搁在桌面上。', '2026-12-01 12:10');
+    const offered = JSON.parse(buildJudgeRequest(next.frame)[3].content).personalityCandidates;
+    const candidateRef = offered.find(c => c.code === '41').candidateRef;
+    const raw = { personality: { characters: [{ characterId, candidateReviews: [{ candidateRef, code: '41', direction: 1 }] }] } };
+    const result = decodeTurn(previous, next, raw);
+    const facet = result.characters[characterId].personality.facets['41'];
+    assert.equal(facet.pendingEvidence.length, 1);
+    assert.deepEqual([facet.pendingEvidence[0].turnId, facet.pendingEvidence[0].absMinutes, facet.pendingEvidence[0].quote],
+        ['first', previous.storyMinute, quote]);
+    assert.notEqual(result.storyMinute, previous.storyMinute);
+    assert.equal(facet.current, facet.baseline);
+    assert.deepEqual(result.relationshipPersonalityCandidates, []);
+    assert.deepEqual(decodeTurn(previous, next, raw), result);
+    const later = input(previous, 'future', '许秋向窗外看去。', '2026-12-12 12:00');
+    assert.deepEqual(later.frame.personalityCandidates, []);
+});
+
+test('T2 rejects self-attribution, descent and two incompatible facet nominations from a single event（R-X-05、R-X-07）', () => {
+    const prior = start();
+    const [event] = prior.characters[characterId].relationship.changes;
+    const meta = { currentUserId, turnId: 'first', storyMinute: null };
+    const candidates = relationshipPersonalityCandidates([{ ...event, lineage: [{ characterId, code: '41' }] },
+        { ...event, beforeBand: 3, afterBand: 2 }, { ...event, kind: 'decay' }], meta);
+    assert.deepEqual(candidates.map(c => [c.code, c.storyMinute]), [['07', null]]);
+    const next = input(prior, 'second', '许秋独自在家看书。');
+    const raw = { personality: { characters: [{ characterId, candidateReviews:
+        next.frame.personalityCandidates.map(c => ({ code: c.code, candidateRef: c.candidateId, direction: 1 })) }] } };
+    const result = decodeTurn(prior, next, raw);
+    assert.equal(result.characters[characterId].personality, undefined);
+    assert.equal(result.relationshipPersonalityCandidates.length, 2);
+});
+
+test('legacy checkpoints preserve only this character to this player, including valid author fields (R-REL-01)', () => {
+    const good = start();
+    assert.equal(currentPlayerRelationships(good, currentUserId), good);
+    const old = structuredClone(good);
+    const person = old.characters[characterId];
+    person.authorRelationship = { state: { characterId, targetId: currentUserId, entries: [] },
+        fields: { trust: 27 }, mappedFields: ['trust'] };
+    person.relationshipState.targetId = 'npc';
+    person.relationship.targetId = 'npc';
+    const restored = currentPlayerRelationships(old, currentUserId);
+    assert.deepEqual(restored.characters[characterId].relationship.fields, { trust: 27 });
+    assert.equal(restored.characters[characterId].relationshipState, undefined);
+    assert.equal(person.relationship.targetId, 'npc');
+    delete person.authorRelationship;
+    for (const mistake of [{ targetId: 'npc' }, { characterId: currentUserId, targetId: characterId }, { targetId: undefined }]) {
+        person.relationship = { fields: { trust: 99 }, ...mistake };
+        const turn = input(old, 'restore', '许秋翻开书。');
+        assert.deepEqual(turn.frame.relationshipFacts, []);
+        const reconstructed = settleTurn(old, { ...turn, sections: {} });
+        assert.equal(reconstructed.characters[characterId]?.relationship, undefined);
+        assert.equal(reconstructed.characters[characterId]?.relationshipState, undefined);
+    }
+    delete person.relationshipState;
+    person.relationship = { targetId: currentUserId, fields: { trust: 27 } };
+    assert.deepEqual(currentPlayerRelationships(old, currentUserId).characters[characterId].relationship.fields, { trust: 27 });
+});
+
+test('T-INT-05 shared passage has one primary fact, separate actors and positions have separate identities (R-X-07/08)', () => {
+    const text = quote + '她收起茶盏。' + quote;
+    const turn = input(undefined, 'shared', text);
+    turn.frame.roles.push({ ...role, characterId: 'other', name: '小南' });
+    const repeated = { messageRef: 'shared', quote };
+    const first = { ...repeated, passageStart: 0, passageEnd: quote.length };
+    const last = { ...repeated, passageStart: text.lastIndexOf(quote) };
+    const stimulus = e => ({ ...e, sourceId: '等候', strength: 35, relevance: 1 });
+    const observation = e => ({ ...e, code: '17', direction: 1, sourceType: 'present', contextId: '茶室' });
+    const readings = { personality: { characters: [{ characterId, observations: [observation(first)] }] },
+        emotion: { characters: [{ characterId, roots: [{ rootId: 'joy', stimulus: [first, last, repeated].map(stimulus) }] },
+            { characterId: 'other', roots: [{ rootId: 'joy', stimulus: [stimulus(first)] }] }] } };
+    const accepted = parseJudgeResponse(JSON.stringify(readings), turn.frame);
+    assert.deepEqual(accepted.diagnostics.map(d => d.code), ['ambiguous-evidence']);
+    const state = settleTurn(undefined, { ...turn, sections: accepted.sections });
+    assert.equal(state.evidenceAtoms.length, 3);
+    assert.equal(new Set(state.evidenceAtoms.map(row => row.evidenceId)).size, 3);
+    const primary = state.evidenceAtoms.find(row => row.primary === 'personality');
+    assert.deepEqual(primary.links, [{ module: 'emotion', linkedFrom: primary.evidenceId }]);
+    assert.equal(state.characters[characterId].emotion.roots.joy.sources[0].passageStart, last.passageStart);
+    assert.equal(state.characters.other.emotion.roots.joy.sources[0].passageStart, 0);
+    assert.deepEqual(settleTurn(undefined, { ...turn, sections: accepted.sections }), state);
+});
+
+test('T-INT-13 a removed actor keeps its values, ages at the actual clock and receives no new observations（R-X-19）', () => {
+    const base = input(undefined, 'base', stages + quote);
+    const fact = { messageRef: 'base', quote };
+    const previous = decodeTurn(undefined, base, {
+        emotion: { characters: [{ characterId, roots: [{ rootId: 'anxiety', stimulus: [{ ...fact, sourceId: '担心', strength: 85 }] }] }] },
+        state: { characters: [{ characterId, pad: { p: -48, ...fact }, motion: 8, motionEvidence: fact }] },
+    });
+    const scene = input(previous, 'absent', '这段时间只有林澄在外地生活。', '2028-12-01 12:00');
+    scene.frame.roles = [];
+    const result = settleTurn(previous, { ...scene, sections: {} });
+    const old = previous.characters[characterId], aged = result.characters[characterId];
+    assert.ok(old.emotion.roots.anxiety.value > aged.emotion.roots.anxiety.value);
+    assert.deepEqual([old.realtime.pad.p, aged.realtime.pad.p, aged.realtime.motion], [-48, 0, 8]);
+    assert.equal(result.clock.tier, 'epoch');
+    assert.deepEqual(result.evidenceAtoms, []);
+});
+
+test('separation floors require this actor actually parting from this player in the current text（R-X-16、R-REL-01）', () => {
+    const previous = start();
+    for (const [body, quote, accepted] of [
+        ['许秋和林澄已经分隔两地。', '许秋和林澄已经分隔两地。', true],
+        ['如果许秋和林澄已经分隔两地，她会写信。', '许秋和林澄已经分隔两地', false],
+        ['许秋和林澄一起离开了茶馆。', '许秋和林澄一起离开了茶馆。', false],
+        ['许秋和小南已经分隔两地。', '许秋和小南已经分隔两地。', false],
+    ]) {
+        const turn = input(previous, 'sep', body);
+        const parsed = parseJudgeResponse(JSON.stringify({ emotion: { characters: [{ characterId,
+            separation: { targetId: currentUserId, quote, messageRef: 'sep' } }] } }), turn.frame);
+        assert.equal(Boolean(parsed.sections.emotion.characters[0].separation), accepted, body);
+    }
+});
+
+test('diagnostic export contains verified history coordinates and no chat body or connection credentials（§16.5 诊断、D10 复制诊断验收）', async () => {
+    const view = { revision: 4, state: { diagnostics: [{ code: 'error', quote: 'PRIVATE_TEXT' }] },
+        activeHeadInput: { apiKey: 'PRIVATE_KEY', failedSections: ['emotion'] },
+        historicalReadings: async () => [{ position: 7, turnId: 'a', messageId: 'b', status: 'check', summary: { quote: 'PRIVATE_TEXT' } }] };
+    const report = await chatDiagnostics(view);
+    assert.equal(report.history[0].status, 'check');
+    assert.deepEqual(report.failedSections, ['emotion']);
+    assert.ok(!JSON.stringify(report).includes('PRIVATE'));
+});

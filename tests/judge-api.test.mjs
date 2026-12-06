@@ -19,7 +19,7 @@ function completion(text, finishReason) {
     return new Response(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: finishReason }], usage: { total_tokens: 3 } }));
 }
 
-test('CUSTOM 判定使用基础地址、应用专用鉴权与每次实际输出限额', async t => {
+test('CUSTOM 判定使用基础地址、应用专用鉴权与每次实际输出限额（R-CALL-04）', async t => {
     const stubKey = 'fake"key: # brace }';
     const fetch = mockHost(t, async (url, init) => {
         assert.equal(url, generationPath);
@@ -41,7 +41,7 @@ test('CUSTOM 判定使用基础地址、应用专用鉴权与每次实际输出�
     assert.deepEqual(result.usage, { total_tokens: 3 });
 });
 
-test('模型列表复用同一 CUSTOM 地址和鉴权，宿主成功时直连兜底不运行', async t => {
+test('模型列表复用同一 CUSTOM 地址和鉴权，宿主成功时直连兜底不运行（判定调用契约 §5.5 连接，自包含用例 R-TST-05）', async t => {
     const fetch = mockHost(t, async (url, init) => {
         assert.equal(url, statusPath);
         assert.deepEqual(JSON.parse(init.body), {
@@ -56,7 +56,7 @@ test('模型列表复用同一 CUSTOM 地址和鉴权，宿主成功时直连兜
     assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('timeoutMs=0 不设计时器，并保留旧端点未给出结束原因的情况', async t => {
+test('timeoutMs=0 不设计时器，并保留旧端点未给出结束原因的情况（R-CALL-05）', async t => {
     const fetch = mockHost(t, async (_url, { signal }) => {
         await new Promise(resolve => setTimeout(resolve, 12));
         assert.equal(signal.aborted, false);
@@ -68,7 +68,7 @@ test('timeoutMs=0 不设计时器，并保留旧端点未给出结束原因的�
     assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('收到响应头后读正文时，超时与主动取消仍然能中止', async t => {
+test('收到响应头后读正文时，超时与主动取消仍然能中止（R-CALL-05）', async t => {
     let reading = () => {};
     mockHost(t, async (_url, { signal }) => ({
         ok: true, status: 200,
@@ -86,7 +86,7 @@ test('收到响应头后读正文时，超时与主动取消仍然能中止', as
     await assert.rejects(request, { kind: 'abort' });
 });
 
-test('预先取消的请求不触发网络发送', async t => {
+test('预先取消的请求不触发网络发送（R-CALL-05）', async t => {
     const fetch = mockHost(t, async () => completion('{}'));
     const controller = new AbortController();
     controller.abort();
@@ -94,7 +94,7 @@ test('预先取消的请求不触发网络发送', async t => {
     assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('无法确认是否发送成功的网络错误禁止自动重发，面板错误隐去密钥', async t => {
+test('无法确认是否发送成功的网络错误禁止自动重发，面板错误隐去密钥（R-CALL-05）', async t => {
     const fetch = mockHost(t, async () => { throw new TypeError('连接关闭 fake-key'); });
     await assert.rejects(callDirect(config, messages), error => {
         assert.equal(error.kind, 'network');
@@ -105,14 +105,14 @@ test('无法确认是否发送成功的网络错误禁止自动重发，面板�
     assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('供应商安全过滤与酒馆转发的错误对象不会进入证据解析', async t => {
+test('供应商安全过滤与酒馆转发的错误对象不会进入证据解析（R-CALL-05）', async t => {
     const queue = [completion('{}', 'content_filter'), new Response(JSON.stringify({ error: { message: 'quota fake-key' }, quota_error: true }))];
     mockHost(t, async () => queue.shift());
     await assert.rejects(callDirect(config, messages), error => error.detail.finishReason === 'content_filter');
     await assert.rejects(callDirect(config, messages), error => error.kind === 'rate' && !error.message.includes('fake-key'));
 });
 
-test('HTTP 错误响应中的 JSON 转义密钥也会被隐去', async t => {
+test('HTTP 错误响应中的 JSON 转义密钥也会被隐去（判定调用契约 §5.5 连接，自包含用例 R-TST-05）', async t => {
     const stubKey = 'fake"key';
     mockHost(t, async () => new Response(JSON.stringify({ error: `无效密钥 ${stubKey}` }), { status: 401 }));
     await assert.rejects(callDirect({ ...config, apiKey: stubKey }, messages), error => error.kind === 'auth'

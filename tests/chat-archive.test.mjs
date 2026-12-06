@@ -1,0 +1,211 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createChatArchive } from '../src/platform/chat-archive.js';
+import { ROOT_KEY } from '../src/platform/context.js';
+
+const options = { currentUserId: 'persona:lin' };
+const chat = (chatId = 'parent') => ({ chatId, characterId: 1, chat: [], chatMetadata: {} });
+const message = (text, id) => ({ name: '许秋', mes: text, ...(id && { message_id: id }) });
+const data = (gain, actor = 'xu', scale = 1) => ({
+    frame: { currentUserId: options.currentUserId }, observations: { [actor]: gain }, config: { scale },
+});
+function create(hotLimit = 100) {
+    let context = chat();
+    let shouldFail = false;
+    const api = createChatArchive({
+        getContext: () => context, rulesVersion: 'test-rules', hotLimit, now: () => 12345,
+        save: async () => { if (shouldFail) throw new Error('save failed'); },
+        reduce(previous, input) {
+            const state = { ...previous };
+            for (const [actor, gain] of Object.entries(input.observations)) {
+                state[actor] = (state[actor] ?? 0) + gain * input.config.scale;
+            }
+            return state;
+        },
+    });
+    async function add(text, n = 1) {
+        context.chat.push(message(text));
+        const view = await api.open(options);
+        const { state } = await api.commit(view, { input: data(n), summary: { text, gain: n } });
+        return state;
+    }
+    return { api, add, ctx: () => context, switchTo(c) { context = c; }, fail(v) { shouldFail = v; } };
+}
+
+test('T-STOR-01/02/06 delete, hide, reorder and edit keep independent historical identity (R-STOR-01/02/03/06)', async () => {
+    const { api, add, ctx } = create();
+    await add('A'); await add('B'); await add('C');
+    let view = await api.open(options);
+    const last = view.turnId;
+    ctx().chat[1].is_system = true;
+    view = await api.sync(options);
+    assert.equal(view.turnId, last);
+    assert.deepEqual(view.state, { xu: 3 });
+    ctx().chat[1].is_system = false;
+    await api.sync(options);
+    const [deleted] = ctx().chat.splice(1, 1);
+    view = await api.sync(options);
+    assert.deepEqual(view.state, { xu: 1 });
+    assert.equal(view.known, false);
+    assert.deepEqual(await view.historicalReadings(), [
+        { position: 1, status: 'check', messageId: 'local:3', turnId: last, summary: { text: 'C', gain: 1 } },
+    ]);
+    assert.ok(!ctx().chatMetadata[ROOT_KEY].archive.records.some(row => row.messageId === deleted.extra.emotion_system_message_id));
+    await add('D', 7);
+    assert.deepEqual((await api.open(options)).state, { xu: 8 });
+    ctx().chat.reverse();
+    assert.equal((await api.sync(options)).state, undefined);
+    ctx().chat.reverse();
+    ctx().chat[0].mes = 'edited A';
+    assert.equal((await api.sync(options)).state, undefined);
+});
+
+test('T-STOR-03/04 stored swipe restores original inputs and latest replacement uses before image (R-STOR-02/04/05)', async () => {
+    const { api, add, ctx } = create();
+    await add('baseline', 4);
+    await add('A', 3);
+    ctx().chat[1].swipes = ['A', 'B'];
+    ctx().chat[1].swipe_id = 1;
+    let view = await api.sync(options);
+    assert.equal(view.known, false);
+    assert.deepEqual(view.beforeState, { xu: 4 });
+    await api.commit(view, { input: data(3, 'xu', 10) });
+    assert.deepEqual((await api.open(options)).state, { xu: 34 });
+    ctx().chat[1].swipe_id = 0;
+    view = await api.sync(options);
+    assert.equal(view.known, true);
+    assert.deepEqual(view.state, { xu: 7 });
+    assert.deepEqual(view.storedInput, data(3));
+    const changed = data(2, 'lin', 2);
+    changed.observations.xu = view.storedInput.observations.xu;
+    await api.commit(view, { input: changed });
+    assert.deepEqual((await api.open(options)).state, { xu: 10, lin: 4 });
+    assert.equal(ctx().chatMetadata[ROOT_KEY].archive.records.length, 3);
+});
+
+test('T-STOR-05 compressed 120-floor archive restores tenth floor and isolates branch writes (R-STOR-05/07)', async () => {
+    const kit = create();
+    for (let i = 1; i <= 120; i++) await kit.add('归档复核'.repeat(12) + i);
+    const parent = kit.ctx();
+    const serialized = JSON.stringify(parent.chatMetadata);
+    assert.equal(parent.chatMetadata[ROOT_KEY].archive.records.filter(row => row.packed).length, 20);
+    assert.equal(parent.chatMetadata[ROOT_KEY].archive.records.filter(row => row.payload).length, 100);
+    const child = { ...structuredClone(parent), chatId: 'child' };
+    child.chat.length = 10;
+    kit.switchTo(child);
+    let view = await kit.api.sync(options);
+    assert.deepEqual(view.state, { xu: 10 });
+    assert.deepEqual(view.beforeState, { xu: 9 });
+    assert.equal(child.chatMetadata[ROOT_KEY].archive.records.length, 10);
+    await kit.api.commit(view, { input: data(5) });
+    assert.deepEqual((await kit.api.open(options)).state, { xu: 14 });
+    kit.switchTo(parent);
+    assert.equal(JSON.stringify(parent.chatMetadata), serialized);
+    assert.deepEqual((await kit.api.open(options)).state, { xu: 120 });
+    kit.switchTo({ ...child, chatMetadata: {} });
+    view = await kit.api.open(options);
+    assert.equal(view.state, undefined);
+    assert.ok(view.diagnostics.some(item => item.code === 'archive-no-analysis-history'));
+});
+
+test('D9 fails closed on duplicate identities, changed player, stale jobs, failed saves and credentials（R-STOR-06）', async () => {
+    const kit = create();
+    const { api } = kit;
+    await kit.add('first');
+    let view = await api.open(options);
+    const copied = structuredClone(kit.ctx().chat[0]);
+    kit.ctx().chat.push(copied);
+    await assert.rejects(api.commit(view, { input: data(9) }), /stale/);
+    let ambiguous = await api.open(options);
+    assert.ok(ambiguous.diagnostics.some(item => item.code === 'archive-ambiguous-message'));
+    await assert.rejects(api.commit(ambiguous, { input: data(9) }), /ambiguous/);
+    kit.ctx().chat.pop();
+    assert.equal((await api.open({ currentUserId: 'persona:other' })).state, undefined);
+    view = await api.open(options);
+    const prior = JSON.stringify(kit.ctx());
+    await assert.rejects(api.commit(view, { input: { ...data(4), config: { apiKey: 'fake' } } }), /credentials/);
+    kit.fail(true);
+    await assert.rejects(api.commit(view, { input: data(4) }), /save failed/);
+    assert.equal(JSON.stringify(kit.ctx()), prior);
+    kit.fail(false);
+    const jobs = await Promise.allSettled([api.commit(view, { input: data(4) }), api.commit(view, { input: data(8) })]);
+    assert.deepEqual(jobs.map(j => j.status), ['fulfilled', 'rejected']);
+    assert.match(jobs[1].reason.message, /stale/);
+    assert.deepEqual((await api.open(options)).state, { xu: 4 });
+});
+
+test('D9 persists old-chat initial choice, detects invalid cold bytes, and preserves unrelated metadata（R-STOR-05）', async () => {
+    const kit = create(1);
+    kit.ctx().chatMetadata[ROOT_KEY] = { worldbookRoles: [1] };
+    kit.ctx().chat.push(message('old'));
+    kit.ctx().chat.push(message('new'));
+    let view = await kit.api.open(options);
+    assert.equal(view.requiresInitChoice, true);
+    const originalRoles = ['xu', 'xu'];
+    view = await kit.api.chooseInit(view, 'backfill', originalRoles);
+    originalRoles.push('unexpected');
+    assert.deepEqual(view.init, { mode: 'backfill', at: 12345, roleIds: ['xu'] });
+    view = await kit.api.setRoster(view, ['lin'], { lin: { emotion: true } });
+    assert.deepEqual(view.roster, { roleIds: ['lin'], moduleSwitches: { lin: { emotion: true } } });
+    assert.deepEqual(view.init.roleIds, ['xu']);
+    assert.equal(view.requiresInitChoice, false);
+    await kit.api.commit(view, { input: data(1) });
+    await kit.add('later');
+    assert.deepEqual(kit.ctx().chatMetadata[ROOT_KEY].worldbookRoles, [1]);
+    kit.ctx().chatMetadata[ROOT_KEY].archive.records[0].packed.digest = 'broken';
+    kit.ctx().chat.pop();
+    await assert.rejects(kit.api.sync(options), /archive-corrupt/);
+});
+
+test('restoring readings checks the hot summary and can read earlier rows without a summary digest (R-STOR-04/05)', async () => {
+    const kit = create();
+    await kit.add('first', 2);
+    const row = kit.ctx().chatMetadata[ROOT_KEY].archive.records[0];
+    const view = await kit.api.open(options);
+    assert.equal((await view.activeReadings())[0].summary.gain, 2);
+    row.payload.summary.gain = 99;
+    await assert.rejects(async () => (await kit.api.open(options)).activeReadings(), /archive-corrupt/);
+    row.payload.summary.gain = 2;
+    delete row.summaryDigest;
+    assert.equal((await (await kit.api.open(options)).activeReadings())[0].summary.gain, 2);
+});
+
+test('D9 fork may select a saved alternate swipe at its final floor (R-STOR-07)', async () => {
+    const kit = create();
+    await kit.add('A', 2);
+    const parent = kit.ctx();
+    parent.chat[0].swipes = ['A', 'B'];
+    parent.chat[0].swipe_id = 1;
+    await kit.api.commit(await kit.api.open(options), { input: data(5) });
+    const branch = structuredClone(parent);
+    branch.chatId = 'branch on A';
+    branch.chat[0].swipe_id = 0;
+    kit.switchTo(branch);
+    const view = await kit.api.sync(options);
+    assert.equal(view.known, true);
+    assert.deepEqual(view.state, { xu: 2 });
+    kit.switchTo(parent);
+    assert.deepEqual((await kit.api.open(options)).state, { xu: 5 });
+});
+
+test('D9 verifies the persisted metadata and local identities when the host swallows a write error（R-STOR-02）', async t => {
+    let persisted = [];
+    let drop = true;
+    const ctx = { ...chat(), characters: [null, { name: '许秋', avatar: 'xu.png' }],
+        getRequestHeaders: () => ({}), async saveMetadata() {
+            if (!drop) persisted = structuredClone([{ chat_metadata: this.chatMetadata }, ...this.chat]);
+        } };
+    t.mock.method(globalThis, 'fetch', async (path, request) => {
+        assert.equal(path, '/api/chats/get');
+        assert.equal(JSON.parse(request.body).file_name, ctx.chatId);
+        return Response.json(persisted);
+    });
+    ctx.chat.push(message('A'));
+    const api = createChatArchive({ getContext: () => ctx, rulesVersion: 'test', reduce: () => ({ x: 1 }) });
+    const view = await api.open(options);
+    await assert.rejects(api.commit(view, { input: data(1) }), /write-unconfirmed/);
+    assert.deepEqual(ctx.chatMetadata, {});
+    drop = false;
+    assert.deepEqual((await api.commit(view, { input: data(1) })).state, { x: 1 });
+    assert.equal(persisted[1].extra.emotion_system_message_id, 'local:1');
+});

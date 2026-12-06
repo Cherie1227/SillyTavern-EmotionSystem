@@ -1,4 +1,4 @@
-import { sha256 } from '../domain/history/digest.js';
+import { passageEvidenceId } from '../domain/history/digest.js';
 
 export const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 export const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -19,12 +19,21 @@ export function exactEvidence(record, context) {
     const { messageRef, quote } = record ?? {};
     const message = context.current.get(messageRef);
     if (message && nonempty(quote) && message.text.includes(quote)) {
-        // Body/variant identity distinguishes identical quotations from edited versions.
-        const identity = message.turnId ?? message.variant?.turnId ?? sha256(message.text);
+        const explicit = record.passageStart !== undefined || record.passageEnd !== undefined;
+        const start = explicit ? record.passageStart : message.text.indexOf(quote);
+        const end = start + quote.length;
+        if (!Number.isSafeInteger(start) || start < 0 || message.text.slice(start, end) !== quote
+            || (record.passageEnd !== undefined && record.passageEnd !== end)) {
+            context.report('invalid-evidence-offset');
+            return null;
+        }
+        if (!explicit && message.text.indexOf(quote, start + 1) !== -1) {
+            context.report('ambiguous-evidence');
+            return null;
+        }
         return {
-            messageRef,
-            quote,
-            evidenceId: sha256(JSON.stringify([messageRef, identity, quote])),
+            messageRef, quote, passageStart: start, passageEnd: end,
+            evidenceId: passageEvidenceId(message, context.characterId ?? record.characterId, start, end),
         };
     }
     context.report('invalid-evidence');
@@ -99,6 +108,42 @@ function nameAlternatives(names) {
     return names.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
 }
 
+/** Limit this floor to an observed separation of the actual actor/player pair. */
+export function witnessedSeparation(characterId, observation, context) {
+    if (observation?.targetId !== context.currentUserId || !context.separationEligible?.includes(characterId)) return null;
+    const evidence = exactEvidence(observation, context);
+    if (!evidence) return null;
+    const owners = ownerNames(characterId, context);
+    const players = ownerNames(context.currentUserId, context);
+    const message = context.current.get(evidence.messageRef);
+    if (message?.isUser) players.push('我', 'I ');
+    const knownOthers = [...context.roles, ...context.knownTargets].filter(row =>
+        ![characterId, context.currentUserId].includes(row.characterId)).flatMap(registeredNames);
+    const start = evidence.passageStart;
+    const end = evidence.passageEnd;
+    const preceding = message.text.slice(0, start).split(/[。！？!?\n]/u).at(-1);
+    const following = /[。！？!?\n]$/u.test(evidence.quote) ? '' : message.text.slice(end).split(/[。！？!?\n]/u)[0];
+    if (/(?:如果|假如|要是|可能|想象|听说|梦见|假装|并非|并未|没有|回忆)/u.test(preceding)
+        || /(?:就好|也说不定|只是想象|并未发生|仍在一起)/u.test(following)) return null;
+    for (const sentence of evidence.quote.split(/[。！？!?\n]/u)) {
+        if (!owners.some(name => sentence.includes(name)) || !players.some(name => sentence.includes(name))
+            || knownOthers.some(name => name && sentence.includes(name))) continue;
+        if (/(?:如果|假如|要是|将要|可能|打算|并未|尚未|没有|并没|从未|并非|并不|没有要|不再|不想|不曾|不会|差点|想起|回忆|别离开|别走|不分开|未曾|尚不|还没|would|might|never|didn.t|did not)/iu.test(sentence)) continue;
+        if (/(?:道别后又|仍在一起|一起离开|一同离开|一道离开|说了再见却|并肩|从此形影不离)/u.test(sentence)) continue;
+        const actor = '(?:' + nameAlternatives([...owners]) + ')';
+        const player = '(?:' + nameAlternatives([...players]) + ')';
+        const pair = '(?:' + actor + '(?:与|和|跟|同|、| and )' + player + '|' + player + '(?:与|和|跟|同|、| and )' + actor + ')';
+        const apart = '(?:已经|从此|就此|终于|仍然|至今|暂时|两人|两个人|仍|已|便|，|,| )*';
+        const separation = '(?:分隔两地|各奔东西|分居两地|身处两地|分头离开|分开了|分别去了|parted ways)';
+        const farewell = '(?:向|同|与|跟)' + player + '(?:道别|告别)后(?:独自|便|就|转身)?(?:离开|离去|乘车离去)';
+        const reversed = '(?:向|同|与|跟)' + actor + '(?:道别|告别)后(?:独自|便|就|转身)?(?:离开|离去|乘车离去)';
+        if (new RegExp(pair + apart + separation + '|' + actor + farewell + '|' + player + reversed, 'iu').test(sentence)) {
+            return { ...evidence, targetId: context.currentUserId };
+        }
+    }
+    return null;
+}
+
 /** Recognize an explicit scene in the same quote before accepting a non-user source tag. */
 export function verifiedPersonalitySource(characterId, record, evidence, context) {
     const message = context.current.get(evidence.messageRef);
@@ -114,7 +159,17 @@ export function verifiedPersonalitySource(characterId, record, evidence, context
     if (start < 0 || message.text.indexOf(evidence.quote, start + 1) !== -1) return;
     const prefix = message.text.slice(0, start).trimEnd();
     if (prefix && !/[。！？.!?；;]$/u.test(prefix) && !message.text.slice(prefix.length, start).includes('\n')) return;
-    if (new RegExp('^' + actor + '(?:独自(?:一人)?|独处时|一个人待在)', 'u').test(quote)) return 'nonUser';
+    const solo = new RegExp('^' + actor + '(?:在([^，。！？；「」“”\\n]+?))?(?:独自(?:一人)?|独处时|一个人待在)', 'u').exec(quote);
+    if (solo) {
+        // A location may precede the actor's solitary action. A second actor in
+        // that phrase, reported speech or explicit interaction needs separate attribution.
+        const prefixPlace = solo[1] ?? '';
+        const otherNames = [...context.roles, ...context.knownTargets]
+            .filter(role => role.characterId !== characterId).flatMap(registeredNames).filter(nonempty);
+        const playerNames = ownerNames(context.currentUserId, context).filter(nonempty);
+        if (!otherNames.some(name => prefixPlace.includes(name)) && !playerNames.some(name => quote.includes(name))
+            && !/[“”「」]|看见|看到|看着|听说|要求|安排|让|指使|声称|假装|并非|不是/u.test(prefixPlace)) return 'nonUser';
+    }
     const others = [...context.roles, ...context.knownTargets].filter(role =>
         role.characterId !== characterId && role.characterId !== context.currentUserId);
     for (const other of others) {
@@ -124,10 +179,10 @@ export function verifiedPersonalitySource(characterId, record, evidence, context
     }
 }
 
-export function hasExplicitEmotionTarget(characterId, evidence, context) {
+export function hasExplicitEmotionTarget(characterId, evidence, context, actorId) {
     const message = context.current.get(evidence.messageRef);
     if (typeof context.verifyEmotionTarget === 'function') {
-        return context.verifyEmotionTarget({ characterId, evidence, message }) === true;
+        return context.verifyEmotionTarget({ characterId, actorId, evidence, message }) === true;
     }
     return ownerNames(characterId, context).some(name => {
         // Surround short Latin identifiers with token boundaries.
@@ -137,6 +192,23 @@ export function hasExplicitEmotionTarget(characterId, evidence, context) {
         }
         return [...name].length > 1 && evidence.quote.includes(name);
     });
+}
+
+// Membership in an emotion quote suffices to retain its general observation.
+// For the directed cross-scene channel, also bind the actor to that addressee.
+export function directedEmotionTarget(actorId, targetId, evidence, context) {
+    if (typeof context.verifyEmotionTarget === 'function') return true; // Already checked for this actor and evidence.
+    const actors = ownerNames(actorId, context), targets = ownerNames(targetId, context);
+    if (!actors.length || !targets.length) return false;
+    const actor = '(?:' + nameAlternatives(actors) + ')', target = '(?:' + nameAlternatives(targets) + ')';
+    const cn = new RegExp(actor + '(?:仍然|依然|终于|再次|仍|又|也|一直|始终|心里|内心|愈发|渐渐)*'
+        + '(?:(?:对|向|冲|朝|针对)' + target + '(?!的|说|问|解释|转述)|'
+        + '(?:怨恨|怨|气恼|恼怒|讨厌|嫉妒|羡慕|喜欢|牵挂|担心|心疼|记恨|憎恨)' + target + '(?!的)|'
+        + '(?:因|因为)' + target + '[^，。！？；]+(?:而|感到)(?:失望|生气|难过|愤怒))', 'u');
+    const en = new RegExp(actor + "\\s+(?:is|was|remains?|felt|feels?)\\s+(?:[a-z]+\\s+){0,3}"
+        + '(?:angry|disappointed|upset|worried|furious|envious|jealous|delighted)\\s+(?:at|with|about|of|for)\\s+'
+        + target + '(?![\\p{L}\\p{N}_])', 'iu');
+    return evidence.quote.split(/[，,。.!?！？；;\n]/u).some(clause => cn.test(clause) || en.test(clause));
 }
 
 const ledgerNumber = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*[%％])?$/u;
@@ -159,18 +231,42 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
     const value = readingValue.rawText ?? readingValue.stageName;
     const owners = ownerNames(reading.characterId, context);
     const key = escapeRegex(reading.key);
-    const owner = owners.length ? '(?:' + nameAlternatives(owners) + ')\\s*(?:的\\s*|[·.:：]\\s*|\\s+)' : '(?!)';
-    // Adjacent HTML labels and values can become plain whitespace during input filtering.
-    const boundary = entry.kind === 'stage' ? '(?:\\s*[:：=]\\s*|\\s+)'
-        : '(?:\\s*[:：=]\\s*|\\s+|(?=[+\\-.0-9]))';
-    const labeled = new RegExp('^(' + owner + ')?' + key + boundary + '(.*?)\\s*$', 'u');
-    const quotedLine = evidence.quote.trim();
-    const labeledReading = labeled.exec(quotedLine);
-    if (!labeledReading || labeledReading[2] !== value) return null;
-    const occurrences = message.text.split(/\r?\n/u).map(line => line.trim()).filter(line => labeled.test(line));
-    if (occurrences.length !== 1 || occurrences[0] !== quotedLine) return null;
-    if (labeledReading[1]) return readingValue;
-    if (typeof context.verifyLedgerAttribution === 'function'
-        && context.verifyLedgerAttribution({ entry, reading, message }) === true) return readingValue;
-    return null;
+    const allNames = new Set([...owners, ...context.roles.flatMap(registeredNames), ...context.knownTargets.flatMap(registeredNames),
+        context.currentUserName].filter(nonempty));
+    const owner = '(' + (allNames.size ? nameAlternatives([...allNames]) : '(?!)') + ')[ \\t]*(?:的|[·.:：])?[ \\t]*';
+    const connector = '[ \\t]*(设(?:置|定)?为|改为|改成|调整为|[:：=]|现在是|当前为|升至|降至|变为|达到|为|是)?[ \\t]*';
+    const token = entry.kind === 'stage' ? nameAlternatives(entry.stages.map(stage => stage.name))
+        : '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[ \\t]*[%％])?';
+    const field = new RegExp('(?:' + owner + ')?' + key + connector + '(' + token + ')', 'gu');
+    const otherNames = [...allNames].filter(name => !owners.includes(name));
+    const otherHeading = otherNames.length
+        ? new RegExp('(?:' + nameAlternatives(otherNames) + ')的[^\\s，,。！？!?；;：:]+[ \\t]+$', 'u') : null;
+    const matches = [...message.text.matchAll(field)].filter(match => match[1] ? owners.includes(match[1])
+        : !otherHeading?.test(message.text.slice(0, match.index)));
+    if (matches.length !== 1) return null;
+    const [match] = matches;
+    const start = match.index, end = start + match[0].length;
+    if (start < evidence.passageStart || end > evidence.passageEnd || match[3] !== value) return null;
+    // Preserve qualifiers around a short quoted value, including a clipped range or denominator.
+    const before = message.text.slice(0, start).split(/[。！？!?；;\n]/u).at(-1);
+    const after = message.text.slice(end).split(/[。！？!?；;\n]/u)[0];
+    if ((entry.kind === 'stage' && /^[\p{L}\p{N}_]/u.test(after)) || /^[A-Za-z_]/u.test(after)
+        || /(?:如果|假如|假设|举例|示例|例如|并非|并不是|不是|尚未|还没|目标是|希望|预计|传闻)[^，,]*$/u.test(before)
+        || /^(?:\.\d|[\d%％]|[ \t]*(?:[~～\/／]|至[+-]?\d|[-–—][+-]?\d|仅为示例|只是示例|只是举例|是误报|是假的))/u.test(after)) return null;
+    const fromPlayer = message.isUser === true && nonempty(context.currentUserId)
+        && (!message.speakerId || message.speakerId === context.currentUserId);
+    const commandPrefix = /^(?:\s*|\s*(?:我(?:现在|要)?|请)?\s*(?:明确|直接)?\s*(?:指定|设定|设置|将|把)[：:，,\s]*(?:将|把)?\s*)$/u;
+    const plainUserField = fromPlayer && commandPrefix.test(before)
+        && context.ledgerEntries.filter(row => row.enabled !== false && row.key === entry.key).length === 1;
+    if (!match[1] && !plainUserField
+        && context.verifyLedgerAttribution?.({ entry, reading, message }) !== true) return null;
+    if (hasRawText && /^[+-]/u.test(value) && !match[2]) {
+        context.report('ledger-delta-needs-value');
+        return null;
+    }
+    const setVerb = /^(?:设(?:定|置)?为|改为|改成|调整为)$/u.test(match[2] ?? '');
+    if (hasRawText && fromPlayer && commandPrefix.test(before) && (setVerb || /(?:指定|设置|设定)/u.test(before))) {
+        readingValue.directOverride = true;
+    }
+    return readingValue;
 }

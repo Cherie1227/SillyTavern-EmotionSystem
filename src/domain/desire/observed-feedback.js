@@ -1,4 +1,5 @@
 import { desireId } from './records.js';
+import { scheduledOpportunity, verifiedOpening } from './opportunity.js';
 
 const actionResponses = new Set(['acted', 'restrained', 'deferred']);
 const outcomeStatuses = new Set(['success', 'failure', 'partial', 'unknown']);
@@ -16,9 +17,10 @@ export function locateCurrentDesireEvidence(current) {
         if (!nonempty(evidence?.evidenceId) || !nonempty(evidence.quote)) return null;
         const message = messagesByRef.get(evidence.messageRef);
         if (!message) return null;
-        const offset = message.text.indexOf(evidence.quote);
+        const offset = evidence.passageStart ?? message.text.indexOf(evidence.quote);
         // An exact quote may still occur more than once.
-        if (offset < 0 || message.text.indexOf(evidence.quote, offset + 1) !== -1) return null;
+        if (!Number.isSafeInteger(offset) || offset < 0 || message.text.slice(offset, offset + evidence.quote.length) !== evidence.quote
+            || (evidence.passageStart === undefined && message.text.indexOf(evidence.quote, offset + 1) !== -1)) return null;
         return { message, offset };
     };
 }
@@ -34,7 +36,8 @@ export function compareDesireEvidencePosition(left, right) {
 function confirmReply(signal, emotionEvents, characterId, currentUserId, desireTarget) {
     if (signal.kind === 'opportunityChange') {
         return signal.before === 'blocked' && signal.after === 'available'
-            ? { kind: signal.kind, before: signal.before, after: signal.after, ...quoteFields(signal) }
+            ? { kind: signal.kind, before: signal.before, after: signal.after,
+                ...(signal.actionRef && { actionRef: signal.actionRef }), ...quoteFields(signal) }
             : null;
     }
     if (signal.kind !== 'newRoot' && signal.kind !== 'rootDelta') return null;
@@ -58,6 +61,7 @@ function confirmReply(signal, emotionEvents, characterId, currentUserId, desireT
 /** Order this desire's accepted observations by exact current-text position (§7.5). */
 export function observedDesireFeedback(desire, observations, {
     current = [], locateEvidence = locateCurrentDesireEvidence(current), characterId, currentUserId, emotionEvents = [],
+    previousMinute, storyMinute,
 } = {}) {
     const ordered = [];
     const canReceiveReply = nonempty(currentUserId) && nonempty(characterId) && characterId !== currentUserId;
@@ -68,10 +72,13 @@ export function observedDesireFeedback(desire, observations, {
         const actionEvidence = directAction ? observation.responseEvidence
             : response === 'restrained' ? observation.silenceEvidence : null;
         const action = locateEvidence(actionEvidence);
-        if (action && validStrength(observation.responseStrength)) {
+        const reclassified = response === 'restrained' && observation.reclassifiedFrom === 'deferred';
+        if (action && (validStrength(observation.responseStrength) || reclassified)) {
             ordered.push({
                 ...action, event: {
-                    kind: 'action', response, strength: observation.responseStrength, ...quoteFields(actionEvidence),
+                    kind: 'action', response, ...quoteFields(actionEvidence),
+                    ...(reclassified ? { reclassifiedFrom: 'deferred' } : { strength: observation.responseStrength }),
+                    ...(Number.isSafeInteger(storyMinute) && { storyMinute }),
                 },
             });
         }
@@ -84,8 +91,12 @@ export function observedDesireFeedback(desire, observations, {
                 },
             });
         }
-        const reply = canReceiveReply ? locateEvidence(replySignal) : null;
-        if (reply?.message.isUser === true && reply.message.speakerId === currentUserId) {
+        const reply = locateEvidence(replySignal);
+        const bound = replySignal?.actionRef && reply && verifiedOpening(replySignal, {
+            lastAction: desire.motivation?.lastAction, lastActionRef: desire.motivation?.lastActionEvidence,
+        }, reply.message, replySignal.quote, currentUserId);
+        if (replySignal?.actionRef && !bound) continue;
+        if (bound || (canReceiveReply && reply?.message.isUser === true && reply.message.speakerId === currentUserId)) {
             const signal = confirmReply(replySignal, emotionEvents, characterId, currentUserId, desire.target);
             if (signal) ordered.push({ ...reply, event: { kind: 'reply', signal } });
         }
@@ -94,6 +105,9 @@ export function observedDesireFeedback(desire, observations, {
     ordered.sort((left, right) => compareDesireEvidencePosition(left, right) || eventOrder[left.event.kind] - eventOrder[right.event.kind]);
     const lastActionIsKnown = nonempty(desire.motivation?.lastActionEvidence);
     const firstAction = ordered.find(({ event }) => event.kind === 'action');
-    return ordered.filter(item => item.event.kind !== 'reply' || lastActionIsKnown
+    const events = ordered.filter(item => item.event.kind !== 'reply' || lastActionIsKnown
         || (firstAction && compareDesireEvidencePosition(firstAction, item) < 0)).map(({ event }) => event);
+    const deadline = scheduledOpportunity(desire, previousMinute, storyMinute);
+    if (deadline) events.push({ kind: 'reply', signal: deadline });
+    return events;
 }

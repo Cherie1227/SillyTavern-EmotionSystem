@@ -43,7 +43,7 @@ const current = [
     message('a', '林澄说：「我不替你解释。」'),
 ];
 
-test('§7.5 · sort by current message position and exact quote offset, with action before same-quote outcome', () => {
+test('§7.5 · sort by current message position and exact quote offset, with action before same-quote outcome（R-ACT-12、§7.5 事件结算顺序）', () => {
     const rows = [
         outcome('success', '最后他收到回复。'),
         outcome('partial', '他拿出了信。'),
@@ -60,7 +60,7 @@ test('§7.5 · sort by current message position and exact quote offset, with act
     assert.deepEqual(result[1], { kind: 'action', response: 'acted', strength: 0, ...evidence('z', '他拿出了信。') });
 });
 
-test('§7.5 · only current unambiguous evidence and genuinely present feedback enter settlement', () => {
+test('§7.5 · only current unambiguous evidence and genuinely present feedback enter settlement（R-INJ-09、R-ACT-12）', () => {
     const restraint = {
         response: 'none', silenceKind: 'restrained', responseStrength: 22,
         silenceEvidence: evidence('z', '他松开了拳头。'),
@@ -86,7 +86,7 @@ test('§7.5 · only current unambiguous evidence and genuinely present feedback 
     }), []);
 });
 
-test('§7.5 · a reply needs an earlier action and is ordered using the same exact occurrence rules', () => {
+test('§7.5 · a reply needs an earlier action and is ordered using the same exact occurrence rules（R-ACT-10、R-ACT-11）', () => {
     const userQuote = '林澄允许他进门。';
     const user = message('u', '他在门口敲门。林澄允许他进门。', true);
     const reply = observed({
@@ -109,7 +109,7 @@ test('§7.5 · a reply needs an earlier action and is ordered using the same exa
     }
 });
 
-test('§7.5.1 · only exact same-user accepted D4 events prove new roots or root deltas', () => {
+test('§7.5.1 · only exact same-user accepted D4 events prove new roots or root deltas（R-ACT-10、R-ACT-11）', () => {
     const userQuote = '林澄说：「我不替你解释。」';
     const user = message('u', userQuote, true);
     const settings = { current: [user], characterId: actorId, currentUserId };
@@ -145,7 +145,7 @@ test('§7.5.1 · only exact same-user accepted D4 events prove new roots or root
     assert.equal(applyDesireFeedback(desire(), evaluated).desire.motivation.response, 'acted');
 });
 
-test('§11.6 · a player reply can reactivate an actor’s desire to gain an NPC’s recognition', () => {
+test('§11.6 · a player reply can reactivate an actor’s desire to gain an NPC’s recognition（R-ACT-10、§11.6 欲望目标独立于回应者）', () => {
     const quote = '你交付的结果不对。';
     const current = [message('u', quote, true)];
     const citation = evidence('u', quote);
@@ -169,7 +169,7 @@ test('§11.6 · a player reply can reactivate an actor’s desire to gain an NPC
     assert.deepEqual(unrelated, []);
 });
 
-test('D3 → D4 → D5 · parser evidence and local emotion settlement can verify a real player signal', () => {
+test('D3 → D4 → D5 · parser evidence and local emotion settlement can verify a real player signal（R-ACT-10、R-ACT-13）', () => {
     const userQuote = '林澄说：「我不替你解释。」';
     const user = message('u', userQuote, true);
     const quote = { messageRef: 'u', quote: userQuote };
@@ -204,7 +204,7 @@ test('D3 → D4 → D5 · parser evidence and local emotion settlement can verif
     assert.equal(applyDesireFeedback(desire(), feedback).desire.motivation.response, 'none');
 });
 
-test('D3 resolves unique names in both kinds of new desire against the full roster and preserves freeform targets', () => {
+test('D3 resolves unique names in both kinds of new desire against the full roster and preserves freeform targets（R-DES-02、§11.6 目标身份匹配）', () => {
     const playerId = 'persona:lin.png';
     const actionQuote = '许秋想听取小桐的建议，另外也得整理手边的道具。';
     const permitted = { desire: { analyze: true }, emotion: { analyze: true } };

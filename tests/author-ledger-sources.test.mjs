@@ -20,7 +20,7 @@ const statusTemplate = {
 };
 const card = (...entries) => ({ avatar: 'actor.png', data: { character_book: { entries } } });
 
-test('reads ordered author rules and adjacent registered fields without taking template example values', () => {
+test('reads ordered author rules and adjacent registered fields without taking template example values（R-X-10）', () => {
     const result = collectAuthorLedgerSources(card(stageRule, statusTemplate));
     assert.deepEqual(result.stages, ['陌生', '熟悉', '和解', '重逢']);
     assert.equal(result.initialStage, '陌生');
@@ -31,7 +31,7 @@ test('reads ordered author rules and adjacent registered fields without taking t
     assert.equal(result.templates[0].text, statusTemplate.content);
 });
 
-test('owner-bound linked and embedded books may mirror one another, disabled rules do not register', () => {
+test('owner-bound linked and embedded books may mirror one another, disabled rules do not register（R-X-10）', () => {
     const linkedBooks = [{ name: '作者绑定', entries: {
         10: { ...stageRule, uid: 10 }, 20: { ...statusTemplate, uid: 20 },
         30: { ...stageRule, id: 30, disable: true, content: '【阶段一：假规则】' },
@@ -44,7 +44,7 @@ test('owner-bound linked and embedded books may mirror one another, disabled rul
     assert.equal(collectAuthorLedgerSources({ data: {} }), null);
 });
 
-test('competing author tracks leave the stage unresolved while the independent numeric label stays usable', () => {
+test('competing author tracks leave the stage unresolved while the independent numeric label stays usable（R-X-11）', () => {
     const conflicting = { ...stageRule, id: 30, content: '【阶段一：隔阂】\n【阶段二：对立】' };
     const result = collectAuthorLedgerSources(card(stageRule, statusTemplate, conflicting));
     assert.equal(result.stageConflict, true);
@@ -62,7 +62,7 @@ test('competing author tracks leave the stage unresolved while the independent n
     })).stages, ['陌生', '熟悉']);
 });
 
-test('ordered stage definition is registered even if the card uses no status template', () => {
+test('ordered stage definition is registered even if the card uses no status template（R-X-10）', () => {
     assert.deepEqual(collectAuthorLedgerSources(card({
         ...stageRule, comment: '与玩家的四阶段感情与亲密进阶',
         content: '【任务期 → 动摇期】的转换条件\n【任务期】\n【动摇期】\n【谋划期】\n【确定期】',
@@ -72,12 +72,12 @@ test('ordered stage definition is registered even if the card uses no status tem
     assert.equal(collectAuthorLedgerSources(card({ ...stageRule, comment: '通用任务步骤' })), null);
 });
 
-test('a number mentioned in free prose or an isolated fragment does not register an author readout', () => {
+test('a number mentioned in free prose or an isolated fragment does not register an author readout（R-X-12）', () => {
     const looseFields = { ...statusTemplate, content: '攻略值 27%\n' + cell('攻略值', '[读取百分比]%') };
     assert.equal(collectAuthorLedgerSources(card(looseFields)), null);
 });
 
-test('a rule about a named NPC cannot become the current player stage', () => {
+test('a rule about a named NPC cannot become the current player stage（R-REL-01）', () => {
     const rule = { ...stageRule, comment: '和陆安的关系发展阶段', content: stageRule.content + '\n对玩家的态度见另一章节。' };
     const forOtherPlayer = collectAuthorLedgerSources(card(rule, statusTemplate), { currentUserName: '林澄' });
     assert.equal(forOtherPlayer.stages, undefined);
@@ -86,7 +86,7 @@ test('a rule about a named NPC cannot become the current player stage', () => {
     assert.deepEqual(forNamedPlayer.stages, ['陌生', '熟悉', '和解', '重逢']);
 });
 
-test('a conditional example cannot establish the author initial stage', () => {
+test('a conditional example cannot establish the author initial stage（R-X-11）', () => {
     const example = { ...statusTemplate, content: statusTemplate.content.replace('初始阶段为陌生', '例如初始阶段为陌生') };
     assert.equal(collectAuthorLedgerSources(card(stageRule, example)).initialStage, undefined);
 });

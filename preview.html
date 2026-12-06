@@ -89,93 +89,24 @@
         <span style="opacity:.6">这是 settings.html + style.css 的真实渲染，只把酒馆的 CSS 变量按默认深色主题补齐</span>
         <button id="toggle-theme">切浅色</button>
     </div>
-    <p class="note">
-        看这个页面的时候，重点不是好不好看，而是四件事：<br>
-        ① 控件是不是只有你会用的那几种（开关 / 一个数字 / 两个取几条 / 看计数）<br>
-        ② 每个数字下面那句解释，是不是在说"改它会发生什么、不会发生什么"<br>
-        ③ 有没有哪个控件你根本不会去动 —— 有的话它不该在这里<br>
-        ④ 缺不缺你现在就想调、但页面上没有的东西
-    </p>
+    <p class="note">打开面板可预览角色、判定结果和设置三个页签。聊天和模型操作在酒馆中使用。</p>
     <div id="extensions_settings2"></div>
+    <div id="extensionsMenu"></div>
 </div>
-<script>
-fetch('settings.html')
-    .then((r) => r.text())
-    .then((html) => {
-        document.getElementById('extensions_settings2').innerHTML = html;
-        // 预览页只做静态展示：抽屉默认展开，省一次点击
-        document.querySelectorAll('.inline-drawer-content').forEach((el) => { el.style.display = ''; });
-        document.querySelectorAll('.inline-drawer-icon').forEach((el) => el.classList.add('up'));
-        // 填一些示例值，让空控件不至于看不出形状
-        const sample = {
-            emov2_api_url: 'https://api.deepseek.com/v1',
-            emov2_api_key: 'sk-xxxxxxxxxxxxxxxx',
-            emov2_model: 'deepseek-chat',
-            emov2_temperature: '0.3',
-            emov2_max_tokens: '1024',
-            emov2_max_chars: '3',
-            emov2_context_window: '12',
-            emov2_depth: '2',
-            emov2_emotion_topn: '4',
-            emov2_desire_topn: '2',
-        };
-        for (const [id, value] of Object.entries(sample)) {
-            const el = document.getElementById(id);
-            if (el) el.value = value;
-        }
-        document.querySelectorAll('input[type=checkbox]').forEach((el) => {
-            if (el.id === 'emov2_trigger_regenerate') return;
-            el.checked = true;
-        });
-        document.getElementById('emov2_api_badge').textContent = 'deepseek-chat @ api.deepseek.com';
+<script type="module">
+import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
 
-        // 模型列表：静态示例，看的是排版不是数据
-        const modelIds = ['claude-3-5-haiku', 'claude-3-5-sonnet', 'deepseek-chat', 'deepseek-reasoner',
-            'glm-4-plus', 'gpt-4o', 'gpt-4o-mini', 'qwen2.5-72b-instruct'];
-        document.getElementById('emov2_model_list').innerHTML = modelIds
-            .map((id) => `<button type="button" class="emov2-model-item${id === 'deepseek-chat' ? ' active' : ''}">${id}</button>`)
-            .join('');
-        document.getElementById('emov2_model_status').textContent = '共 8 个 · https://api.deepseek.com/v1 · 2026/2/1 10:00:00';
-
-        // 两套方案互相独立，示例各给两个
-        const profiles = [
-            ['emov2_model_profile', ['便宜跑判定', '主力'], '便宜跑判定'],
-            ['emov2_setting_profile', ['低干扰', '全开'], '低干扰'],
-        ];
-        for (const [id, names, active] of profiles) {
-            const select = document.getElementById(id);
-            select.innerHTML = '<option value="">（未选）</option>'
-                + names.map((n) => `<option${n === active ? ' selected' : ''}>${n}</option>`).join('');
-        }
-
-        // 角色矩阵：静态三行
-        const modules = ['情', '欲', '关', '人', '身', '玩'];
-        const people = [
-            ['我（用户）', [1, 1, 1, 1, 1, 0], true],
-            ['Alice', [1, 1, 1, 0, 1, 0], false],
-            ['Bob', [0, 0, 1, 0, 0, 1], false],
-        ];
-        document.getElementById('emov2_matrix').innerHTML =
-            '<div class="emov2-matrix-head"><span>角色</span>'
-            + modules.map((m) => `<span>${m}</span>`).join('')
-            + '<span></span></div>'
-            + people.map(([name, cells, overridden]) => '<div class="emov2-matrix-row'
-                + (overridden ? '' : ' is-follow') + '">'
-                + `<span class="emov2-matrix-name">${name}</span>`
-                + cells.map((on) => `<input type="checkbox"${on ? ' checked' : ''}>`).join('')
-                + '<span class="menu_button">✕</span></div>').join('');
-        document.getElementById('emov2_matrix_count').textContent = '3 个角色，1 个有单独设置';
-
-        document.getElementById('emov2_log').innerHTML = [
-            '<div class="t-ok">[19:30:01] OK 面板已加载（emotion_system_v2，schema 10）</div>',
-            '<div class="t-ok">[19:30:01] OK 判定 API：deepseek-chat @ api.deepseek.com</div>',
-            '<div class="t-info">[19:30:04] INFO 测试连接：deepseek-chat @ https://api.deepseek.com/v1</div>',
-            '<div class="t-ok">[19:30:04] OK 连接正常 · 812ms · 返回「OK」</div>',
-        ].join('');
-    })
-    .catch((e) => {
-        document.getElementById('extensions_settings2').textContent = '需要 http 方式打开：' + e.message;
-    });
+const host = document.getElementById('extensions_settings2');
+try {
+    const response = await fetch('settings.html');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const content = document.createElement('div');
+    content.innerHTML = await response.text();
+    mountPanelSurface(content, host);
+    bindPanelViews(content);
+} catch (error) {
+    host.textContent = '请从本地 HTTP 服务打开预览。' + error.message;
+}
 
 document.getElementById('toggle-theme').addEventListener('click', (e) => {
     const root = document.documentElement.style;

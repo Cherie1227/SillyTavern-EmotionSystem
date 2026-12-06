@@ -41,8 +41,11 @@ export function installEventHooks(handlers = {}) {
         const eventName = st.eventTypes?.[name] ?? name;
         const wrapped = (...args) => {
             try {
-                if (INVALIDATING.includes(name)) invalidateAnalysis();
-                callback(...args);
+                const silentGeneration = name === 'GENERATION_STARTED' && (args[0] === 'quiet' || args[2] === true);
+                if (INVALIDATING.includes(name) && !silentGeneration) invalidateAnalysis();
+                return Promise.resolve(callback(...args)).catch(error => {
+                    console.error(`[情绪系统 v2] 事件 ${name} 处理失败`, error);
+                });
             } catch (error) {
                 console.error(`[情绪系统 v2] 事件 ${name} 处理失败`, error);
             }
@@ -54,8 +57,26 @@ export function installEventHooks(handlers = {}) {
     return () => disposers.forEach((fn) => fn());
 }
 
-/** 需要判定的三个入口，命名独立出来免得每次都拼字符串 */
-export const JUDGE_ENTRY_EVENTS = ['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'MESSAGE_SWIPED'];
-
-/** 注入时机：拼装提示词之前，这时状态必须是已算完的 */
-export const INJECT_EVENTS = ['GENERATE_BEFORE_COMBINE_PROMPTS'];
+export function turnEventHandlers({ runtime, getContext, getConfig, resetChat, onHistoryChanged, onGeneration, report }) {
+    return {
+        CHAT_CHANGED: resetChat,
+        CHAT_LOADED: resetChat,
+        CHAT_DELETED: resetChat,
+        MESSAGE_EDITED: onHistoryChanged,
+        MESSAGE_DELETED: onHistoryChanged,
+        MESSAGE_SWIPED: onHistoryChanged,
+        MESSAGE_SWIPE_DELETED: onHistoryChanged,
+        MESSAGE_SENT: onHistoryChanged,
+        MESSAGE_RECEIVED(index, type) {
+            if (Number.isInteger(index) && index !== getContext().chat.length - 1) return;
+            if (type === 'quiet' || type === 'impersonate') return;
+            if (['swipe', 'regenerate'].includes(type) && !getConfig().triggerOnRegenerate) return runtime.refresh();
+            // The host waits for this event before painting the message. Join only after rendering.
+            void runtime.run().catch(report);
+        },
+        CHARACTER_MESSAGE_RENDERED: () => runtime.pending(),
+        GENERATION_STARTED(type, options, dryRun) {
+            if (!dryRun && type !== 'quiet') return onGeneration();
+        },
+    };
+}

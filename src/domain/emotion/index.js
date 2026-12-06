@@ -37,6 +37,7 @@ function evidenceCopy(source) {
     return {
         quote,
         evidenceId,
+        ...(Number.isInteger(source.passageStart) && { passageStart: source.passageStart, passageEnd: source.passageEnd }),
         ...(isText(messageRef) ? { messageRef } : {}),
         ...(isText(targetId) ? { targetId } : {}),
         ...(isText(targetId) && isText(targetEvidence?.quote) && isText(targetEvidence?.messageRef)

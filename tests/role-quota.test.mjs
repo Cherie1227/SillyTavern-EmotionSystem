@@ -65,7 +65,7 @@ test('R-ROLE-05 加载无状态的注入配置逐模块关掉并报告，保留�
     assert.equal(saved.modules.emotion.inject, true);
 });
 
-test('无模块配置的名册角色补判定默认值，加载时只启用确有状态的注入', () => {
+test('无模块配置的名册角色补判定默认值，加载时只启用确有状态的注入（R-ROLE-02）', () => {
     const { characterSwitch, diagnostics } = createRoleSwitch({
         characterId: 'npc',
         role: 'npc',
@@ -98,7 +98,7 @@ test('R-ROLE-07 用本轮稳定 speaker、清洗后的名字和已登记别名�
     assert.deepEqual(result.skippedNotPresent, ['history']);
 });
 
-test('两个角色共享名称时文字证据不猜归属，准确 speaker 和唯一别名仍可辨认', () => {
+test('两个角色共享名称时文字证据不猜归属，准确 speaker 和唯一别名仍可辨认（R-ROLE-07）', () => {
     const roles = [
         { characterId: 'first', characterName: '阿月', aliases: ['月老师'] },
         { characterId: 'second', characterName: '阿月', aliases: ['红月', '月老师'] },
@@ -120,7 +120,7 @@ test('两个角色共享名称时文字证据不猜归属，准确 speaker 和�
     assert.deepEqual([...onlySpeaker], ['first']);
 });
 
-test('T-ROLE-07 导入候选完整列出，只建议角色卡和已出场的世界书角色', () => {
+test('T-ROLE-07 导入候选完整列出，只建议角色卡和已出场的世界书角色（R-ROLE-06）', () => {
     const cards = [
         { characterId: 'card1', characterName: '江蓠' },
         { characterId: 'card2', characterName: '白霜' },
@@ -145,7 +145,7 @@ test('T-ROLE-07 导入候选完整列出，只建议角色卡和已出场的世�
     assert.equal(worldEntries[1].suggested, undefined);
 });
 
-test('T-ROLE-08 角色卡超额时先取已出现卡，再按定义顺序填卡，世界书角色不抢名额', () => {
+test('T-ROLE-08 角色卡超额时先取已出现卡，再按定义顺序填卡，世界书角色不抢名额（R-ROLE-07）', () => {
     const cards = ['card1', 'card2', 'card3', 'card4'].map((id, i) => ({ characterId: id, characterName: `卡片${i + 1}` }));
     const worldEntries = [{ entryId: 'npc', characterId: 'npc', characterName: '灯塔守卫', isCharacter: true }];
     const historyMessages = [
@@ -179,7 +179,7 @@ test('R-ROLE-07 比较原楼位与出现轮数，同一楼的名字和别名只�
     assert.deepEqual(result.npcs.map(row => [row.firstAppearance, row.appearanceCount]), [[4, 1], [4, 2], [61, 3]]);
 });
 
-test('保留已存手动角色和开关，已勾选者占一份既有名额，同 ID 来源只建议一次', () => {
+test('保留已存手动角色和开关，已勾选者占一份既有名额，同 ID 来源只建议一次（R-ROLE-06）', () => {
     const savedOn = Object.freeze(role('manual1', Object.freeze({ emotion: Object.freeze({ analyze: true }) }), 'improvised'));
     const savedOff = Object.freeze(role('manual2', Object.freeze({ emotion: Object.freeze({ analyze: false }) }), 'improvised'));
     const cards = [
@@ -201,7 +201,7 @@ test('保留已存手动角色和开关，已勾选者占一份既有名额，�
     assert.deepEqual(result.manualRoles, [savedOn, savedOff]);
 });
 
-test('世界书逐关键词精确匹配已登记角色，记录命中词且未确认条目不进预选', () => {
+test('世界书逐关键词精确匹配已登记角色，记录命中词且未确认条目不进预选（R-ROLE-06）', () => {
     const cards = [{ characterId: 'card', characterName: 'Éclair', aliases: ['Mira Flint'] }];
     const manualRoles = [{ ...role('manual', {}, 'improvised'), characterName: '暮雨', aliases: ['阿暮'] }];
     const worldEntries = [
@@ -223,7 +223,7 @@ test('世界书逐关键词精确匹配已登记角色，记录命中词且未�
     ]);
 });
 
-test('共享关键词和不同关键词指向多个已登记身份时都提示歧义', () => {
+test('共享关键词和不同关键词指向多个已登记身份时都提示歧义（R-ROLE-06）', () => {
     const cards = [
         { characterId: 'a', characterName: 'Mira', aliases: ['Blue'] },
         { characterId: 'b', characterName: 'Grey', aliases: ['ＢＬＵＥ'] },
@@ -237,7 +237,7 @@ test('共享关键词和不同关键词指向多个已登记身份时都提示�
     assert.deepEqual(result.npcs, []);
 });
 
-test('聊天中仅认可已知稳定说话者的名字，并排除明确标记的正则关键词', () => {
+test('聊天中仅认可已知稳定说话者的名字，并排除明确标记的正则关键词（R-ROLE-07）', () => {
     const cards = [{ characterId: 'known', characterName: 'Mira', aliases: ['/月下/u'] }];
     const historyMessages = [
         { speakerId: 'known', speakerName: 'Shade', text: '外面的天暗了。' },
@@ -263,7 +263,7 @@ test('聊天中仅认可已知稳定说话者的名字，并排除明确标记�
     assert.deepEqual(result.suggestedIds, ['known']);
 });
 
-test('T-X-36 仅超额时筛选在场角色，不用缺席角色补名额', () => {
+test('T-X-36 仅超额时筛选在场角色，不用缺席角色补名额（R-X-19）', () => {
     const roles = ['a', 'b', 'c', 'd', 'e'].map(id => role(id));
     const result = select({ roles, presentIds: new Set(['c', 'd', 'e']) });
     assert.deepEqual(ids(result), ['c', 'd', 'e']);
@@ -280,7 +280,7 @@ test('T-X-36 仅超额时筛选在场角色，不用缺席角色补名额', () =
     assert.deepEqual(belowLimit.skippedNotPresent, []);
 });
 
-test('T-X-36 强度为当前 user 六字段的最大绝对值，缺席与受配额淘汰独立', () => {
+test('T-X-36 强度为当前 user 六字段的最大绝对值，缺席与受配额淘汰独立（R-X-19）', () => {
     const roles = ['b', 'a', 'c'].map(id => role(id));
     const presentIds = new Set(['a', 'b']);
     for (const sign of [-1, 1]) {
@@ -296,7 +296,7 @@ test('T-X-36 强度为当前 user 六字段的最大绝对值，缺席与受配�
     }
 });
 
-test('T-X-36 同分按稳定 ID，字段无效、来源错人、目标为 NPC 均不抬高分数', () => {
+test('T-X-36 同分按稳定 ID，字段无效、来源错人、目标为 NPC 均不抬高分数（R-X-19）', () => {
     const roles = ['z', 'other', 'invalid', 'a', 'mapped', 'badSubject', 'player'].map(id => role(id));
     const getRelationship = readRelationsById({
         a: relation('a', { trust: -60 }),
@@ -317,7 +317,7 @@ test('T-X-36 同分按稳定 ID，字段无效、来源错人、目标为 NPC �
     assert.deepEqual(result.truncatedByQuota, ['badSubject', 'invalid', 'other', 'player']);
 });
 
-test('T-X-36 没有可唯一定位的 user 时跳过关系读取，按同分规则选人', () => {
+test('T-X-36 没有可唯一定位的 user 时跳过关系读取，按同分规则选人（R-X-19）', () => {
     const result = select({
         roles: [role('z'), role('a')],
         currentUserId: null,
@@ -328,7 +328,7 @@ test('T-X-36 没有可唯一定位的 user 时跳过关系读取，按同分规�
     assert.deepEqual(ids(result), ['a']);
 });
 
-test('T-INT-13 判定与注入各自过滤模块、按角色计数，保留只注入不判定', () => {
+test('T-INT-13 判定与注入各自过滤模块、按角色计数，保留只注入不判定（R-X-19）', () => {
     const bothDirections = Object.fromEntries(ROLE_MODULES.map(module => [module, Object.freeze({ analyze: true, inject: true })]));
     const roles = Object.freeze([
         role('a', Object.freeze(bothDirections)),
@@ -355,7 +355,7 @@ test('T-INT-13 判定与注入各自过滤模块、按角色计数，保留只�
     assert.equal(roles[2].modules.relation.inject, true);
 });
 
-test('按 ID 去重并沿用已解析的配置，角色来源不改配额', () => {
+test('按 ID 去重并沿用已解析的配置，角色来源不改配额（R-ROLE-01）', () => {
     const explicit = Object.freeze({ emotion: { analyze: true } });
     const roles = [
         role('a', explicit, 'improvised'),
@@ -372,7 +372,7 @@ test('按 ID 去重并沿用已解析的配置，角色来源不改配额', () =
     assert.deepEqual(result.skippedNotPresent, []);
 });
 
-test('T-INT-13 两侧各用其配额，同一角色可在一侧淘汰且另一侧入选', () => {
+test('T-INT-13 两侧各用其配额，同一角色可在一侧淘汰且另一侧入选（R-X-19）', () => {
     const roles = ['c', 'a', 'b', 'd', 'e'].map(id => role(id, { emotion: { analyze: id !== 'e', inject: true } }));
     const presentIds = new Set(['a', 'b', 'c', 'e']);
     const hasModuleState = id => id !== 'b' && id !== 'c';
@@ -393,7 +393,7 @@ test('T-INT-13 两侧各用其配额，同一角色可在一侧淘汰且另一�
     assert.deepEqual(inject.truncatedByQuota, ['e']);
 });
 
-test('T-INT-17 手动只取合格的点名角色，超额按强度和 ID 截断且不筛在场', () => {
+test('T-INT-17 手动只取合格的点名角色，超额按强度和 ID 截断且不筛在场（R-X-20）', () => {
     const roles = [
         role('z'), role('c'), role('a'),
         role('o', { emotion: { analyze: false }, desire: { inject: true } }),

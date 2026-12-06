@@ -32,6 +32,7 @@ function evidenceFor(message, quote, sourceId) {
     if (start < 0 || message.text.indexOf(quote, start + 1) >= 0) return null;
     const evidence = exactEvidence({ messageRef: message.messageRef, quote }, {
         current: new Map([[message.messageRef, message]]),
+        characterId: message.speakerId,
         report: () => null,
     });
     return evidence && { ...evidence, sourceId };

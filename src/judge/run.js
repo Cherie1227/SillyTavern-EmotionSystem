@@ -177,6 +177,8 @@ export async function runJudgement(frame, {
     const afterDecoding = availability();
     if (afterDecoding) return result(afterDecoding);
     diagnostics.push(...(parsed?.diagnostics ?? []));
-    return parsed?.ok ? result('accepted', { parsed })
+    return parsed?.ok ? result('accepted', { parsed, evaluatedRoles: scoped.map(({ characterId, modules }) => ({
+        characterId, modules: modules.filter(key => !parsed.failedCharacterSections?.some(row => row.characterId === characterId && row.section === key)),
+    })) })
         : result('failed', { reason: 'invalid-detail', stage: 'detail', parsed });
 }

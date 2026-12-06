@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 import test from 'node:test';
 
 import { createDesire, desireId, pairedEmotionEvents } from '../../src/domain/desire/records.js';
@@ -9,7 +10,7 @@ const approach = { rootCategory: '亲近／融合', polarity: 0, target };
 const explicit = { ...approach, type: '多陪她坐一会儿', quote: '他还想坐一会儿。' };
 const candidate = { ...approach, rootId: 'joy', quote: '他还想坐一会儿。' };
 
-test('T-DES-07/13｜欲望键仅随角色、槽位、极性或规范化目标改变', () => {
+test('T-DES-07/13｜欲望键仅随角色、槽位、极性或规范化目标改变（R-DES-02、R-DES-14）', () => {
     const id = desireId(actor, explicit);
     assert.match(id, /^desire:[0-9a-f]{64}$/u);
     assert.equal(desireId(actor, { ...explicit, quote: '另一楼的引句', type: '留在这里' }), id);
@@ -25,7 +26,7 @@ test('T-DES-07/13｜欲望键仅随角色、槽位、极性或规范化目标改
     assert.equal(desireId(actor, { ...approach, rootCategory: '任意标签' }), null);
 });
 
-test('显式新记录保留正文锚点及零执着，机会与冲动留在轮次投影中', () => {
+test('显式新记录保留正文锚点及零执着，机会与冲动留在轮次投影中（R-DES-01、R-DES-03、R-DES-06）', () => {
     const desire = createDesire(actor, { ...explicit, impulse: 100, readiness: 1, drive: 100 });
     assert.deepEqual(JSON.parse(JSON.stringify(desire)), {
         id: desireId(actor, explicit),
@@ -38,16 +39,16 @@ test('显式新记录保留正文锚点及零执着，机会与冲动留在轮�
     assert.equal(createDesire(actor, { ...explicit, type: '' }), null);
 });
 
-test('T-DES-12｜推断至少需要正文锚点、已证实的正向候选根和净激活', () => {
+test('T-DES-12｜推断至少需要正文锚点、已证实的正向候选根和净激活（R-DES-12、R-EMO-13）', () => {
     const proven = { inferredFrom: ['joy', 'fear', 'pride', 'joy'], activation: 0.3025 };
     const desire = createDesire(actor, candidate, proven);
     assert.equal(desire.id, desireId(actor, explicit));
     assert.equal(desire.type, approach.rootCategory);
     assert.equal(desire.inferred, true);
     assert.deepEqual(desire.inferredFrom, ['joy', 'pride']);
-    assert.equal(desire.drive, 27.5625);
+    assertNear(desire.drive, 27.5625);
     assert.equal(desire.urgency, 10);
-    assert.equal(createDesire(actor, candidate, { ...proven, activation: 0.25 }).drive, 26.25);
+    assertNear(createDesire(actor, candidate, { ...proven, activation: 0.25 }).drive, 26.25);
 
     assert.equal(createDesire(actor, candidate), null);
     assert.equal(createDesire(actor, { ...candidate, quote: '' }, proven), null);
@@ -58,7 +59,7 @@ test('T-DES-12｜推断至少需要正文锚点、已证实的正向候选根和
     assert.equal(createDesire(actor, { ...candidate, rootCategory: 'giveTake', polarity: -1 }, proven).type, '索取');
 });
 
-test('建立推断的候选范围只读取同角色和已确认的同一目标，排除中性根和反馈', () => {
+test('建立推断的候选范围只读取同角色和已确认的同一目标，排除中性根和反馈（R-DES-12、R-EMO-12）', () => {
     const event = {
         phase: 'currentObservation', operation: 'stimulus', characterId: actor,
         rootId: 'joy', targetId: target, evidenceId: 'story', targetEvidence: { evidenceId: 'target' },
@@ -78,7 +79,7 @@ test('建立推断的候选范围只读取同角色和已确认的同一目标�
     assert.deepEqual(pairedEmotionEvents({ ...approach, target: '' }, actor, events), []);
 });
 
-test('a delayed effect can reach its originating desire by stable sourceId without manufacturing a native target', () => {
+test('a delayed effect can reach its originating desire by stable sourceId without manufacturing a native target（R-ACT-18、R-DES-02）', () => {
     const existing = createDesire(actor, explicit);
     const delayed = {
         characterId: actor, phase: 'queuedFeedback', sourceId: existing.id,

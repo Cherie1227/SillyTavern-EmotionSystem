@@ -56,7 +56,7 @@ const confirmed = (entry, characterName = entry.suggestedName, profileExcerpt) =
     profileExcerpt,
 });
 
-test('author status loads the selected card bindings and drops a response after the turn changes', async () => {
+test('author status loads the selected card bindings and drops a response after the turn changes（R-X-10）', async () => {
     const { current } = setup();
     current.characters[0].data.extensions = { world: '角色玩法' };
     current.characters.push({ avatar: 'other.png', name: '旁人', data: { extensions: { world: '旁人的玩法' } } });
@@ -82,7 +82,7 @@ test('author status loads the selected card bindings and drops a response after 
     assert.deepEqual(await pending, []);
 });
 
-test('关联世界书覆盖聊天、角色卡、全局、人设和群组卡片，不扫描未绑定名称', () => {
+test('关联世界书覆盖聊天、角色卡、全局、人设和群组卡片，不扫描未绑定名称（R-ROLE-06）', () => {
     const context = {
         groupId: 0,
         groups: [{ id: 0, members: ['a.png', 'b.png'] }],
@@ -104,7 +104,7 @@ test('关联世界书覆盖聊天、角色卡、全局、人设和群组卡片�
         ['聊天书', '全局书', '另一全局', '人设书', '角色甲', '甲补充', '角色乙']);
 });
 
-test('从当前 SillyTavern 角色主绑定和附加绑定列出条目，与条目标题是否写人名无关', async () => {
+test('从当前 SillyTavern 角色主绑定和附加绑定列出条目，与条目标题是否写人名无关（R-ROLE-06）', async () => {
     const fixture = setup({
         getAssociatedBooks: context => associatedWorldbookNames(context, {
             charLore: [{ name: 'lin', extraBooks: ['附加书'] }],
@@ -128,7 +128,7 @@ test('从当前 SillyTavern 角色主绑定和附加绑定列出条目，与条�
     assert.equal(fixture.saves(), 0);
 });
 
-test('主世界书文件不存在时回读角色卡内嵌书，并保留读取失败的文件名', async () => {
+test('主世界书文件不存在时回读角色卡内嵌书，并保留读取失败的文件名（R-ROLE-06）', async () => {
     const fixture = setup();
     delete fixture.current.chatMetadata.world_info;
     fixture.current.characters[0].data.extensions = { world: '没有导入的世界书' };
@@ -165,7 +165,7 @@ test('主世界书文件不存在时回读角色卡内嵌书，并保留读取�
     await assert.rejects(fixture.importer.confirm(confirmed(entries[0])), /不关联/);
 });
 
-test('未绑定独立世界书的群组简略卡片只加载当前成员，内嵌条目不因同名合并', async () => {
+test('未绑定独立世界书的群组简略卡片只加载当前成员，内嵌条目不因同名合并（R-ROLE-06）', async () => {
     const fixture = setup();
     const sharedBook = name => ({
         name: '世界书',
@@ -197,7 +197,7 @@ test('未绑定独立世界书的群组简略卡片只加载当前成员，内�
     assert.equal((await fixture.importer.confirm(confirmed(entries[1]))).characterName, '江遥');
 });
 
-test('确认前只读。明确姓名和已知别名作建议，到处出现的人名与正则词不视为身份', async () => {
+test('确认前只读。明确姓名和已知别名作建议，到处出现的人名与正则词不视为身份（R-ROLE-06）', async () => {
     const fixture = setup({ entries: [
         loreEntry(1, '姓名档案', '任职说明\n姓名：钟宁', { key: ['独立角色'] }),
         loreEntry(2, '旧昵称', '档案内容', { key: ['阿澄'] }),
@@ -217,7 +217,7 @@ test('确认前只读。明确姓名和已知别名作建议，到处出现的�
     assert.equal(fixture.saves(), 0);
 });
 
-test('书籍读取失败单独反馈，其余条目仍可预览', async () => {
+test('书籍读取失败单独反馈，其余条目仍可预览（R-ROLE-06）', async () => {
     const fixture = setup({ entries: [loreEntry(1, '城市', '地理资料')],
         getAssociatedBooks: async () => ['缺失世界书', '人物书'] });
     const result = await fixture.importer.list();
@@ -226,7 +226,7 @@ test('书籍读取失败单独反馈，其余条目仍可预览', async () => {
     assert.equal(fixture.saves(), 0);
 });
 
-test('旧版整条收录继续保留，复用条目时必须提供独立摘录', async () => {
+test('旧版整条收录继续保留，复用条目时必须提供独立摘录（R-ROLE-06）', async () => {
     const fullBody = '她曾是一名勘察员。\n阿城负责城建档案。';
     const fixture = setup({ entries: [loreEntry(0, '未明确姓名的条目', fullBody)] });
     fixture.current.chatMetadata[ROOT_KEY] = { inputFrame: { id: 1 } };
@@ -253,7 +253,7 @@ test('旧版整条收录继续保留，复用条目时必须提供独立摘录',
     assert.equal(fixture.saves(), 2);
 });
 
-test('同一条目可为不同角色逐个确认，依序保存各自的摘录', async () => {
+test('同一条目可为不同角色逐个确认，依序保存各自的摘录（R-ROLE-06）', async () => {
     const firstExcerpt = '姓名：夏桥\n她曾是一名勘察员。';
     const secondExcerpt = '姓名：孙襄\n他在图书馆工作。';
     const fullBody = firstExcerpt + '\n\n' + secondExcerpt;
@@ -277,7 +277,7 @@ test('同一条目可为不同角色逐个确认，依序保存各自的摘录',
     assert.equal(fixture.saves(), 2);
 });
 
-test('已收录的名称、别名和相同摘录不能再次收录，新增摘录必须逐字连续', async () => {
+test('已收录的名称、别名和相同摘录不能再次收录，新增摘录必须逐字连续（R-ROLE-06）', async () => {
     const fixture = setup({ entries: [loreEntry(1, '同行者', '夏桥在测绘。 \n孙襄在打理图书馆。')] });
     const [row] = (await fixture.importer.list()).entries;
     await fixture.importer.confirm(confirmed(row, '夏桥', '夏桥在测绘。'));
@@ -302,7 +302,7 @@ test('已收录的名称、别名和相同摘录不能再次收录，新增摘�
     assert.equal(fixture.saves(), 2);
 });
 
-test('禁用和记忆条目仍显示但不能导入，卡片和用户同名不会被重复创建', async () => {
+test('禁用和记忆条目仍显示但不能导入，卡片和用户同名不会被重复创建（R-ROLE-06）', async () => {
     const fixture = setup({ entries: [
         loreEntry(1, '禁用姓名条目', '姓名：阿南', { disable: true }),
         loreEntry(2, '历史内容', '<ANIMA_Chat_History_Container>内容</ANIMA_Chat_History_Container>'),
@@ -319,7 +319,7 @@ test('禁用和记忆条目仍显示但不能导入，卡片和用户同名不�
     assert.equal(fixture.saves(), 0);
 });
 
-test('重复 ID、已改动内容和不再关联的书拒绝写入', async () => {
+test('重复 ID、已改动内容和不再关联的书拒绝写入（R-ROLE-06）', async () => {
     const fixture = setup({ entries: [loreEntry(1, '公开档案', '姓名：钟宁')] });
     const [row] = (await fixture.importer.list()).entries;
     const source = fixture.books.get('人物书').entries;
@@ -334,7 +334,7 @@ test('重复 ID、已改动内容和不再关联的书拒绝写入', async () =>
     assert.equal(fixture.saves(), 0);
 });
 
-test('异步读取期间切出又切回，旧确认仍作废且两个聊天都不获写入', async () => {
+test('异步读取期间切出又切回，旧确认仍作废且两个聊天都不获写入（R-ROLE-06）', async () => {
     let release;
     let loading;
     let entered;
@@ -361,7 +361,7 @@ test('异步读取期间切出又切回，旧确认仍作废且两个聊天都�
     assert.equal(fixture.saves(), 0);
 });
 
-test('存档写入失败时回滚，随后可以重试同一确认', async () => {
+test('存档写入失败时回滚，随后可以重试同一确认（R-ROLE-06）', async () => {
     let shouldFail = true;
     const fixture = setup({ entries: [loreEntry(1, '档案', '姓名：钟宁')],
         saveMetadata() { if (shouldFail) throw new Error('宿主保存失败'); } });
@@ -373,7 +373,7 @@ test('存档写入失败时回滚，随后可以重试同一确认', async () =>
     assert.equal(readWorldbookRoles().length, 1);
 });
 
-test('双击确认也有且只有一个收录记录和一次保存', async () => {
+test('双击确认也有且只有一个收录记录和一次保存（R-ROLE-06）', async () => {
     const fixture = setup({ entries: [loreEntry(1, '档案', '姓名：钟宁')] });
     const [row] = (await fixture.importer.list()).entries;
     const results = await Promise.allSettled([

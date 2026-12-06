@@ -1,6 +1,6 @@
 import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
 import { isDescriptiveFacet } from '../domain/personality/index.js';
-import { acceptedLoadAmount, deriveRealtimeReadings, INITIAL_REALTIME_STATE, RESTING_HEART_RATE } from '../domain/realtime/index.js';
+import { acceptedLoadAmount, projectCharacterVitals, INITIAL_REALTIME_STATE } from '../domain/realtime/index.js';
 import { motionReadingLabel, padReadingLabel } from '../domain/realtime/scales.js';
 
 export const JUDGEMENT_SECTION_LABELS = Object.freeze({
@@ -20,13 +20,6 @@ const EMOTIONS = {
     hope: '期待', attraction: '心动', shame: '羞耻', guilt: '内疚',
 };
 const PAD_LABELS = { p: '愉悦度', a: '唤醒度', d: '掌控感' };
-const INITIAL_METRICS = [
-    ...Object.entries(PAD_LABELS).map(([axis, label]) => [label, INITIAL_REALTIME_STATE.pad[axis]]),
-    ['运动强度', INITIAL_REALTIME_STATE.motion],
-    ['压力', INITIAL_REALTIME_STATE.load.stress],
-    ['疲劳', INITIAL_REALTIME_STATE.load.fatigue],
-];
-const INITIAL_ENERGY = deriveRealtimeReadings(INITIAL_REALTIME_STATE).energy;
 const RELATIONSHIP_LABELS = {
     liking: '好感', trust: '信任', respect: '尊重', attachment: '依恋', tension: '紧张', resentment: '积怨',
 };
@@ -81,7 +74,7 @@ function renderMetrics(doc, values) {
 }
 
 function renderSection(doc, name, {
-    lines = [], metrics = [], evidence = [], primary, note, failed, vitals = [],
+    lines = [], metrics = [], evidence = [], primary, note, failed, vitals = [], heartFactors,
 }) {
     const section = element(doc, 'section', undefined, 'emov2-result-block');
     section.append(element(doc, 'h5', name));
@@ -103,6 +96,15 @@ function renderSection(doc, name, {
     if (vitals.length) {
         const readings = element(doc, 'details', undefined, 'emov2-result-technical');
         readings.append(element(doc, 'summary', '生理读数'), renderMetrics(doc, vitals));
+        if (heartFactors) {
+            const factors = element(doc, 'details');
+            const signed = value => (value > 0 ? '+' : '') + number(value);
+            factors.append(element(doc, 'summary', '心率计算依据'), renderMetrics(doc, [
+                ['静息基线', number(heartFactors.baseline)], ['唤醒影响', signed(heartFactors.arousal)],
+                ['运动影响', signed(heartFactors.motion)], ['压力影响', signed(heartFactors.load)],
+            ]));
+            readings.append(factors);
+        }
         section.append(readings);
     }
     return section;
@@ -130,7 +132,7 @@ function emotionData(rows, computation, targetName) {
     return { lines, metrics, evidence };
 }
 
-function stateData(rows, computation) {
+function stateData(rows, computation, committedVitals) {
     const lines = [];
     const observed = new Map();
     const evidence = [];
@@ -161,15 +163,21 @@ function stateData(rows, computation) {
             evidence.push(delta);
         }
     }
-    const fatigue = observed.get('疲劳');
-    const energy = fatigue === undefined ? number(INITIAL_ENERGY)
-        : fatigue === '待试算' ? fatigue : number(deriveRealtimeReadings(computation).energy);
+    const state = {
+        pad: { ...INITIAL_REALTIME_STATE.pad, ...computation?.pad }, motion: computation?.motion ?? INITIAL_REALTIME_STATE.motion,
+        load: { ...INITIAL_REALTIME_STATE.load, ...computation?.load },
+    };
+    const metrics = [...Object.entries(PAD_LABELS).map(([key, label]) => [label, state.pad[key]]),
+        ['运动强度', state.motion], ['压力', state.load.stress], ['疲劳', state.load.fatigue]];
+    const readings = committedVitals ?? projectCharacterVitals(state);
+    const energy = observed.get('疲劳') === '待试算' ? '待试算' : number(readings.energy);
     return {
         lines, evidence,
-        metrics: INITIAL_METRICS.map(([label, initial]) => [label, observed.get(label) ?? number(initial)]),
+        metrics: metrics.map(([label, value]) => [label, observed.get(label) ?? number(value)]),
+        heartFactors: readings.heartRate.breakdown,
         vitals: [
-            ['静息心率', `${RESTING_HEART_RATE} 次/分`],
-            ['呼吸', '待校准'],
+            ['心率', number(readings.heartRate.bpm) + ' 次/分'],
+            ['呼吸', number(readings.breath) + ' 次/分'],
             ['面色', '待接入'], ['指尖温度', '待接入'],
             ['剩余精力', energy],
         ],
@@ -299,7 +307,7 @@ function personalityData(rows, computation) {
 
 export function renderJudgementCards(container, {
     participants = [], observations = {}, calculation, currentUserId, currentUserName, failedSections = [],
-    relationshipStatuses = [],
+    relationshipStatuses = [], vitals,
 } = {}) {
     const doc = container.ownerDocument;
     const names = new Map(participants.map(role => [role.characterId, role.name || role.characterId]));
@@ -336,7 +344,7 @@ export function renderJudgementCards(container, {
             const data = {
                 emotion: () => emotionData(rows, character?.emotion, targetName),
                 desire: () => desireData(rows, character?.desire, targetName),
-                state: () => stateData(rows, character?.realtime),
+                state: () => stateData(rows, character?.realtime, vitals?.[characterId]),
                 relationship: () => relationshipData(rows, character?.relationship, status, currentUserId, targetName, failed.has(key)),
                 personality: () => personalityData(rows, character?.personality),
             }[key]();

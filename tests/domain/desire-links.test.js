@@ -15,7 +15,7 @@ function assertNear(actual, expected) {
     assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≈ ${expected}`);
 }
 
-test('E-LINK classifies all slots and fills the 25 family cells (T-DES-19)', () => {
+test('E-LINK classifies all slots and fills the 25 family cells (T-DES-19)（R-EMO-12、E-LINK 族级矩阵）', () => {
     const slots = {
         approach: ['亲近／融合', '情欲', '被认可', '被需要', '好奇／探知', 'giveTake'],
         power: ['支配／控制', '占有／排他', '保护'],
@@ -51,7 +51,7 @@ test('E-LINK classifies all slots and fills the 25 family cells (T-DES-19)', () 
     assert.equal(effectiveLink('joy', '__proto__'), 0);
 });
 
-test('E-LINK applies all six overrides and keeps other pairings on the family sign', () => {
+test('E-LINK applies all six overrides and keeps other pairings on the family sign（R-EMO-12、E-LINK 槽位覆写）', () => {
     for (const category of ['报复／惩罚', '自我惩罚']) {
         assert.equal(effectiveLink('attraction', category), 0);
         assert.equal(effectiveLink('resignation', category), -1);
@@ -79,7 +79,7 @@ test('E-LINK applies all six overrides and keeps other pairings on the family si
     assert.equal(effectiveLink('joy', 'giveTake'), 1);
 });
 
-test('paired push and resistance each take the strongest root (T-DES-16–18, T-DES-21)', () => {
+test('paired push and resistance each take the strongest root (T-DES-16–18, T-DES-21)（R-EMO-12、§5.6.1 推力与阻力）', () => {
     const category = '亲近／融合';
     const gains = ['joy', 'hope', 'relief', 'pride', 'attraction'].map(rootId => fromWeight(rootId, 0.36));
     assertNear(activationFor(category, gains).activation, 0.36);
@@ -97,7 +97,7 @@ test('paired push and resistance each take the strongest root (T-DES-16–18, T-
     assertNear((lower + upper) / 2, 0.5);
 });
 
-test('low individual weights resist activation before the net urgency threshold (T-DES-20)', () => {
+test('low individual weights resist activation before the net urgency threshold (T-DES-20)（R-EMO-13、§5.6.1 单根权重）', () => {
     const category = '亲近／融合';
     const push = fromWeight('joy', 0.30);
     const net = activationFor(category, [push, fromWeight('anger', 0.20)]);
@@ -108,7 +108,7 @@ test('low individual weights resist activation before the net urgency threshold 
     assertNear(composeUrgency(0, 30, activationFor(category, [push]).activation), 40.5);
 });
 
-test('pairing relevance defaults to 1 and multiplies squared settled strength once', () => {
+test('pairing relevance defaults to 1 and multiplies squared settled strength once（R-EMO-12、§5.6 情绪权重）', () => {
     const category = '被认可';
     assertNear(activationFor(category, [{ rootId: 'joy', strength: 80 }]).activation, 0.64);
     assertNear(activationFor(category, [{ rootId: 'joy', strength: 80, relevance: null }]).activation, 0.64);
@@ -116,7 +116,7 @@ test('pairing relevance defaults to 1 and multiplies squared settled strength on
     assertNear(activationFor(category, [{ rootId: 'anger', strength: 100, relevance: 0.5 }]).resist, 0.25);
 });
 
-test('inference uses only the part of each settled root attributable to the named target', () => {
+test('inference uses only the part of each settled root attributable to the named target（R-DES-12、R-EMO-12）', () => {
     const desire = { rootCategory: '被认可', target: 'colleague' };
     const roots = {
         joy: { rootId: 'joy', value: 100, sources: [
@@ -138,7 +138,7 @@ test('inference uses only the part of each settled root attributable to the name
     assert.equal(inferredActivationFor({ ...desire, target: '' }, roots).activation, 0);
 });
 
-test('a paired queued event can contribute to the existing inference that emitted it', () => {
+test('a paired queued event can contribute to the existing inference that emitted it（R-DES-12、R-ACT-18）', () => {
     const desire = { id: 'existing', rootCategory: '被认可', target: 'colleague' };
     const roots = { hope: { rootId: 'hope', sources: [{ sourceId: 'existing', evidenceId: 'e1', value: 60 }] } };
     const event = { phase: 'queuedFeedback', rootId: 'hope', sourceId: 'existing', evidenceId: 'e1' };

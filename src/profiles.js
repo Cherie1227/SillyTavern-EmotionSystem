@@ -21,8 +21,8 @@ export const SETTING_FIELDS = Object.freeze([
     'judgeEnabled', 'maxCharactersPerCall', 'contextWindow', 'triggerOnRegenerate',
     'injectEnabled', 'injectionDepth',
     'injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState',
-    'emotionTopN', 'desireTopN',
-    'authorGameInject',
+    'emotionTopN', 'desireTopN', 'injectionRoleLimit', 'readingGuide',
+    'authorGameInject', 'authorLedgerEnabled',
 ]);
 
 /** 只挑出列出的键，返回副本。缺失的键不写进结果，免得把 undefined 存进档案 */

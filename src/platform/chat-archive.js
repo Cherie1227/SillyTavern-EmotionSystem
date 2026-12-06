@@ -1,0 +1,252 @@
+import { alignArchive, appendArchive, readArchiveRecord, replayArchive } from '../domain/history/archive.js';
+import { p } from '../domain/params/index.js';
+import { desirePresentation } from '../domain/desire/values.js';
+import { currentPlayerRelationships } from '../domain/relationship/index.js';
+import { activeSwipeText } from './anchor.js';
+import { ROOT_KEY, currentSession } from './context.js';
+
+const LOCAL_ID = 'emotion_system_message_id';
+const writes = new WeakMap();
+const messageDescriptors = new WeakMap();
+const ownerOf = ctx => JSON.stringify([ctx.groupId ?? '', ctx.characterId ?? '', ctx.chatId ?? '']);
+const denied = /^(api[-_]?key|authorization|access[-_]?token|refresh[-_]?token|password|client[-_]?secret)$/i;
+
+function jsonData(input) {
+    return JSON.parse(JSON.stringify(input, (key, value) => {
+        if (denied.test(key)) throw new Error('archive-credentials');
+        if (typeof value === 'function' || typeof value === 'bigint' || (typeof value === 'number' && !Number.isFinite(value)))
+            throw new Error('archive-invalid-input');
+        return value;
+    }));
+}
+
+function withPresentation(state, presentation) {
+    state = currentPlayerRelationships(state, state?.currentUserId);
+    // replayArchive returns an owned copy. Read earlier candidate snapshots without
+    // modifying their signed payload or carrying the obsolete impulse into a new turn.
+    for (const actor of Object.values(state?.characters ?? {})) {
+        if (!actor.desireProjections?.some(row => Object.hasOwn(row, 'impulse'))) continue;
+        const byId = new Map((actor.desire?.desires ?? []).map(record => [record.id, record]));
+        actor.desireProjections = actor.desireProjections.map(row => desirePresentation(byId.get(row.id), row));
+    }
+    return presentation ? { ...state, injection: presentation.xml, forcedDesires: presentation.forcedDesires } : state;
+}
+
+function messagesOf(chat, effectiveBody) {
+    return chat.map((message, index) => {
+        const hostId = message.message_id ?? message.extra?.message_id;
+        const next = {
+            ...(typeof hostId === 'string' && hostId.trim() && { hostId }),
+            ...(Number.isSafeInteger(hostId) && { hostId: String(hostId) }),
+            localId: message.extra?.[LOCAL_ID], sentAt: message.send_date ?? null,
+            speakerId: (message.is_user ? 'user:' : 'role:') + (message.original_avatar || message.name || ''),
+            swipeId: Number.isSafeInteger(message.swipe_id) ? message.swipe_id : Math.max(0, (message.swipes?.length ?? 1) - 1),
+            effectiveBody: effectiveBody(message, index), hidden: Boolean(message.is_system),
+        };
+        const prior = messageDescriptors.get(message);
+        if (prior && prior.hostId === next.hostId && prior.localId === next.localId && prior.sentAt === next.sentAt
+            && prior.speakerId === next.speakerId && prior.swipeId === next.swipeId && prior.effectiveBody === next.effectiveBody
+            && prior.hidden === next.hidden) return prior;
+        messageDescriptors.set(message, Object.freeze(next));
+        return next;
+    });
+}
+
+// The host's convenience save resolves even on some failed writes. Read back this
+// specific chat so a failed disk save never advances the committed revision.
+async function saveToHost(ctx, updated) {
+    const grouped = ctx.groupId !== undefined && ctx.groupId !== null && ctx.groupId !== '';
+    const character = ctx.characters?.[ctx.characterId];
+    const path = grouped ? '/api/chats/group/get' : '/api/chats/get';
+    const query = grouped ? { id: ctx.chatId }
+        : { ch_name: character?.name, file_name: ctx.chatId, avatar_url: character?.avatar };
+    if (!ctx.getRequestHeaders || (!grouped && !character?.avatar)) throw new Error('archive-host-readback-unavailable');
+    const headers = ctx.getRequestHeaders();
+    await ctx.saveMetadata();
+    const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify(query), cache: 'no-store' });
+    if (!response.ok) throw new Error('archive-host-readback-failed');
+    const saved = await response.json();
+    if (!Array.isArray(saved) || JSON.stringify(saved[0]?.chat_metadata?.[ROOT_KEY]?.archive) !== JSON.stringify(updated)) {
+        throw new Error('archive-host-write-unconfirmed');
+    }
+    for (const [index, entry] of updated.index.entries.entries()) {
+        if (entry.messageId?.startsWith('local:') && saved[index + 1]?.extra?.[LOCAL_ID] !== entry.messageId) {
+            throw new Error('archive-host-identity-unconfirmed');
+        }
+    }
+}
+
+export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, effectiveBody = activeSwipeText,
+    hotLimit = p('P-STOR-01'), save = saveToHost, now = Date.now }) {
+    const tickets = new WeakMap();
+
+    function prepare(currentUserId) {
+        const ctx = getContext();
+        if (!ctx?.chatMetadata || !Array.isArray(ctx.chat) || !ctx.chatId) throw new Error('archive-chat-unavailable');
+        const metadata = ctx.chatMetadata;
+        const stored = metadata[ROOT_KEY]?.archive;
+        const owner = ownerOf(ctx);
+        const messages = messagesOf(ctx.chat, effectiveBody);
+        const aligned = alignArchive(stored, { messages, owner, currentUserId, rulesVersion });
+        return { metadata, stored, owner, aligned, messages, currentUserId, session: currentSession(),
+            guard: getGuard?.() };
+    }
+
+    function fresh(ticket) {
+        const ctx = getContext();
+        return currentSession() === ticket.session && (!ticket.guard || ticket.guard.isValid())
+            && ctx.chatMetadata === ticket.metadata && ownerOf(ctx) === ticket.owner
+            && ctx.chatMetadata[ROOT_KEY]?.archive === ticket.stored && ctx.chat.length === ticket.messages.length
+            && messagesOf(ctx.chat, effectiveBody).every((item, index) => item === ticket.messages[index]);
+    }
+
+    async function open({ currentUserId = null } = {}) {
+        const pending = writes.get(getContext()?.chatMetadata);
+        if (pending) await pending;
+        const ticket = prepare(currentUserId);
+        const { aligned } = ticket;
+        const last = aligned.index.entries.at(-1);
+        const head = aligned.active.at(-1);
+        const known = Boolean(head && last?.variant.turnId === head.variant.turnId);
+        const payload = head ? await readArchiveRecord(head) : undefined;
+        const state = withPresentation(await replayArchive(aligned.active, reduce, aligned.archive.head), payload?.presentation);
+        const priorRecords = aligned.active.slice(0, -1);
+        const previous = priorRecords.at(-1);
+        const activeHeadBeforeState = previous ? withPresentation(await replayArchive(priorRecords, reduce),
+            (await readArchiveRecord(previous)).presentation) : undefined;
+        const beforeState = known ? activeHeadBeforeState : state;
+        const activeHeadInput = payload?.input;
+        const activeHeadPosition = head ? aligned.index.entries.findIndex(entry => entry.messageId === head.messageId) : -1;
+        const storedInput = known ? activeHeadInput : undefined;
+        ticket.beforeState = structuredClone(beforeState);
+        const view = {
+            state, beforeState, known, storedInput, activeHeadInput, activeHeadPosition, activeHeadBeforeState,
+            activeHeadPresentation: payload?.presentation, turnId: last?.variant.turnId,
+            revision: aligned.archive.revision, diagnostics: aligned.diagnostics,
+            init: structuredClone(aligned.archive.init), roster: structuredClone(aligned.archive.roster),
+            requiresInitChoice: !aligned.archive.init && !aligned.archive.records.length
+                && ticket.messages.filter(message => !message.hidden && message.effectiveBody.trim()).length >= 2,
+            resolveMessageId: (_source, index) => aligned.index.entries[index]?.variant?.turnId,
+            activeReadingIds: aligned.active.map(row => row.id),
+            async activeReadings(afterId, { beforeHead = false } = {}) {
+                const readings = [];
+                const start = afterId ? aligned.active.findIndex(row => row.id === afterId) + 1 : 0;
+                const end = aligned.active.length - Number(beforeHead);
+                for (const row of aligned.active.slice(start, Math.max(0, end))) {
+                    const { summary } = await readArchiveRecord(row);
+                    readings.push({ id: row.id, summary });
+                }
+                return readings;
+            },
+            async historicalReadings() {
+                return Promise.all(aligned.checked.filter(({ row }) => row.currentUserId === currentUserId
+                    && row.rulesVersion === rulesVersion).map(async ({ row, position, status }) => {
+                    const record = await readArchiveRecord(row);
+                    return { messageId: row.messageId, turnId: row.variant.turnId, position, status, summary: record.summary,
+                        ...(record.presentation && { presentation: record.presentation }) };
+                }));
+            },
+        };
+        tickets.set(view, ticket);
+        return view;
+    }
+
+    function serialize(ticket, action) {
+        const pending = writes.get(ticket.metadata) ?? Promise.resolve();
+        const result = pending.then(action);
+        writes.set(ticket.metadata, result.catch(() => {}));
+        return result;
+    }
+
+    async function persist(ticket, archive, isCurrent) {
+        if (!fresh(ticket) || (isCurrent && !isCurrent())) throw new Error('archive-stale');
+        const ctx = getContext();
+        const metadata = ctx.chatMetadata;
+        const root = metadata[ROOT_KEY] ?? {};
+        if (!root || typeof root !== 'object' || Array.isArray(root)) throw new Error('archive-invalid-root');
+        const revision = archive.revision + 1;
+        const updated = { ...archive, revision };
+        const undo = [];
+        try {
+            for (const [index, entry] of archive.index.entries.entries()) {
+                const message = ctx.chat[index];
+                if (!entry.messageId?.startsWith('local:') || message.extra?.[LOCAL_ID] === entry.messageId) continue;
+                const previous = message.extra?.[LOCAL_ID];
+                const hadExtra = Boolean(message.extra);
+                message.extra ??= {};
+                message.extra[LOCAL_ID] = entry.messageId;
+                undo.push(() => {
+                    if (message.extra?.[LOCAL_ID] !== entry.messageId) return;
+                    if (previous !== undefined) message.extra[LOCAL_ID] = previous;
+                    else delete message.extra[LOCAL_ID];
+                    if (!hadExtra && !Object.keys(message.extra).length) delete message.extra;
+                });
+            }
+            root.archive = updated;
+            metadata[ROOT_KEY] = root;
+            await save(ctx, updated);
+        } catch (error) {
+            if (root.archive === updated) {
+                if (ticket.stored) root.archive = ticket.stored;
+                else delete root.archive;
+                if (metadata[ROOT_KEY] === root && !Object.keys(root).length) delete metadata[ROOT_KEY];
+            }
+            for (const restore of undo) restore();
+            throw error;
+        }
+        return revision;
+    }
+
+    async function commit(view, { input, summary, present, isCurrent }) {
+        const ticket = tickets.get(view);
+        if (!ticket) throw new Error('archive-invalid-view');
+        return serialize(ticket, async () => {
+            if (!fresh(ticket) || (isCurrent && !isCurrent())) throw new Error('archive-stale');
+            if (!view.turnId) throw new Error('archive-ambiguous-message');
+            const latest = getContext().chat.at(-1);
+            if (!latest || latest.is_user || latest.is_system) throw new Error('archive-no-readable-reply');
+            const frozen = jsonData(input);
+            if (frozen.frame && frozen.frame.currentUserId !== ticket.currentUserId) throw new Error('archive-player-mismatch');
+            const state = jsonData(await reduce(structuredClone(ticket.beforeState), frozen));
+            // The archived product has its own integrity digest. Display choices never enter the numerical replay identity.
+            const presentation = present ? jsonData(await present(structuredClone(state), structuredClone(ticket.beforeState))) : undefined;
+            const reading = typeof summary === 'function' ? summary(structuredClone(state)) : summary;
+            const archive = await appendArchive(ticket.aligned, { input: frozen, summary: reading === undefined ? undefined : jsonData(reading),
+                state, presentation, currentUserId: ticket.currentUserId, rulesVersion, hotLimit });
+            archive.init ??= { mode: 'fromNow', at: now() };
+            const revision = await persist(ticket, archive, isCurrent);
+            return { state: withPresentation(state, presentation), revision, turnId: view.turnId, recordId: archive.head.id };
+        });
+    }
+
+    async function sync(options) {
+        const view = await open(options);
+        const ticket = tickets.get(view);
+        if (!ticket.stored || !ticket.aligned.indexChanged) return view;
+        await serialize(ticket, () => persist(ticket, ticket.aligned.archive));
+        return open(options);
+    }
+
+    async function chooseInit(view, mode, roleIds) {
+        if (!['fromNow', 'backfill'].includes(mode)) throw new Error('archive-invalid-init');
+        if (roleIds !== undefined && (!Array.isArray(roleIds)
+            || roleIds.some(id => typeof id !== 'string' || !id.trim()))) throw new Error('archive-invalid-initial-roles');
+        const ticket = tickets.get(view);
+        if (!ticket || ticket.aligned.archive.records.length || ticket.aligned.archive.init) throw new Error('archive-init-complete');
+        const init = { mode, at: now(), ...(roleIds !== undefined && { roleIds: [...new Set(roleIds)] }) };
+        await serialize(ticket, () => persist(ticket, { ...ticket.aligned.archive, init }));
+        return open({ currentUserId: ticket.currentUserId });
+    }
+
+    async function setRoster(view, roleIds, moduleSwitches) {
+        const ticket = tickets.get(view);
+        if (!ticket || !Array.isArray(roleIds) || roleIds.some(id => typeof id !== 'string' || !id.trim())) {
+            throw new Error('archive-invalid-roster');
+        }
+        const roster = { roleIds: [...new Set(roleIds)], ...(moduleSwitches !== undefined && { moduleSwitches: jsonData(moduleSwitches) }) };
+        await serialize(ticket, () => persist(ticket, { ...ticket.aligned.archive, roster }));
+        return open({ currentUserId: ticket.currentUserId });
+    }
+
+    return { open, commit, sync, chooseInit, setRoster };
+}

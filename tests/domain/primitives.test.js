@@ -26,7 +26,7 @@ test('T-NUM-01｜at 边界可达（R-NUM-01）', () => {
     near(at([2, 5], 0.5), 3.5, '线性');
 });
 
-test('T-NUM-02｜at 越界钳制', () => {
+test('T-NUM-02｜at 越界钳制（R-NUM-01、R-NUM-07）', () => {
     assert.equal(at([2, 5], -1), 2);
     assert.equal(at([2, 5], 2), 5);
     // ±Infinity 属非有限数，规范 §3.2.2 明定按 0 处理，故两者都取下界
@@ -34,13 +34,13 @@ test('T-NUM-02｜at 越界钳制', () => {
     assert.equal(at([2, 5], Infinity), 2, '非有限一律按 0，不是按符号取端');
 });
 
-test('T-NUM-03｜at 脏数据按 0 处理，不得炸链路（§3.2.2）', () => {
+test('T-NUM-03｜at 脏数据按 0 处理，不得炸链路（§3.2.2）（R-NUM-01）', () => {
     assert.equal(at([2, 5], NaN), 2);
     assert.equal(at([2, 5], null), 2);
     assert.equal(at([2, 5], undefined), 2);
 });
 
-test('T-NUM-04｜at 不得依赖 Number 隐式转换（Number("")===0 陷阱）', () => {
+test('T-NUM-04｜at 不得依赖 Number 隐式转换（Number("")===0 陷阱）（R-NUM-01）', () => {
     // '' 与 'abc' 两种写法都得到 2，无法区分实现是否做了类型过滤。
     // 可判别的是 '1'：隐式转换会得到 Number('1')===1 → 取上界 5；
     // 先判 typeof 则按脏数据处理 → 取 0 → 下界 2。
@@ -52,7 +52,7 @@ test('T-NUM-04｜at 不得依赖 Number 隐式转换（Number("")===0 陷阱）'
     assert.throws(() => atStrict([2, 5], null), /k 必须为有限数/);
 });
 
-test('at 拒绝非法区间', () => {
+test('at 拒绝非法区间（R-NUM-01）', () => {
     assert.throws(() => at([5, 2], 0.5), /下界大于上界/);
     assert.throws(() => at([2], 0.5), /必须是 \[lo, hi\]/);
     assert.throws(() => at([2, NaN], 0.5), /band\[1\] 必须为有限数/);
@@ -69,7 +69,7 @@ test('T-NUM-05｜clamp 不吞 NaN，必须抛错（R-NUM-07）', () => {
     assert.equal(clamp(42, 0, 100), 42);
 });
 
-test('clamp01 对脏数据兜底为 0（与 clamp 的抛错策略不同，用于 k）', () => {
+test('clamp01 对脏数据兜底为 0（与 clamp 的抛错策略不同，用于 k）（R-NUM-07）', () => {
     assert.equal(clamp01(NaN), 0);
     assert.equal(clamp01(null), 0);
     assert.equal(clamp01(1.5), 1);
@@ -78,19 +78,19 @@ test('clamp01 对脏数据兜底为 0（与 clamp 的抛错策略不同，用于
 
 // ── pulse ─────────────────────────────────────────────────────────
 
-test('T-NUM-06｜pulse 可交换（§3.3）', () => {
+test('T-NUM-06｜pulse 可交换（§3.3）（R-NUM-03、§3.3 pulse 独立刺激）', () => {
     const a = pulse(pulse(10, 8, 1.2, 1), 5, 0.9, 1);
     const b = pulse(pulse(10, 5, 0.9, 1), 8, 1.2, 1);
     near(a, b, '两次 pulse 顺序无关');
 });
 
-test('T-NUM-07｜pulse 饱和在 100（§3.3）', () => {
+test('T-NUM-07｜pulse 饱和在 100（§3.3）（R-NUM-03、§3.3 pulse 饱和）', () => {
     assert.equal(pulse(95, 100, 1.6, 1), 100);
     assert.equal(pulse(100, 50, 1.5, 1), 100, 'current 已满时无变化');
     assert.equal(pulse(40, 0, 1.5, 1), 40, 'stimulus=0 时无变化');
 });
 
-test('T-NEG-01｜pulse 无单次上限，强刺激可一次冲满（锁公理 A1）', () => {
+test('T-NEG-01｜pulse 无单次上限，强刺激可一次冲满（锁公理 A1）（R-NUM-03、A1）', () => {
     // 若给 pulse 加了 maxDelta，下面这条会从 100 变成一个被截断的值
     assert.equal(pulse(0, 100, 1.6, 1), 100, 'grow=1.6 × stimulus=100 必须一次打满');
     assert.equal(pulse(0, 100, 1.0, 1), 100);
@@ -103,7 +103,7 @@ test('T-NEG-01｜pulse 无单次上限，强刺激可一次冲满（锁公理 A1
     }
 });
 
-test('pulse 的 growth 与 aftershock 参与乘算', () => {
+test('pulse 的 growth 与 aftershock 参与乘算（R-NUM-03、R-EMO-05、R-EMO-06）', () => {
     near(pulse(0, 50, 1.0, 0.5), 25, 'aftershock=0.5 折半');
     near(pulse(0, 50, 1.4, 1), 70, 'growth=1.4');
     assert.throws(() => pulse(0, NaN, 1, 1), /stimulus 必须为有限数/);
@@ -111,7 +111,7 @@ test('pulse 的 growth 与 aftershock 参与乘算', () => {
 
 // ── boundedStep ───────────────────────────────────────────────────
 
-test('T-NUM-08｜boundedStep 双边界取交集，上界是 100 不是 110（§3.3）', () => {
+test('T-NUM-08｜boundedStep 双边界取交集，上界是 100 不是 110（§3.3）（R-NUM-03、§3.3 boundedStep 双界）', () => {
     // baseline=90, maxOffset=20 → [70, 110] ∩ [0,100] = [70, 100]
     const { lower, upper } = boundsFor(90, 20);
     assert.equal(lower, 70);
@@ -120,7 +120,7 @@ test('T-NUM-08｜boundedStep 双边界取交集，上界是 100 不是 110（§3
     assert.equal(boundedStep(99, 90, 5, 20, 1), 100, '撞 100 即停');
 });
 
-test('T-NUM-09｜boundedStep 撞界即停（不可交换）', () => {
+test('T-NUM-09｜boundedStep 撞界即停（不可交换）（R-NUM-03、§3.3 boundedStep 触界）', () => {
     // 已在 upper 时再 +1 不变
     assert.equal(boundedStep(100, 90, 1, 20, 1), 100);
     // 已在 lower 时再 -1 不变
@@ -131,7 +131,7 @@ test('T-NUM-09｜boundedStep 撞界即停（不可交换）', () => {
     assert.notEqual(upThenDown, downThenUp, '撞界后不可逆，故顺序影响终值');
 });
 
-test('boundedStep 边界行为', () => {
+test('boundedStep 边界行为（R-NUM-03、R-NUM-07）', () => {
     assert.equal(boundedStep(50, 50, 5, 10, 0), 50, 'direction=0 时不变');
     assert.equal(boundedStep(50, 50, 0, 10, 1), 50, 'step=0 时不变');
     // 历史脏数据已在界外 → 钳回最近界（§3.3 边界）：[40,60] 内，20 被钳到 40
@@ -141,7 +141,7 @@ test('boundedStep 边界行为', () => {
 
 // ── approach ──────────────────────────────────────────────────────
 
-test('T-NUM-10｜approach 不反向（room <= 0 返回原值）', () => {
+test('T-NUM-10｜approach 不反向（room <= 0 返回原值）（R-NUM-04）', () => {
     assert.equal(approach(50, 40, 30, 1, 1, 5, 1), 50, '已越过目标，不得往回拉');
     assert.equal(approach(50, 50, 30, 1, 1, 5, 1), 50, '已在目标上');
     // 负方向且目标在上方 → room = (60−40)×(−1) < 0 → 不同反向上拉
@@ -168,7 +168,7 @@ test('T-NUM-11｜approach 的上限由 maxDelta 决定，与 b 无关（R-NUM-04
     assert.ok(shape(200) > shape(16));
 });
 
-test('approach 形状与单位', () => {
+test('approach 形状与单位（R-NUM-04）', () => {
     // b 已按 /100 进指数：b=100, speed=1, novelty=1 → 1 − e^(−1) ≈ 0.632
     near(approach(0, 100, 100, 1, 1, 999, 1), 100 * (1 - Math.exp(-1)), 'b 必须除以 100');
     // 离目标越远改得越多（注意：返回的是新值，比较的是增量）
@@ -189,17 +189,17 @@ test('approach 形状与单位', () => {
 
 // ── decay ─────────────────────────────────────────────────────────
 
-test('T-NUM-12｜decay 不越 floor', () => {
+test('T-NUM-12｜decay 不越 floor（R-NUM-05）', () => {
     assert.equal(decay(10, 10, EMO_LADDER, 10000, 5), 10, 'current 已等于 floor');
     const v = decay(12, 8, EMO_LADDER, 100000, 5);
     assert.ok(v >= 8 - EPS, '不得低于 floor');
 });
 
-test('T-NUM-13｜decay 不抬升（current < floor 返回原值）', () => {
+test('T-NUM-13｜decay 不抬升（current < floor 返回原值）（R-NUM-05）', () => {
     assert.equal(decay(5, 10, EMO_LADDER, 1000, 5), 5, '衰减不得把值抬到 floor');
 });
 
-test('T-NUM-14｜decay 大幅值不逐分钟循环（迭代次数受 maxIterations 约束）', () => {
+test('T-NUM-14｜decay 大幅值不逐分钟循环（迭代次数受 maxIterations 约束）（R-NUM-05、§3.3 decay 的分段上限）', () => {
     const HOURS_730_DAYS = 1_051_206; // 贝瑞恩实测 max
     const started = process.hrtime.bigint();
     const v = decay(100, 0, EMO_LADDER, HOURS_730_DAYS, 5);
@@ -217,7 +217,7 @@ test('T-NUM-14｜decay 大幅值不逐分钟循环（迭代次数受 maxIteratio
     assert.ok(oneIter > bounded, 'maxIterations=1 时跨档结转未完成，残留值应更大');
 });
 
-test('decay 跨档结转：强情绪掉得快、弱情绪掉得慢（§5.3.2）', () => {
+test('decay 跨档结转：强情绪掉得快、弱情绪掉得慢（§5.3.2）（R-NUM-05、§5.3.2 跨档结转）', () => {
     const ladder = [
         { max: 10, halfLife: 60 },
         { max: 30, halfLife: 180 },
@@ -237,7 +237,7 @@ test('decay 跨档结转：强情绪掉得快、弱情绪掉得慢（§5.3.2）'
     near(twoStep, oneStep, '同档内可交换');
 });
 
-test('decay 参数校验', () => {
+test('decay 参数校验（R-NUM-05、§3.3 decay 参数域）', () => {
     assert.throws(() => decay(50, 0, EMO_LADDER, 10, 0), /maxIterations 必须 >= 1/);
     assert.throws(() => decay(50, 0, EMO_LADDER, NaN, 5), /minutes 必须为有限数/);
     assert.throws(() => decay(50, 0, [
@@ -249,7 +249,7 @@ test('decay 参数校验', () => {
 
 // ── ratio ─────────────────────────────────────────────────────────
 
-test('T-NUM-15｜ratio 高值难涨、低值易涨（§3.3）', () => {
+test('T-NUM-15｜ratio 高值难涨、低值易涨（§3.3）（R-NUM-06）', () => {
     // current=90，+10%（scale=100）：space=10 → +1 → 91
     near(ratio(90, 100, 10, 1), 91, '高值只涨 1');
     // current=10，+10%：space=90 → +9 → 19
@@ -258,13 +258,13 @@ test('T-NUM-15｜ratio 高值难涨、低值易涨（§3.3）', () => {
     near(ratio(90, 100, 10, -1), 81, '下行用 current 作为 space');
 });
 
-test('T-NUM-16｜ratio 边界（current=100 同向不变）', () => {
+test('T-NUM-16｜ratio 边界（current=100 同向不变）（R-NUM-06）', () => {
     assert.equal(ratio(100, 100, 10, 1), 100);
     assert.equal(ratio(0, 100, 10, -1), 0);
     assert.equal(ratio(50, 100, 10, 0), 50, 'direction=0 时不变');
 });
 
-test('ratio 对 scale 与 percent 单调', () => {
+test('ratio 对 scale 与 percent 单调（R-NUM-06）', () => {
     const base = ratio(50, 20, 10, 1);
     assert.ok(ratio(50, 60, 10, 1) > base, 'scale 越大变化越大');
     assert.ok(ratio(50, 20, 50, 1) > base, 'percent 越大变化越大');
@@ -272,7 +272,7 @@ test('ratio 对 scale 与 percent 单调', () => {
 
 // ── 原语的纯度（T-DET-04） ────────────────────────────────────────
 
-test('T-DET-04｜原语是纯函数：同输入同输出、不读外部状态', () => {
+test('T-DET-04｜原语是纯函数：同输入同输出、不读外部状态（R-TST-04、R-NUM-03）', () => {
     const calls = [
         () => at([2, 5], 0.3),
         () => pulse(20, 30, 1.2, 0.8),

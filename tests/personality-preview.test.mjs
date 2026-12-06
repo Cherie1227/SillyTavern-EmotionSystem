@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNear } from './support/numeric.js';
 import test from 'node:test';
 import { calculateJudgementPreview } from '../src/domain/judgement-preview.js';
 import { buildJudgeRequest } from '../src/judge/request.js';
@@ -24,7 +25,7 @@ const observation = { code: '59', direction: 0, sourceTag: 'nonUser', sourceType
     contextId: '约定', messageRef: 'm', quote };
 const read = (rows, options = frame) => parseJudgeResponse(JSON.stringify({ personality: { characters: rows } }), options);
 
-test('manual profile initialization admits own material only and keeps card evidence separate from current votes', () => {
+test('manual profile initialization admits own material only and keeps card evidence separate from current votes（R-PER-03）', () => {
     const parsed = read([{ characterId, anchors: [anchor, { ...anchor, code: '05', quote: other }],
         observations: [observation, { ...observation, quote: description }] }]);
     const row = parsed.sections.personality.characters[0];
@@ -48,7 +49,7 @@ test('manual profile initialization admits own material only and keeps card evid
         .sections.personality.characters[0].anchors, undefined);
 });
 
-test('split rows with conflicting anchors cannot choose the baseline by output order', () => {
+test('split rows with conflicting anchors cannot choose the baseline by output order（R-PER-03）', () => {
     const rows = [anchor, { ...anchor, level: -3 }].map(value => ({ characterId, anchors: [value] }));
     for (const input of [rows, [...rows].reverse()]) {
         const result = read(input);
@@ -59,7 +60,7 @@ test('split rows with conflicting anchors cannot choose the baseline by output o
     assert.equal(specific.sections.personality.characters[0].observations.length, 0);
 });
 
-test('a conditional profile retains its qualifying quote and is excluded from general projections', () => {
+test('a conditional profile retains its qualifying quote and is excluded from general projections（R-X-02）', () => {
     const condition = '只有在长期合作的团队里，乔宁才会很在意归属感。';
     const scoped = { ...frame, roles: [{ ...frame.roles[0], materials: [condition] }] };
     const row = { characterId, anchors: [{ ...anchor, quote: condition, code: '41', scope: 'conditional' }] };
@@ -74,12 +75,12 @@ test('a conditional profile retains its qualifying quote and is excluded from ge
     assert.equal(rankWeightFor(personality, '亲近／融合'), 1);
 });
 
-test('only the previous personality projection changes desire sorting across the five families', () => {
+test('only the previous personality projection changes desire sorting across the five families（R-SEQ-02）', () => {
     const facets = Object.fromEntries(['29', '31', '32', '35', '36', '38', '39', '41'].map(code => [code, { current: 90 }]));
     const personality = { facets };
     for (const [category, expected] of [
         ['亲近／融合', 1.15], ['保护', 1.1], ['逃避', 1.05], ['报复／惩罚', 1], ['施虐／以痛为乐', 1.03],
-    ]) assert.ok(Math.abs(rankWeightFor(personality, category) - expected) < 1e-10);
+    ]) assertNear(rankWeightFor(personality, category), expected);
     const desire = { id: 'want', rootCategory: '亲近／融合', lifecycle: 'active', drive: 80, urgency: 10,
         frustration: 0, target: 'user', silentTurns: 0, motivation: { response: 'none' } };
     const settle = previousPersonality => reduceDesireTurn({ desires: [desire] }, { characterId, previousPersonality });
@@ -88,5 +89,15 @@ test('only the previous personality projection changes desire sorting across the
     assert.deepEqual(weighted.state, base.state);
     assert.equal(weighted.projections[0].window, 'background');
     assert.equal(weighted.projections[0].impulse, 0);
-    assert.equal(weighted.projections[0].rankScore, 92);
+    assertNear(weighted.projections[0].rankScore, 92);
+});
+test('a location before a solitary action retains its verified source without transferring another person’s action（R-CALL-06）', () => {
+    const classify = text => parseJudgeResponse(JSON.stringify({ personality: { characters: [{ characterId,
+        observations: [{ code: '17', direction: 1, contextId: '后台', sourceType: 'present', sourceTag: 'nonUser',
+            messageRef: 'm', quote: text }] }] } }), { roles: [{ characterId, name: '乔宁', modules: ['personality'] }],
+        currentUserId: 'user', currentUserName: '小舟', knownTargets: [{ characterId: 'other', name: '许秋' }],
+        current: [{ messageRef: 'm', text, speakerId: characterId, isUser: false }] }).sections.personality.characters[0].observations[0];
+    assert.equal(classify('乔宁在后台独自把工具按编号收进柜子。').sourceTag, 'nonUser');
+    assert.equal(classify('乔宁在后台看见许秋独自把工具按编号收进柜子。').sourceTag, undefined);
+    assert.equal(classify('乔宁在后台独自等小舟回来。').sourceTag, undefined);
 });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 import test from 'node:test';
 import {
     applyDesireFeedback, describeDesireEmotionFeedback,
@@ -30,7 +31,7 @@ function reply(kind, overrides = {}) {
     return { kind: 'reply', signal: { kind, evidenceId: 'current-reply', ...overrides } };
 }
 
-test('T-ACT-07–10 · actions use each strength band, retain drive, and respect the urgency floor', () => {
+test('T-ACT-07–10 · actions use each strength band, retain drive, and respect the urgency floor（R-ACT-06、R-ACT-07、R-ACT-08）', () => {
     const prior = desire();
     Object.freeze(prior.motivation);
     Object.freeze(prior);
@@ -41,8 +42,8 @@ test('T-ACT-07–10 · actions use each strength band, retain drive, and respect
     ]) {
         const event = Object.freeze(action(response));
         const result = applyDesireFeedback(prior, [event]);
-        assert.equal(result.desire.urgency, urgency);
-        assert.equal(result.desire.frustration, frustration);
+        assertNear(result.desire.urgency, urgency);
+        assertNear(result.desire.frustration, frustration);
         assert.equal(result.desire.drive, 63);
         assert.deepEqual(result.desire.motivation, {
             response, lastActionEvidence: 'current-action', lastOutcomeEvidence: 'previous-outcome',
@@ -53,16 +54,16 @@ test('T-ACT-07–10 · actions use each strength band, retain drive, and respect
     assert.equal(applyDesireFeedback(desire({ frustration: 98 }), [action('restrained', 100)]).desire.frustration, 100);
 });
 
-test('T-ACT-11/12/22 · outcome is separate from action and absence makes no outcome write', () => {
+test('T-ACT-11/12/22 · outcome is separate from action and absence makes no outcome write（R-ACT-09、R-ACT-14）', () => {
     const prior = desire();
     const actionOnly = applyDesireFeedback(prior, [action('acted', 100)]).desire;
-    assert.equal(actionOnly.urgency, 62);
+    assertNear(actionOnly.urgency, 62);
     assert.equal(actionOnly.frustration, 20);
     assert.equal(actionOnly.motivation.lastOutcomeEvidence, 'previous-outcome');
 
     const failure = applyDesireFeedback(prior, [action('acted', 100), outcome('failure', 0)]).desire;
-    assert.equal(failure.urgency, 67);
-    assert.equal(failure.frustration, 30);
+    assertNear(failure.urgency, 67);
+    assertNear(failure.frustration, 30);
     assert.equal(failure.drive, 63);
     assert.equal(failure.motivation.response, 'unmet');
     assert.equal(failure.motivation.lastOutcomeEvidence, 'current-outcome');
@@ -73,13 +74,13 @@ test('T-ACT-11/12/22 · outcome is separate from action and absence makes no out
     const success = applyDesireFeedback(prior, [outcome('success')]).desire;
     assert.equal(success.urgency, urgencyFloor());
     assert.equal(success.frustration, 0);
-    assert.equal(success.drive, updateDrive(63, 50, -1));
+    assertNear(success.drive, updateDrive(63, 50, -1));
     assert.ok(success.drive < 63);
     assert.equal(success.motivation.response, 'acted');
 
     for (const status of ['partial', 'unknown']) {
         const unmet = applyDesireFeedback(prior, [outcome(status)]).desire;
-        assert.equal(unmet.frustration, 25.5);
+        assertNear(unmet.frustration, 25.5);
         assert.equal(unmet.urgency, 80);
         assert.equal(unmet.drive, 63);
         assert.equal(unmet.motivation.response, 'unmet');
@@ -87,7 +88,7 @@ test('T-ACT-11/12/22 · outcome is separate from action and absence makes no out
     assert.deepEqual(applyDesireFeedback(prior, []).desire, prior);
 });
 
-test('T-ACT-13–16 · a verified reply restarts decisions and preserves numerical state and prior evidence', () => {
+test('T-ACT-13–16 · a verified reply restarts decisions and preserves numerical state and prior evidence（R-ACT-10、R-ACT-11）', () => {
     const prior = applyDesireFeedback(desire(), [action('acted')]).desire;
     for (const signal of [
         reply('newRoot', { rootId: 'shame' }),
@@ -120,7 +121,7 @@ test('T-ACT-13–16 · a verified reply restarts decisions and preserves numeric
     }
 });
 
-test('T-ACT-17–21 · evidence dedup survives replay and keeps action, outcome and desire identities distinct', () => {
+test('T-ACT-17–21 · evidence dedup survives replay and keeps action, outcome and desire identities distinct（R-ACT-12、R-ACT-14）', () => {
     const shared = 'shared-evidence';
     const commonAction = action('acted', 50, shared);
     const firstOutcome = outcome('success', 50, shared);
@@ -136,8 +137,8 @@ test('T-ACT-17–21 · evidence dedup survives replay and keeps action, outcome 
     const second = applyDesireFeedback(
         desire({ id: 'desire-2' }), [commonAction, secondOutcome], { consumedKeys: Object.freeze(first.consumedKeys) },
     );
-    assert.equal(second.desire.frustration, 35);
-    assert.equal(second.desire.urgency, 77);
+    assertNear(second.desire.frustration, 35);
+    assertNear(second.desire.urgency, 77);
     assert.deepEqual(second.appliedEvents, [commonAction, secondOutcome]);
     assert.deepEqual(second.consumedKeys.map(key => JSON.parse(key)), [
         [shared, 'desire-1', 'action'], [shared, 'desire-1', 'outcome'],
@@ -149,7 +150,7 @@ test('T-ACT-17–21 · evidence dedup survives replay and keeps action, outcome 
     assert.deepEqual(replay, { desire: second.desire, consumedKeys: second.consumedKeys, appliedEvents: [] });
 });
 
-test('T-ACT-23/24 · diagnostics, missing strength, invalid evidence and inactive records do not consume feedback', () => {
+test('T-ACT-23/24 · diagnostics, missing strength, invalid evidence and inactive records do not consume feedback（R-ACT-12、R-ACT-15、R-ACT-16）', () => {
     const prior = desire();
     const inputs = [
         action('ignored'),
@@ -169,7 +170,7 @@ test('T-ACT-23/24 · diagnostics, missing strength, invalid evidence and inactiv
     }
 });
 
-test('B.15 · five families, four overrides, explicit zero rows and distinct action/outcome bands', () => {
+test('B.15 · five families, four overrides, explicit zero rows and distinct action/outcome bands（R-ACT-13、附录 B.15 欲望反馈配对）', () => {
     const events = [
         action('acted', 50, 'e1'), action('restrained', 50, 'e2'), action('deferred', 50, 'e3'),
         outcome('success', 50, 'e4'), outcome('failure', 50, 'e5'),
@@ -203,7 +204,7 @@ test('B.15 · five families, four overrides, explicit zero rows and distinct act
     }
 });
 
-test('B.15 relief needs a net decline tied to an accepted observation of the same character', () => {
+test('B.15 relief needs a net decline tied to an accepted observation of the same character（R-ACT-17）', () => {
     const prior = desire({ rootCategory: '逃避' });
     const { appliedEvents } = applyDesireFeedback(prior, [outcome('success')]);
     const accepted = { phase: 'currentObservation', rootId: 'anxiety', characterId: 'actor', deltaValue: -10 };
@@ -218,7 +219,7 @@ test('B.15 relief needs a net decline tied to an accepted observation of the sam
     assert.equal(describe([accepted, { ...accepted, deltaValue: 9 }])[0].rootId, 'relief');
 });
 
-test('R-ACT-13 · settled action can drive a later emotion event and that emotion can activate a desire', () => {
+test('settled action can drive a later emotion event and that emotion can activate a desire（R-ACT-13）', () => {
     const prior = desire();
     const initialEmotion = reduceEmotionTurn(undefined);
     const { desire: next, appliedEvents } = applyDesireFeedback(prior, [action('acted')]);
@@ -234,7 +235,7 @@ test('R-ACT-13 · settled action can drive a later emotion event and that emotio
     assert.ok(activationFor(next.rootCategory, [{ rootId: 'hope', strength: nextEmotion.state.roots.hope.value }]).activation > 0);
 });
 
-test('T-ACT-31 · repeated and independent successes follow the published 200-event trajectories', () => {
+test('T-ACT-31 · repeated and independent successes follow the published 200-event trajectories（R-ACT-13、R-ACT-18、附录 B.15.7）', () => {
     function replay(interval, unique) {
         let record = desire();
         let desireKeys = [];
@@ -276,11 +277,11 @@ test('T-ACT-31 · repeated and independent successes follow the published 200-ev
         assert.equal(desireKeys.length, 200);
         assert.equal(instant.length, 200);
         assert.deepEqual([first(instant, 50), first(instant, 100), first(final, 50), first(final, 100)], thresholds);
-        assert.ok(Math.abs(final.at(-1) - finalValue) < 1e-8);
+        assertNear(final.at(-1), finalValue);
     }
 });
 
-test('T-ACT-32 · a distinct desire contributing to joy counts as a fresh source', () => {
+test('T-ACT-32 · a distinct desire contributing to joy counts as a fresh source（R-ACT-18、R-EMO-06）', () => {
     function consume(previous, id, evidenceId) {
         const record = desire({ id });
         const applied = applyDesireFeedback(record, [outcome('success', 50, evidenceId)]);

@@ -29,11 +29,18 @@
             </details>
 
             <div class="emov2-sep"></div>
+            <fieldset id="emov2_chat_init" hidden>
+                <legend>本聊天首次建档</legend>
+                <p>回看最近一个语境窗口，只从有出处的历史原文建立展示用人格基线。</p>
+                <button type="button" class="menu_button" id="emov2_init_now">从本楼开始</button>
+                <button type="button" class="menu_button" id="emov2_init_backfill">回看最近楼层</button>
+            </fieldset>
             <details id="emov2_judge_preview">
-                <summary>最新一楼判定试跑</summary>
+                <summary>判定或重判最新一楼</summary>
                 <fieldset class="emov2-preview-roster">
                     <legend>本次角色</legend>
                     <div id="emov2_judge_roles" class="emov2-row"></div>
+                    <button type="button" class="menu_button" id="emov2_save_auto_roles">保存自动名单与判定模块</button>
                 </fieldset>
                 <label class="checkbox_label">
                     <input type="checkbox" id="emov2_preview_author">
@@ -48,8 +55,9 @@
             </section>
             <section id="emov2_view_result" class="emov2-result-view" role="tabpanel" aria-labelledby="emov2_tab_result" hidden>
                 <h3 id="emov2_judge_floor" class="emov2-result-floor" hidden></h3>
-                <p id="emov2_judge_outcome" class="emov2-result-summary" role="status">本聊天还没有试跑结果。</p>
-                <button type="button" class="menu_button" id="emov2_judge_back">返回试跑</button>
+                <p id="emov2_judge_outcome" class="emov2-result-summary" role="status">本聊天还没有判定记录。</p>
+                <p id="emov2_judge_attempt" class="emov2-result-summary" role="status" data-level="warn" hidden></p>
+                <button type="button" class="menu_button" id="emov2_judge_back">返回角色选择</button>
                 <div id="emov2_judge_cards" class="emov2-result-cards"></div>
                 <details id="emov2_judge_diagnostics" class="emov2-result-technical" hidden>
                     <summary>校验详情</summary>
@@ -211,10 +219,55 @@
 
             <div class="emov2-row">
                 <label for="emov2_emotion_topn">情绪显示条数</label>
-                <input type="number" id="emov2_emotion_topn" class="text_pole" min="1" max="3" step="1">
+                <input type="number" id="emov2_emotion_topn" class="text_pole" min="1" step="1">
                 <label for="emov2_desire_topn">欲望显示条数</label>
                 <input type="number" id="emov2_desire_topn" class="text_pole" min="1" max="3" step="1">
             </div>
+
+            <details id="emov2_guide_settings" class="emov2-config-form">
+                <summary>注入配额与读法</summary>
+                <label>最多注入角色 <input class="text_pole" type="number" min="1" step="1" data-inj="role-limit"></label>
+                <label>文案段落 <select class="text_pole" data-inj="guide-key"></select></label>
+                <textarea class="text_pole" rows="5" data-inj="guide-text" aria-label="读法文案"></textarea>
+                <div class="emov2-actions">
+                    <button class="menu_button" type="button" data-inj="save-guide">保存读法</button>
+                    <button class="menu_button" type="button" data-inj="reset-guide">恢复全部默认读法</button>
+                </div>
+                <p data-inj="guide-status" role="status"></p>
+            </details>
+            <details id="emov2_author_settings" class="emov2-config-form">
+                <summary>作者账本与关系映射</summary>
+                <label class="checkbox_label"><input data-inj="record" type="checkbox">启用作者账本记账</label>
+                <label>角色 <select class="text_pole" data-inj="actor"></select></label>
+                <div data-inj="card-hint-controls" hidden>
+                    <label>整张角色卡的行为清单（作者原文，可选）
+                        <textarea class="text_pole" rows="2" data-inj="card-hint"></textarea></label>
+                    <button class="menu_button" type="button" data-inj="save-hint">保存行为清单</button>
+                </div>
+                <label>当前玩家的账本 <select class="text_pole" data-inj="existing"></select></label>
+                <label>作者键名 <input class="text_pole" data-inj="key" placeholder="按原文填写，如攻略值"></label>
+                <label>读数形式 <select class="text_pole" data-inj="kind"><option value="number">数值</option><option value="stage">阶段名</option></select></label>
+                <label>映射到角色对当前玩家的关系 <select class="text_pole" data-inj="field">
+                    <option value="">仅记录作者玩法</option><option value="liking">好感</option><option value="trust">信任</option>
+                    <option value="respect">尊重</option><option value="attachment">依恋</option><option value="tension">紧张</option>
+                </select></label>
+                <div data-inj="numeric">
+                    <label>作者值域 <input class="text_pole" type="number" step="any" data-inj="min" placeholder="最小值">
+                        <input class="text_pole" type="number" step="any" data-inj="max" placeholder="最大值"></label>
+                    <label>每轮允许变化 <input class="text_pole" type="number" step="any" data-inj="step-min" placeholder="最小变化">
+                        <input class="text_pole" type="number" step="any" data-inj="step-max" placeholder="最大变化"></label>
+                    <label class="checkbox_label"><input type="checkbox" data-inj="inverted">数值越低，关系程度越高</label>
+                    <label>数值到此后冻结整条账本（可选）<input class="text_pole" type="number" step="any" data-inj="frozen-at"></label>
+                </div>
+                <div data-inj="stages"></div>
+                <button class="menu_button" type="button" data-inj="add-stage">添加作者阶段</button>
+                <label>达到后可回落的最低阶段（可选）<input class="text_pole" type="text" data-inj="stage-floor" placeholder="已登记的阶段名"></label>
+                <div class="emov2-actions">
+                    <button class="menu_button" type="button" data-inj="save-mapping">保存条目</button>
+                    <button class="menu_button" type="button" data-inj="delete-mapping">移除条目</button>
+                </div>
+                <p data-inj="mapping-status" role="status"></p>
+            </details>
 
             <div class="emov2-sep"></div>
 
@@ -224,7 +277,10 @@
                     <span>记录日志</span>
                 </label>
                 <div class="menu_button" id="emov2_clear_log">清空</div>
+                <button class="menu_button" type="button" id="emov2_copy_diagnostics">复制诊断</button>
             </div>
+            <span id="emov2_copy_status" role="status"></span>
+            <textarea id="emov2_diagnostic_text" aria-label="聊天诊断" readonly hidden></textarea>
             <div class="emov2-log" id="emov2_log"></div>
             </section>
         </div>

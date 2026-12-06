@@ -45,7 +45,7 @@ const FILES = listJs(DOMAIN_ROOT);
 const code = new Map(FILES.map((f) => [f, stripCommentsAndStrings(readFileSync(f, 'utf8'))]));
 const rel = (f) => relative(DOMAIN_ROOT, f).split(sep).join('/');
 
-test('domain 层文件清单非空（守卫本身不能空转）', () => {
+test('domain 层文件清单非空（守卫本身不能空转）（T-DET-01/02 静态守卫须覆盖实际领域代码）', () => {
     assert.ok(FILES.length >= 2, `实际扫到 ${FILES.length} 个文件`);
     assert.ok(code.has(PRIMITIVES), '必须扫到原语文件，否则下面的白名单会失效');
 });
@@ -72,7 +72,7 @@ test('T-DET-02｜domain 内不得读系统时钟（R-TST-02）', () => {
     assert.deepEqual(offenders, [], '时间必须通过 minutes / nowAbsMinutes 注入');
 });
 
-test('domain 内不得触碰宿主环境（DOM / 存储 / 网络）', () => {
+test('domain 内不得触碰宿主环境（DOM / 存储 / 网络）（R-TST-04）', () => {
     const banned = [
         /\bwindow\./, /\bdocument\./, /\blocalStorage\b/, /\bsessionStorage\b/,
         /\bfetch\s*\(/, /\bXMLHttpRequest\b/, /\bSillyTavern\b/i, /\bchatMetadata\b/, /\bextensionSettings\b/
@@ -86,7 +86,7 @@ test('domain 内不得触碰宿主环境（DOM / 存储 / 网络）', () => {
     assert.deepEqual(offenders, [], 'domain 必须能在没有酒馆、没有浏览器的情况下跑 L1');
 });
 
-test('domain 不得反向依赖适配层或旧 core（A2 单向流）', () => {
+test('domain 不得反向依赖适配层或旧 core（A2 单向流）（A2 单向依赖、R-TST-04）', () => {
     const importRe = /(?:^|[\n;])\s*import\s[^;]*?from\s+['"]([^'"]+)['"]/g;
     const offenders = [];
     for (const [file, src] of code) {
@@ -123,7 +123,7 @@ test('T-NEG-18｜状态数值赋值只出现在原语内（A1 / R-NUM-03）', ()
     assert.deepEqual(offenders, [], '数值变化必须走 pulse / boundedStep / approach / decay / ratio');
 });
 
-test('原语文件本身必须提供五种原语（防止被改名或漏实现）', async () => {
+test('原语文件本身必须提供五种原语（防止被改名或漏实现）（R-NUM-03）', async () => {
     const primitives = await import('../../src/domain/primitives/index.js');
     for (const name of ['pulse', 'boundedStep', 'approach', 'decay', 'ratio']) {
         assert.equal(typeof primitives[name], 'function', `缺少原语 ${name}`);

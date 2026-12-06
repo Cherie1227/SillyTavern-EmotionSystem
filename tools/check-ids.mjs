@@ -65,7 +65,7 @@ function collectDeclaredIds(html) {
     return declared;
 }
 
-const [entry, roster, pickers, intake, worldbook, judgement, judgeResult, surface, html] = await Promise.all([
+const [entry, roster, pickers, intake, worldbook, judgement, judgeResult, surface, guides, diagnostics, html] = await Promise.all([
     read('index.js'),
     read('src/panel/roster.js'),
     read('src/panel/pickers.js'),
@@ -74,6 +74,8 @@ const [entry, roster, pickers, intake, worldbook, judgement, judgeResult, surfac
     read('src/panel/judgement.js'),
     read('src/panel/judgement-result.js'),
     read('src/panel/surface.js'),
+    read('src/panel/injection-settings.js'),
+    read('src/panel/diagnostics.js'),
     read('settings.html'),
 ]);
 
@@ -81,6 +83,7 @@ const used = collectUsedIds([
     ['index.js', entry], ['src/panel/roster.js', roster], ['src/panel/pickers.js', pickers],
     ['src/panel/intake.js', intake], ['src/panel/worldbook-roles.js', worldbook],
     ['src/panel/judgement.js', judgement], ['src/panel/judgement-result.js', judgeResult], ['src/panel/surface.js', surface],
+    ['src/panel/injection-settings.js', guides], ['src/panel/diagnostics.js', diagnostics],
 ]);
 const declared = collectDeclaredIds(html);
 

@@ -166,7 +166,7 @@ const CN_DIGIT = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 
 const UNIT_MINUTES = { 分钟: 1, 小时: 60, 钟头: 60, 天: 1440, 周: 10080, 星期: 10080 };
 
 /** 中文数字 → 数值。只处理 0–99（时长不会超过百小时）。无法解析返回 null。 */
-function cnToNumber(raw) {
+export function cnToNumber(raw) {
     if (!raw) return null;
     if (/^\d+(?:\.\d+)?$/u.test(raw)) return Number(raw);
     if (raw === '半') return 0.5;

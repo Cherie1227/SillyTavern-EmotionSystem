@@ -16,6 +16,39 @@ const key = (...parts) => JSON.stringify(parts);
 const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const order = value => Number.isFinite(value) ? value : Infinity;
 
+/** A displayed relationship may omit the actor stored in the enclosing character key.
+ * An explicit mismatch or an unidentified target can never refer to this player. */
+export function currentPlayerRelationships(state, currentUserId) {
+    let characters;
+    for (const [actor, record] of Object.entries(state?.characters ?? {})) {
+        const matches = row => text(currentUserId) && actor !== currentUserId && actor !== '__user__'
+            && row?.targetId === currentUserId && (row.characterId === undefined || row.characterId === actor);
+        const native = record.relationshipState;
+        const author = record.authorRelationship;
+        const badState = native && (!matches(native) || native.characterId !== actor
+            || (Array.isArray(native.entries) && native.entries.some(entry => !matches(entry) || entry.characterId !== actor)));
+        const badAuthor = author && (!matches(author.state) || author.state?.characterId !== actor);
+        const badView = record.relationship && (!matches(record.relationship) || badState || badAuthor);
+        if (!badState && !badAuthor && !badView) continue;
+        characters ??= { ...state.characters };
+        const next = { ...record };
+        if (badState) delete next.relationshipState;
+        if (badAuthor) delete next.authorRelationship;
+        if (badView) {
+            delete next.relationship;
+            const fields = !badState && native ? { ...replayRelationshipFields(native) } : {};
+            if (!badAuthor && author) {
+                for (const field of author.mappedFields ?? []) delete fields[field];
+                Object.assign(fields, author.fields);
+            }
+            if (Object.keys(fields).length) next.relationship = { targetId: currentUserId, fields,
+                stage: next.relationshipState?.stage, position: next.relationshipState?.position, changes: [] };
+        }
+        characters[actor] = next;
+    }
+    return characters ? { ...state, characters } : state;
+}
+
 function validFact(fact, pair) {
     return text(fact?.factKey) && text(fact.evidenceId) && text(fact.quote)
         && (fact.characterId === undefined || fact.characterId === pair.characterId)
@@ -186,13 +219,20 @@ function settle(state, fields, history, effect, input, anchors) {
     const prior = history.matters.get(key(field, matter));
     const elapsed = Number.isFinite(input.storyMinute) && Number.isFinite(prior?.minute) ? minute - prior.minute : null;
     const novelty = relationshipNovelty({ hasPrevious: Boolean(prior), elapsedMinutes: elapsed, strength });
-    const { speed, matchedProfiles } = relationshipSpeed({ field, direction, anchors,
+    const { speed, matchedProfiles, contributingCodes } = relationshipSpeed({ field, direction, anchors,
         conditionalProfiles: input.conditionalProfiles, targetId: state.targetId, contextId: effect.contextId });
     const step = relationshipDelta({ field, grade, direction, value: before, strength, speed, novelty });
     const adjacent = limitRelationshipCrossing(field, before, before + step.delta);
     const budget = budgetFor(state, history, field, grade, minute);
     const desired = Math.abs(adjacent - before);
     const after = desired > budget.remaining ? before + direction * budget.remaining : adjacent;
+    if (grade !== 'daily' && after !== before) {
+        for (const code of contributingCodes) {
+            if (!row.lineage.some(item => item?.characterId === state.characterId && item.code === code)) {
+                row.lineage.push({ module: 'personality', characterId: state.characterId, code });
+            }
+        }
+    }
     if (desired > budget.remaining) row.reason = budget.reason;
     else if (!desired) row.reason = 'field-endpoint';
     if (step.suppressedByCap) state.counters.suppressedByCap++;
@@ -231,6 +271,7 @@ export function reduceRelationshipTurn(previous, input) {
     for (const entry of state.entries) indexEvent(history, entry);
     if (previous && input.spanTier === 'epoch') {
         for (const field of RELATIONSHIP_FIELDS) {
+            if (input.mappedFields?.includes(field)) continue;
             const before = fields[field];
             const after = relationshipDecay({ ...input, field, value: before, stage: state.stage, position: state.position });
             if (after === before) continue;
@@ -240,7 +281,7 @@ export function reduceRelationshipTurn(previous, input) {
         }
         state.entries.push(...changes);
     }
-    const effects = list(input.effects).filter(effect => {
+    const effects = list(input.effects).filter(effect => !input.mappedFields?.includes(effect?.field)).filter(effect => {
         const accepted = validFact(effect, state) && RELATIONSHIP_FIELDS.includes(effect.field)
             && [-1, 1].includes(effect.direction) && text(effect.matter)
             && Number.isFinite(effect.strength) && effect.strength >= 0 && effect.strength <= 100

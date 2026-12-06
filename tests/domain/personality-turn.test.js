@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 import test from 'node:test';
 import { personalityParameters, reducePersonalityTurn, relationshipPersonalityAnchor } from '../../src/domain/personality/index.js';
 
@@ -17,7 +18,7 @@ function turn(previous, index, options = {}) {
     });
 }
 
-test('T-PER-01/02/03/10/11 59 facets, all eleven levels, base defaults, optional absence and relationship input', () => {
+test('T-PER-01/02/03/10/11 59 facets, all eleven levels, base defaults, optional absence and relationship input（R-PER-01、R-PER-02、R-PER-03、R-PER-09）', () => {
     const { facets } = turn(null, 0, { anchors: [
         { ...anchor('12', null), direction: -1 }, anchor('31', 0, 'general', 'story'), anchor('32', 1, 'general'),
     ] }).state;
@@ -37,19 +38,19 @@ test('T-PER-01/02/03/10/11 59 facets, all eleven levels, base defaults, optional
     }
 });
 
-test('T-PER-04/05/06 direction selects volatility while stability fixes maximum drift', () => {
+test('T-PER-04/05/06 direction selects volatility while stability fixes maximum drift（R-NUM-02、§8.3 人格易变性）', () => {
     const positive = personalityParameters('13', 'general', 1);
     const negative = personalityParameters('13', 'general', -1);
     const fast = personalityParameters('50', 'general', 1);
     assert.deepEqual([positive.k, negative.k, fast.k], [0.3, 0.15, 0.9]);
     assert.ok(fast.step > negative.step && fast.windowMinutes < negative.windowMinutes);
-    assert.equal(negative.windowMinutes, (7 + 14 * 0.85) * 1440);
+    assertNear(negative.windowMinutes, (7 + 14 * 0.85) * 1440);
     assert.deepEqual([positive.maxOffset, negative.maxOffset, fast.maxOffset], [13, 13, 13]);
     assert.deepEqual(['core', 'general', 'local'].map(tier => personalityParameters('21', tier, 1).maxOffset), [8, 13, 16]);
     assert.equal(personalityParameters('30', 'core', 1), null);
 });
 
-test('T-PER-07/08/09 same-turn sentences only cast one directional vote, neutrals count contexts, evidence consumed once', () => {
+test('T-PER-07/08/09 same-turn sentences only cast one directional vote, neutrals count contexts, evidence consumed once（R-PER-05、R-PER-08、R-X-07）', () => {
     const code = '50';
     let result = turn(null, 0, { anchors: [anchor(code)], observations: [
         observation(code, -1, 0, { contextId: 'A' }), observation(code, -1, 100, { contextId: 'A' }),
@@ -64,7 +65,10 @@ test('T-PER-07/08/09 same-turn sentences only cast one directional vote, neutral
     const before = result;
     result = turn(result, 6, { observations: [obs] });
     assert.equal(before.state.facets[code].pendingEvidence.length, 7);
-    assert.deepEqual(result.changes.map(({ from, to, k, direction }) => [from, to, k, direction]), [[50, 46.2, 0.9, -1]]);
+    assert.equal(result.changes.length, 1);
+    const [{ from, to, k, direction }] = result.changes;
+    assert.deepEqual([from, k, direction], [50, 0.9, -1]);
+    assertNear(to, 46.2);
     assert.equal(result.changes[0].evidenceRefs.length, 8);
     assert.deepEqual(result.changes[0].lineage, [{ module: 'personality', characterId, code }]);
     assert.equal(result.state.facets[code].pendingEvidence.length, 0);
@@ -73,7 +77,7 @@ test('T-PER-07/08/09 same-turn sentences only cast one directional vote, neutral
     assert.deepEqual(replay.changes, []);
 });
 
-test('P23/P26 single-context, nonUser balance, target-only attitude, descriptive facets and self-lineage', () => {
+test('P23/P26 single-context, nonUser balance, target-only attitude, descriptive facets and self-lineage（R-X-05、R-PER-05、§8.4 人格观察准入）', () => {
     const code = '59';
     let result = turn(null, 0, { anchors: [anchor(code)], observations: [
         observation('54', 1, 'a'), observation('55', 1, 'b'), observation('30', 1, 'c'),
@@ -90,10 +94,10 @@ test('P23/P26 single-context, nonUser balance, target-only attitude, descriptive
     result = turn(result, 21, { observations: [observation(code, 0, 21, { sourceTag: 'user', contextId: 'B' })] });
     assert.equal(result.changes.length, 0);
     result = turn(result, 22, { observations: [observation(code, 0, 22, { contextId: 'B' })] });
-    assert.equal(result.changes[0].to, 52.6);
+    assertNear(result.changes[0].to, 52.6);
 });
 
-test('T-PER-12/12b gap affects untouched facets, epoch retains only new votes, absent time never votes as minute zero', () => {
+test('T-PER-12/12b gap affects untouched facets, epoch retains only new votes, absent time never votes as minute zero（R-PER-06、R-PER-07、R-CLK-10）', () => {
     const code = '50';
     let result = turn(null, 0, { anchors: [anchor(code)], observations: [observation(code, 1, 0)] });
     result = turn(result, 1, { storyMinute: 1000, deltaMinutes: 1000 });
@@ -109,7 +113,7 @@ test('T-PER-12/12b gap affects untouched facets, epoch retains only new votes, a
     assert.equal(result.changes.length, 0);
 });
 
-test('re-anchoring preserves the offset within the new bounds and conflicting source nominations are diagnosed', () => {
+test('re-anchoring preserves the offset within the new bounds and conflicting source nominations are diagnosed（R-PER-02、R-PER-03、§8.2 重新定锚）', () => {
     const code = '17';
     const before = turn(null, 0, { anchors: [anchor(code, 2, 'general')] });
     before.state.facets[code].current = 76;

@@ -10,25 +10,25 @@ import { normalizeBase, sortModelIds, filterModelIds } from '../src/model-list.j
 
 /* ————————————— normalizeBase ————————————— */
 
-test('normalizeBase：去掉末尾斜杠', () => {
+test('normalizeBase：去掉末尾斜杠（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(normalizeBase('https://api.x.com/v1/'), 'https://api.x.com/v1');
     assert.equal(normalizeBase('https://api.x.com/v1///'), 'https://api.x.com/v1');
 });
 
-test('normalizeBase：从 chat/completions 端点退回 base', () => {
+test('normalizeBase：从 chat/completions 端点退回 base（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(normalizeBase('https://api.x.com/v1/chat/completions'), 'https://api.x.com/v1');
     assert.equal(normalizeBase('https://api.x.com/v1/chat/completions/'), 'https://api.x.com/v1');
 });
 
-test('normalizeBase：路径里出现 completions 但不是结尾时不误伤', () => {
+test('normalizeBase：路径里出现 completions 但不是结尾时不误伤（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(normalizeBase('https://api.x.com/v1/completions-proxy'), 'https://api.x.com/v1/completions-proxy');
 });
 
-test('normalizeBase：前后空白清掉', () => {
+test('normalizeBase：前后空白清掉（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(normalizeBase('   https://api.x.com/v1   '), 'https://api.x.com/v1');
 });
 
-test('normalizeBase：空值返回空串，不抛错', () => {
+test('normalizeBase：空值返回空串，不抛错（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(normalizeBase(''), '');
     assert.equal(normalizeBase('   '), '');
     assert.equal(normalizeBase(null), '');
@@ -36,42 +36,42 @@ test('normalizeBase：空值返回空串，不抛错', () => {
     assert.equal(normalizeBase(123), '');
 });
 
-test('normalizeBase：只给域名也照样能用', () => {
+test('normalizeBase：只给域名也照样能用（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(normalizeBase('https://api.x.com'), 'https://api.x.com');
 });
 
 /* ————————————— sortModelIds ————————————— */
 
-test('sortModelIds：按首字母排序，不区分大小写', () => {
+test('sortModelIds：按首字母排序，不区分大小写（模型列表专项，自包含用例 R-TST-05）', () => {
     const got = sortModelIds(['gpt-4o', 'Claude-3', 'deepseek-chat', 'Qwen2.5']);
     assert.deepEqual(got, ['Claude-3', 'deepseek-chat', 'gpt-4o', 'Qwen2.5']);
 });
 
-test('sortModelIds：数字按数值而不是按字符比', () => {
+test('sortModelIds：数字按数值而不是按字符比（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(sortModelIds(['model-10', 'model-2', 'model-1']), ['model-1', 'model-2', 'model-10']);
 });
 
-test('sortModelIds：去重，保留第一次出现的写法', () => {
+test('sortModelIds：去重，保留第一次出现的写法（模型列表专项，自包含用例 R-TST-05）', () => {
     const got = sortModelIds(['b-model', 'a-model', 'b-model', 'a-model']);
     assert.deepEqual(got, ['a-model', 'b-model']);
 });
 
-test('sortModelIds：丢掉空串、纯空白和非字符串', () => {
+test('sortModelIds：丢掉空串、纯空白和非字符串（模型列表专项，自包含用例 R-TST-05）', () => {
     const got = sortModelIds(['b-model', '', '   ', null, undefined, 42, { id: 'x' }, 'a-model']);
     assert.deepEqual(got, ['a-model', 'b-model']);
 });
 
-test('sortModelIds：去掉前后空白再排', () => {
+test('sortModelIds：去掉前后空白再排（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(sortModelIds(['  b-model  ', 'a-model']), ['a-model', 'b-model']);
 });
 
-test('sortModelIds：不修改入参', () => {
+test('sortModelIds：不修改入参（模型列表专项，自包含用例 R-TST-05）', () => {
     const input = ['b', 'a'];
     sortModelIds(input);
     assert.deepEqual(input, ['b', 'a']);
 });
 
-test('sortModelIds：空数组与非法入参都返回空数组', () => {
+test('sortModelIds：空数组与非法入参都返回空数组（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(sortModelIds([]), []);
     assert.deepEqual(sortModelIds(null), []);
     assert.deepEqual(sortModelIds('not-an-array'), []);
@@ -82,22 +82,22 @@ test('sortModelIds：空数组与非法入参都返回空数组', () => {
 
 const POOL = ['gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet', 'deepseek-chat', 'Qwen2.5-72B'];
 
-test('filterModelIds：空查询返回全部', () => {
+test('filterModelIds：空查询返回全部（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(filterModelIds(POOL, ''), POOL);
     assert.deepEqual(filterModelIds(POOL, '   '), POOL);
     assert.deepEqual(filterModelIds(POOL, null), POOL);
 });
 
-test('filterModelIds：大小写不敏感的子串匹配', () => {
+test('filterModelIds：大小写不敏感的子串匹配（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(filterModelIds(POOL, 'GPT'), ['gpt-4o', 'gpt-4o-mini']);
     assert.deepEqual(filterModelIds(POOL, 'qwen'), ['Qwen2.5-72B']);
 });
 
-test('filterModelIds：查询前后空白被忽略', () => {
+test('filterModelIds：查询前后空白被忽略（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(filterModelIds(POOL, '  mini  '), ['gpt-4o-mini']);
 });
 
-test('filterModelIds：没有命中返回空数组', () => {
+test('filterModelIds：没有命中返回空数组（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.deepEqual(filterModelIds(POOL, 'llama'), []);
     assert.deepEqual(filterModelIds([], 'gpt'), []);
 });

@@ -26,7 +26,7 @@ function options(extra = {}) {
     };
 }
 
-test('目标正文与历史上下文分离，目标不重复出现在上下文', () => {
+test('目标正文与历史上下文分离，目标不重复出现在上下文（R-CALL-03）', () => {
     const result = buildJudgeInput(options());
     assert.equal(result.targetMessage.messageIndex, 2);
     assert.equal(result.targetMessage.text, '本轮新事件');
@@ -37,13 +37,13 @@ test('目标正文与历史上下文分离，目标不重复出现在上下文',
     assert.equal(result.filterReport.fallback, false);
 });
 
-test('语境楼数向前数，目标楼单独读取，玩家消息无需 content 标签', () => {
+test('语境楼数向前数，目标楼单独读取，玩家消息无需 content 标签（R-INP-01）', () => {
     const result = buildJudgeInput(options({ contextWindow: 1 }));
     assert.deepEqual(result.contextMessages.map((message) => message.messageIndex), [1]);
     assert.equal(result.contextMessages[0].text, '玩家回应');
 });
 
-test('只计入过滤后有正文的历史楼层，保留原索引与时间顺序', () => {
+test('只计入过滤后有正文的历史楼层，保留原索引与时间顺序（R-INP-01）', () => {
     const [oldest, user, target] = fixture();
     const statusOnly = { name: '角色 A', mes: '<content><secrets>只有秘密</secrets></content>', is_user: false };
     const narrative = { name: '角色 A', mes: '另一条有效正文', is_user: false };
@@ -64,7 +64,7 @@ test('只计入过滤后有正文的历史楼层，保留原索引与时间顺�
     assert.equal(targetOnly.filterReport.firstContextMessageIndex, null);
 });
 
-test('手动预览定位最近可读的角色楼，从平台活动滑层读取正文', () => {
+test('手动预览定位最近可读的角色楼，从平台活动滑层读取正文（R-STOR-01）', () => {
     const [oldest, user, target] = fixture();
     const chat = [
         { ...oldest, swipes: ['没有选择这条', '<content>早先楼层的活动版本</content>'], swipe_id: 1 },
@@ -79,7 +79,7 @@ test('手动预览定位最近可读的角色楼，从平台活动滑层读取�
     assert.equal(preview.contextMessages[0].text, '早先楼层的活动版本');
 });
 
-test('目标过滤后为空时保留空文本，由调用方阻止空判定', () => {
+test('目标过滤后为空时保留空文本，由调用方阻止空判定（R-INP-01）', () => {
     const result = buildJudgeInput(options({
         chat: [{ name: '角色 A', mes: '<content><secrets>只有秘密</secrets></content>', is_user: false }],
         targetMessageIndex: 0,
@@ -88,7 +88,7 @@ test('目标过滤后为空时保留空文本，由调用方阻止空判定', ()
     assert.equal(result.contextMessages.length, 0);
 });
 
-test('隐藏消息不参与目标定位，消息索引仍使用原聊天索引', () => {
+test('隐藏消息不参与目标定位，消息索引仍使用原聊天索引（R-INP-01）', () => {
     const result = buildJudgeInput(options({
         chat: [{ is_system: true, mes: '系统隐藏' }, ...fixture()],
         targetMessageIndex: 3,
@@ -100,7 +100,7 @@ test('隐藏消息不参与目标定位，消息索引仍使用原聊天索引',
     assert.throws(() => buildJudgeInput(options({ targetMessageIndex: 10 })), /找不到本轮需要判定的角色正文/u);
 });
 
-test('§12.1｜正文资格取清洗后的字数，SDC 时间戳只进入本地时钟输入', () => {
+test('§12.1｜正文资格取清洗后的字数，SDC 时间戳只进入本地时钟输入（R-CLK-01）', () => {
     const tag = '<!-- SDC-start | date=2026-03-14 | time=10:00 -->';
     const vars = new Map([['extra', '乙']]);
     const host = { variables: { local: vars } };

@@ -33,7 +33,7 @@ function childMatching(node, predicate) {
     return undefined;
 }
 
-test('试读面板用实楼窗口和暂存规则，并把明确保存与试读分开', () => {
+test('试读面板用实楼窗口和暂存规则，并把明确保存与试读分开（v2 §12.1 正文预处理，自包含用例 R-TST-05）', () => {
     const root = panel(['emov2_input_rules', 'emov2_input_status', 'emov2_input_body', 'emov2_input_rule_add',
         'emov2_input_rules_save', 'emov2_input_preview']);
     const get = id => root.querySelector(`#emov2_${id}`);
@@ -63,7 +63,7 @@ test('试读面板用实楼窗口和暂存规则，并把明确保存与试读�
     assert.equal(saved[0].pattern, 'details');
 });
 
-test('世界书候选面板只在确认后提交用户填的姓名和看到的版本', async () => {
+test('世界书候选面板只在确认后提交用户填的姓名和看到的版本（R-ROLE-06）', async () => {
     const root = panel(['emov2_role_import', 'emov2_role_import_refresh', 'emov2_role_status', 'emov2_role_entries']);
     const get = id => root.querySelector(`#emov2_${id}`);
     const calls = [];
@@ -105,7 +105,7 @@ test('世界书候选面板只在确认后提交用户填的姓名和看到的�
     assert.match(get('role_status').textContent, /待首次判定/u);
 });
 
-test('角色名单仅包括登记角色和已确认收录的角色', () => {
+test('角色名单仅包括登记角色和已确认收录的角色（R-ROLE-06）', () => {
     bindSt({ getContext: () => ({
         name1: '玩家', characterId: 0, characters: [{ avatar: 'actor.png', name: '杨芮' }],
         chat: [{ name: '临时旁白', mes: '未登记的角色。' }],
@@ -118,7 +118,7 @@ test('角色名单仅包括登记角色和已确认收录的角色', () => {
     assert.equal(resolveSwitch({ injectEmotion: true }, '__user__', 'injectEmotion'), false);
 });
 
-test('切聊天事件使旧候选失效，即使切回同一个聊天标识', () => {
+test('切聊天事件使旧候选失效，即使切回同一个聊天标识（R-STOR-06）', () => {
     const listeners = new Map();
     bindSt({
         getContext: () => ({ chatId: 'a' }),

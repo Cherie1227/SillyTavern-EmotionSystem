@@ -13,7 +13,7 @@ const chatRole = {
 };
 const closeEnough = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
-test('运动单独报 0 时写入静止状态，有前值时结束运动；没有观察才沿用前值', () => {
+test('运动单独报 0 时写入静止状态，有前值时结束运动；没有观察才沿用前值（实时状态专规 §5.3，R-SEQ-01）', () => {
     const run = (previous, row) => reduceEmotionAndRealtime(previous, {
         participants, timing: {},
         sections: { state: { characters: row ? [{ characterId, ...row }] : [] } },
@@ -24,7 +24,7 @@ test('运动单独报 0 时写入静止状态，有前值时结束运动；没�
     assert.equal(run(undefined, { motion: 0 }).characters[characterId].realtime.motion, 0);
 });
 
-test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态试算', async () => {
+test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态试算（R-EMO-04、R-INJ-09）', async () => {
     const turn = buildJudgeTurn({
         chat: [
             { name: '林澄', mes: '她昨天在门口冷笑过。' },
@@ -68,7 +68,7 @@ test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态�
     assert.equal(stored.realtime.pad.a, 40);
 });
 
-test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖单个维度', () => {
+test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖单个维度（R-SEQ-01、实时状态专规 §5.3）', () => {
     const first = reduceEmotionAndRealtime(undefined, {
         participants,
         timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },
@@ -98,7 +98,7 @@ test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖
     assert.deepEqual(reduceEmotionAndRealtime(first, input), next);
 });
 
-test('无合法时间点沿用时钟高水位，未观测模块无初始状态，拒绝未授权角色', () => {
+test('无合法时间点沿用时钟高水位，未观测模块无初始状态，拒绝未授权角色（R-CLK-10、R-X-19）', () => {
     const first = reduceEmotionAndRealtime(undefined, {
         participants,
         timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },

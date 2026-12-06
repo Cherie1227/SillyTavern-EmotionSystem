@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { assertNear } from './support/numeric.js';
 import { JUDGE_MODULES, parseJudgeResponse } from '../src/judge/response.js';
 
 const actor = { characterId: 'actor', displayName: '许秋', modules: JUDGE_MODULES };
@@ -15,7 +16,32 @@ const entry = (character, ...others) => ({ characters: [character, ...others] })
 const observation = (quote, messageRef = 'a') => ({ quote, messageRef });
 const resolve = (payload, extra) => parseJudgeResponse(JSON.stringify(payload), { ...options, ...extra });
 
-test('unrequested output cannot authorize itself or clear prior data', () => {
+test('只有其他模块的观察不可当作本区空观察，显式空数组和有效兄弟区保留（R-CALL-04）', () => {
+    for (const [section, foreign] of [['emotion', 'desires'], ['personality', 'roots'], ['desire', 'observations'],
+        ['relationship', 'roots'], ['state', 'effects']]) {
+        const roles = [{ ...actor, modules: [section] }];
+        const mixed = resolve({ [section]: entry({ characterId: actor.characterId, targetId: 'user', [foreign]: [{}] }) }, { roles });
+        assert.deepEqual(mixed.failedSections, [section]);
+        assert.deepEqual(mixed.diagnostics.find(row => row.code === 'misplaced-character-payload'),
+            { section, code: 'misplaced-character-payload', characterId: actor.characterId, index: 0, fields: [foreign] });
+        assert.equal(mixed.ok, false);
+        const empty = resolve({ [section]: { characters: [] } }, { roles });
+        assert.equal(empty.ok, true);
+        assert.deepEqual(empty.failedSections, []);
+        const absent = resolve({ [section]: entry({ [foreign]: [] }) }, { roles });
+        assert.deepEqual(absent.failedSections, [section]);
+        assert.deepEqual(absent.diagnostics[0], { section, code: 'missing-character-id', index: 0, fields: ['characterId'] });
+    }
+    const evidence = observation('许秋一路奔跑');
+    const mixed = resolve({
+        emotion: entry({ characterId: 'actor', desires: [{}] }),
+        state: entry({ characterId: 'actor', roots: [{}], motion: 0, motionEvidence: evidence }),
+    }, { roles: [{ ...actor, modules: ['emotion', 'state'] }] });
+    assert.deepEqual(mixed.failedSections, ['emotion']);
+    assert.equal(mixed.sections.state.characters[0].motion, 0);
+});
+
+test('unrequested output cannot authorize itself or clear prior data（R-ROLE-03）', () => {
     const result = resolve({
         state: entry({ characterId: 'actor' }, { characterId: 'unknown' }),
         emotion: entry({ characterId: 'actor' }),
@@ -32,8 +58,8 @@ test('unrequested output cannot authorize itself or clear prior data', () => {
     ]);
 });
 
-test('only provider length can retain intact prefix sections', () => {
-    const body = '{"emotion":{"characters":[]},"state":{"characters":[{"reason":"} \\" [ ]"}]},"personality":{"characters":[';
+test('only provider length can retain intact prefix sections（R-CALL-04）', () => {
+    const body = '{"emotion":{"characters":[]},"state":{"characters":[{"characterId":"actor","reason":"} \\" [ ]"}]},"personality":{"characters":[';
     const roles = [{ ...actor, modules: ['emotion', 'state', 'personality'] }];
     const stopped = parseJudgeResponse(body, { ...options, roles, finishReason: 'stop' });
     assert.equal(stopped.ok, false);
@@ -41,12 +67,12 @@ test('only provider length can retain intact prefix sections', () => {
     const truncated = parseJudgeResponse(body, { ...options, roles, finishReason: 'length' });
     assert.equal(truncated.ok, true);
     assert.equal(truncated.truncated, true);
-    assert.deepEqual(truncated.sections, { emotion: { characters: [] }, state: { characters: [] } });
+    assert.deepEqual(truncated.sections, { emotion: { characters: [] }, state: entry({ characterId: 'actor' }) });
     assert.deepEqual(truncated.failedSections, ['personality']);
     assert.equal(parseJudgeResponse('{}', { ...options, finishReason: 'content_filter' }).ok, false);
 });
 
-test('root members beyond malformed JSON and duplicate sections are ineligible', () => {
+test('root members beyond malformed JSON and duplicate sections are ineligible（R-CALL-04）', () => {
     const roles = [{ ...actor, modules: ['emotion', 'state', 'personality'] }];
     const body = '{"emotion":{"characters":[]},"state":{"characters":bad},"personality":{"characters":[]}';
     const truncated = parseJudgeResponse(body, { ...options, roles, finishReason: 'length' });
@@ -57,7 +83,7 @@ test('root members beyond malformed JSON and duplicate sections are ineligible',
     assert.deepEqual(duplicate.failedSections, ['emotion', 'state']);
 });
 
-test('permitted wrappers are stripped and recorded without finding JSON in arbitrary prose', () => {
+test('permitted wrappers are stripped and recorded without finding JSON in arbitrary prose（R-CALL-08）', () => {
     const json = '{"state":{"characters":[]}}';
     const fence = String.fromCharCode(96).repeat(3);
     const stateOnly = { roles: [{ ...actor, modules: ['state'] }] };
@@ -69,7 +95,7 @@ test('permitted wrappers are stripped and recorded without finding JSON in arbit
     assert.deepEqual(length.sections, { state: { characters: [] } });
 });
 
-test('only evidence with the exact current message reference survives', () => {
+test('only evidence with the exact current message reference survives（R-CALL-06）', () => {
     const valid = { ...observation('我替你解释。', 'u'), sourceId: '澄清', strength: 110.8, evidenceId: 'spoof' };
     const current = { ...observation('许秋对林澄多了一分好感。'), sourceId: '维护', strength: 40, relevance: -1 };
     const response = { emotion: entry({ characterId: 'actor', roots: [
@@ -87,7 +113,7 @@ test('only evidence with the exact current message reference survives', () => {
     assert.equal(ambiguous.sections.emotion.characters[0].roots[0].stimulus.length, 1);
 });
 
-test('emotion target is stripped with missing, unknown or cross-message attribution', () => {
+test('emotion target is stripped with missing, unknown or cross-message attribution（R-X-04）', () => {
     const quote = '许秋对林澄多了一分好感。';
     const basic = { ...observation(quote), sourceId: '维护', strength: 60 };
     const result = resolve({ emotion: entry({ characterId: 'actor', roots: [{
@@ -101,7 +127,7 @@ test('emotion target is stripped with missing, unknown or cross-message attribut
     assert.deepEqual(stimuli.map(item => item.targetId), ['user', undefined, undefined]);
 });
 
-test('one bad state field does not retract evidenced siblings', () => {
+test('one bad state field does not retract evidenced siblings（R-CALL-06）', () => {
     const result = resolve({ state: entry({
         characterId: 'actor',
         pad: { p: '偏高', a: 101, ...observation('许秋一路奔跑') },
@@ -115,10 +141,10 @@ test('one bad state field does not retract evidenced siblings', () => {
     assert.equal(state.pad.a, undefined);
     assert.equal(state.motion, undefined);
     assert.equal(state.stressDelta, undefined);
-    assert.equal(state.fatigueDelta.amount, 8.5);
+    assertNear(state.fatigueDelta.amount, 8.5);
 });
 
-test('PAD readings retain exact evidence per axis and motion accepts evidenced rest', () => {
+test('PAD readings retain exact evidence per axis and motion accepts evidenced rest（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const current = [{ messageRef: 'a', speakerId: 'actor', text: '许秋仍有些不快。他觉得局面尽在掌控。他停下来坐着休息。' }];
     const result = resolve({ state: entry({
         characterId: 'actor',
@@ -141,7 +167,7 @@ test('PAD readings retain exact evidence per axis and motion accepts evidenced r
     assert.equal(state.motionEvidence.quote, '他停下来坐着休息。');
 });
 
-test('grouped PAD evidence still validates numbers and legacy labels independently of per-axis evidence', () => {
+test('grouped PAD evidence still validates numbers and legacy labels independently of per-axis evidence（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const shared = observation('许秋没什么特别的感觉。');
     const current = [{ messageRef: 'a', speakerId: 'actor', text: shared.quote + '他松开了握把。' }];
     const mixed = {
@@ -158,7 +184,7 @@ test('grouped PAD evidence still validates numbers and legacy labels independent
     assert.equal(missingGroup.quote, undefined);
 });
 
-test('out-of-range, fractional, null or string readings are dropped without inventing a value', () => {
+test('out-of-range, fractional, null or string readings are dropped without inventing a value（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const source = observation('许秋一路奔跑');
     for (const [invalidPad, invalidMotion] of [[-101, -1], [101, 101], [1.2, 1.2], ['0', '0'], [null, null]]) {
         const result = resolve({ state: entry({
@@ -173,7 +199,7 @@ test('out-of-range, fractional, null or string readings are dropped without inve
     }
 });
 
-test('desire ownership, response evidence and user reply signal are independent', () => {
+test('desire ownership, response evidence and user reply signal are independent（R-ACT-10）', () => {
     const source = observation('许秋一路奔跑');
     const payload = { desire: entry({
         characterId: 'actor',
@@ -206,7 +232,7 @@ test('desire ownership, response evidence and user reply signal are independent'
     assert.equal(desires[2].type, '争取认可');
 });
 
-test('only actor-to-user effects and verified same-object candidate references survive', () => {
+test('only actor-to-user effects and verified same-object candidate references survive（R-REL-01）', () => {
     const effect = { field: 'liking', direction: 1, strength: 70, matter: '维护' };
     const result = resolve({ relationship: entry({
         characterId: 'actor', targetId: 'user', effects: [
@@ -231,7 +257,7 @@ test('only actor-to-user effects and verified same-object candidate references s
     assert.deepEqual(row.effects[1].evidenceRefs, ['included']);
 });
 
-test('D5 retains the value inside each action impact range only with accepted action evidence', () => {
+test('D5 retains the value inside each action impact range only with accepted action evidence（R-ACT-07）', () => {
     const source = observation('许秋一路奔跑');
     const outcome = { status: 'failure', strength: 77, ...source };
     const rows = [12, 22, 51, 85, undefined, 'high', 22].map((actionImpact, index) => ({
@@ -250,7 +276,7 @@ test('D5 retains the value inside each action impact range only with accepted ac
     ]);
 });
 
-test('external ledger requires the exact registered character, key, and complete value', () => {
+test('external ledger requires the exact registered character, key, and complete value（R-X-12）', () => {
     const base = {
         characterId: 'actor', key: '攻略值', rawText: '72.5',
         ...observation('许秋的攻略值：72.5'),
@@ -268,7 +294,7 @@ test('external ledger requires the exact registered character, key, and complete
     assert.equal(resolve(payload, { ledgerEntries, current: twoReadings }).sections.external.ledgerReadings.length, 0);
 });
 
-test('stage ledger accepts exactly one registered field and the visible stage', () => {
+test('stage ledger accepts exactly one registered field and the visible stage（R-X-12）', () => {
     const base = { characterId: 'actor', key: '阶段', ...observation('许秋的阶段：熟悉') };
     const payload = { external: { ledgerReadings: [
         { ...base, stageName: '熟悉' },
@@ -281,7 +307,7 @@ test('stage ledger accepts exactly one registered field and the visible stage', 
     assert.deepEqual(result.sections.external.ledgerReadings.map(item => item.stageName), ['熟悉']);
 });
 
-test('author ledger preserves a verified percentage with or without punctuation', () => {
+test('author ledger preserves a verified percentage with or without punctuation（R-X-12）', () => {
     const ledgerEntries = [{ characterId: 'actor', key: '攻略值' }, { characterId: 'actor', key: '紧张' }];
     const read = (quote, rawText, { text = quote, key = '攻略值', verifyLedgerAttribution } = {}) => {
         const current = [{ ...messages[1], text }];
@@ -293,6 +319,11 @@ test('author ledger preserves a verified percentage with or without punctuation'
     assert.deepEqual(read('许秋的攻略值 27%', '27%'), ['27%']);
     assert.deepEqual(read('许秋的攻略值27％', '27％'), ['27％']);
     assert.deepEqual(read('许秋的攻略值：+2.5 %', '+2.5 %'), ['+2.5 %']);
+    assert.deepEqual(read('许秋的攻略值：100', '100', { text: '许秋收好相机。 许秋的攻略值：100' }), ['100']);
+    assert.deepEqual(read('回家后许秋的攻略值升至27%，她放下了相机。', '27%'), ['27%']);
+    assert.deepEqual(read('许秋的攻略值 27%', '27%', { text: '林澄的攻略值 19%，许秋的攻略值 27%。' }), ['27%']);
+    assert.deepEqual(read('许秋的攻略值 27', '27', { text: '许秋的攻略值 270。' }), []);
+    assert.deepEqual(read('许秋的攻略值：27', '27', { text: '如果许秋的攻略值：27，就进入下一阶段。' }), []);
     assert.deepEqual(read('许秋的攻略值 27%', '27'), []);
     assert.deepEqual(read('攻略值 27%', '27%'), []);
     assert.deepEqual(read('攻略值 27%', '27%', { verifyLedgerAttribution: () => true }), ['27%']);
@@ -302,7 +333,25 @@ test('author ledger preserves a verified percentage with or without punctuation'
     assert.deepEqual(read('许秋的攻略值 27%', '27%', { text: '许秋的攻略值 27% 仅为示例' }), []);
 });
 
-test('unsupported personality code or unverified source cannot add a non-user vote', () => {
+test('明确的玩家指令可直接设作者绝对值，变化量和模型自报的覆盖权不生效（R-X-12、R-X-14）', () => {
+    const ledgerEntries = [{ characterId: 'actor', key: '攻略值' }];
+    function read(text, quote, rawText, isUser = true) {
+        const current = [{ messageRef: 'm', speakerId: isUser ? 'user' : 'actor', isUser, text }];
+        return resolve({ external: { ledgerReadings: [{ characterId: 'actor', key: '攻略值', rawText, quote,
+            messageRef: 'm', directOverride: true }] } }, { current, ledgerEntries });
+    }
+    const line = '我明确指定：许秋的攻略值=100。';
+    assert.equal(read(line, '许秋的攻略值=100', '100').sections.external.ledgerReadings[0].directOverride, true);
+    assert.equal(read(line, '许秋的攻略值=100', '100', false).sections.external.ledgerReadings[0].directOverride, undefined);
+    assert.equal(read('请把许秋的攻略值设定为-5。', '许秋的攻略值设定为-5', '-5').sections.external.ledgerReadings[0].directOverride, true);
+    assert.equal(read('攻略值=47', '攻略值=47', '47').sections.external.ledgerReadings[0].directOverride, undefined);
+    assert.equal(read('许秋的攻略值=-5。', '许秋的攻略值=-5', '-5').sections.external.ledgerReadings[0].rawText, '-5');
+    const delta = read('许秋的攻略值+5。', '许秋的攻略值+5', '+5');
+    assert.deepEqual(delta.sections.external.ledgerReadings, []);
+    assert.ok(delta.diagnostics.some(d => d.code === 'ledger-delta-needs-value'));
+});
+
+test('unsupported personality code or unverified source cannot add a non-user vote（R-PER-01）', () => {
     const base = { code: '22', direction: 1, contextId: '在场', sourceType: 'present', ...observation('许秋一路奔跑') };
     const payload = { personality: entry({
         characterId: 'actor', observations: [{ ...base, sourceTag: 'nonUser' }, { ...base, code: '30' }],

@@ -3,6 +3,7 @@ import { p } from '../params/index.js';
 import { atStrict, pulse } from '../primitives/index.js';
 import { desireFamilyFor } from './emotion-links.js';
 import { updateDrive, urgencyFloor } from './values.js';
+import { decisionDeadline, isExplicitRefusal, opportunityClosed } from './opportunity.js';
 
 const actionBands = Object.freeze({
     acted: ['P-ACT-10'],
@@ -55,14 +56,25 @@ function replyTriggers(signal) {
 }
 
 function applyAction(desire, action) {
-    const [urgencyBand, frustrationBand] = actionBands[action.response];
-    const intensity = action.strength / 100;
-    desire.urgency = Math.max(urgencyFloor(), pulse(desire.urgency, atStrict(p(urgencyBand), intensity), -1));
-    if (frustrationBand) {
-        desire.frustration = pulse(desire.frustration, atStrict(p(frustrationBand), intensity), 1);
+    if (isStrength(action.strength)) {
+        const [urgencyBand, frustrationBand] = actionBands[action.response];
+        const intensity = action.strength / 100;
+        desire.urgency = Math.max(urgencyFloor(), pulse(desire.urgency, atStrict(p(urgencyBand), intensity), -1));
+        if (frustrationBand) {
+            desire.frustration = pulse(desire.frustration, atStrict(p(frustrationBand), intensity), 1);
+        }
     }
     desire.motivation.response = action.response;
     desire.motivation.lastActionEvidence = action.evidenceId;
+    delete desire.motivation.lastOutcomeStatus;
+    delete desire.motivation.decisionRefused;
+    if (action.messageRef && action.quote) {
+        desire.motivation.lastAction = { messageRef: action.messageRef, quote: action.quote };
+        const due = action.reclassifiedFrom === 'deferred' ? null : decisionDeadline(action.quote, action.storyMinute);
+        if (due !== null) desire.motivation.lastAction.dueMinute = due;
+    } else {
+        delete desire.motivation.lastAction;
+    }
 }
 
 function applyOutcome(desire, outcome) {
@@ -82,11 +94,14 @@ function applyOutcome(desire, outcome) {
         desire.motivation.response = 'unmet';
     }
     desire.motivation.lastOutcomeEvidence = outcome.evidenceId;
+    desire.motivation.lastOutcomeStatus = outcome.status;
+    if (isExplicitRefusal(outcome.quote) && outcome.status === 'failure') desire.motivation.decisionRefused = true;
 }
 
 function eligiblePayload(event) {
     switch (event?.kind) {
         case 'action':
+            if (event.response === 'restrained' && event.reclassifiedFrom === 'deferred' && event.strength === undefined) return event;
             return Object.hasOwn(actionBands, event.response) && isStrength(event.strength) ? event : null;
         case 'outcome':
             return outcomeStatuses.has(event.outcome?.status) && isStrength(event.outcome.strength) ? event.outcome : null;
@@ -120,6 +135,9 @@ export function applyDesireFeedback(desire, events, { consumedKeys = [] } = {}) 
                 appliedEvents.push({ ...event, outcome: { ...payload } });
                 break;
             case 'reply':
+                if (opportunityClosed(next.motivation)) continue;
+                if (payload.actionRef && (payload.actionRef !== next.motivation.lastActionEvidence
+                    || next.motivation.response === 'none')) continue;
                 next.motivation.response = 'none';
                 next.urgencyCue = 'rising';
                 appliedEvents.push({ ...event, signal: { ...payload } });
@@ -151,6 +169,7 @@ export function describeDesireEmotionFeedback(desire, appliedEvents, { emotionEv
         if (event.kind !== 'action' && event.kind !== 'outcome') continue;
         const isAction = event.kind === 'action';
         const payload = isAction ? event : event.outcome;
+        if (!isStrength(payload.strength)) continue;
         const kind = isAction ? payload.response : ['success', 'failure'].includes(payload.status) ? payload.status : 'unmet';
         const override = kind === 'success' ? overridesByCategory.get(desire.rootCategory) : undefined;
         const rootId = override?.rootId ?? feedbackByKind.get(kind)?.[familyIndex];

@@ -9,7 +9,8 @@
  */
 
 import { extension_settings, getContext } from '../../../extensions.js';
-import { saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt } from '../../../../script.js';
+import { saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt,
+    extension_prompt_types, extension_prompt_roles } from '../../../../script.js';
 import { eventSource, event_types } from '../../../../scripts/events.js';
 
 import { bindSt } from './src/st.js';
@@ -22,8 +23,15 @@ import { renderModelList, describeModelCache, fillProfileSelect } from './src/pa
 import { bindInputPanel } from './src/panel/intake.js';
 import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
-import { bindJudgementPanel } from './src/panel/judgement.js';
-import { installEventHooks } from './src/platform/events.js';
+import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
+import { bindInjectionSettings } from './src/panel/injection-settings.js';
+import { bindDiagnosticCopy, chatDiagnostics } from './src/panel/diagnostics.js';
+import { createChatArchive } from './src/platform/chat-archive.js';
+import { makeGuard } from './src/platform/context.js';
+import { createTurnRuntime } from './src/platform/turn-runtime.js';
+import { publishTurnInjection } from './src/platform/injection.js';
+import { settleTurn } from './src/domain/turn.js';
+import { installEventHooks, turnEventHandlers } from './src/platform/events.js';
 import { associatedWorldbookNames, createWorldbookRoleImporter, loadCharacterAuthorSources, readWorldbookRoles } from './src/platform/role-import.js';
 
 bindSt({
@@ -68,6 +76,7 @@ const BINDINGS = [
 ];
 
 let cfg = null;
+let liveRuntime = null;
 
 /** 模型搜索词。不落盘——它只是当下的过滤器，下次进来重新开始 */
 let modelQuery = '';
@@ -123,6 +132,13 @@ function persist(patch) {
     cfg = readSettings(extension_settings);
     saveSettingsDebounced();
     paint();
+    if (liveRuntime && Object.keys(patch).some(key => !['modelCache', 'modelProfiles', 'settingProfiles', 'debugLog'].includes(key))) {
+        liveRuntime.cancel();
+        if (!cfg.enabled || !cfg.injectEnabled) liveRuntime.clearInjection();
+        if (Object.keys(patch).some(key => /^(?:enabled|inject|author|readingGuide|characterModuleOverrides|emotionTopN|desireTopN)/u.test(key))) {
+            void liveRuntime.refresh().catch(error => log('warn', error.message));
+        }
+    }
 }
 
 function bindInputs() {
@@ -191,7 +207,7 @@ function redrawModelPicker() {
     if (status) status.textContent = describeModelCache(cfg.modelCache, modelQuery);
 }
 
-async function fetchModelList() {
+async function fetchModelList(now = Date.now) {
     const button = document.getElementById('emov2_model_fetch');
     const label = button?.querySelector('span');
     const original = label?.textContent ?? '拉取';
@@ -201,7 +217,7 @@ async function fetchModelList() {
     log('info', `拉取模型表：${normalizeBase(cfg.apiUrl) || '(未填地址)'}`);
     try {
         const result = await fetchModels(cfg);
-        persist({ modelCache: { endpoint: result.base, fetchedAt: Date.now(), ids: result.ids } });
+        persist({ modelCache: { endpoint: result.base, fetchedAt: now(), ids: result.ids } });
         log('ok', `拉到 ${result.ids.length} 个模型 · ${result.source === 'st' ? '酒馆转发' : '直连'} · ${result.latencyMs}ms`);
         // 名字还空着就顺手填第一个，省掉手机上多点一次
         if (!cfg.model) {
@@ -312,7 +328,8 @@ function listJudgementParticipants() {
         const card = cards.get(person.key);
         const materials = person.kind === 'npc' ? [byRoleId.get(person.key)]
             : [card?.data?.description ?? card?.description, card?.data?.personality ?? card?.personality];
-        return { ...person, materials: materials.filter(value => typeof value === 'string' && value.trim()) };
+        return { ...person, modules: importedRoles.find(role => role.characterId === person.key)?.modules,
+            materials: materials.filter(value => typeof value === 'string' && value.trim()) };
     });
 }
 
@@ -382,6 +399,22 @@ async function mount() {
         getContext,
         saveRules: rules => persist({ preprocessRules: rules }),
     });
+    const personas = import('../../../../scripts/personas.js').catch(() => null);
+    const getCurrentUserId = async () => {
+        const persona = await personas;
+        const context = getContext();
+        const avatar = context.userAvatar || context.user_avatar || persona?.user_avatar;
+        return avatar ? 'persona:' + avatar : null;
+    };
+    const archive = createChatArchive({ getContext, getGuard: makeGuard, rulesVersion: 'four-modules-v2-d8.1', reduce: settleTurn });
+    bindDiagnosticCopy(wrapper, async () => {
+        const guard = makeGuard();
+        const view = await archive.open({ currentUserId: await getCurrentUserId() });
+        const report = await chatDiagnostics(view);
+        if (!guard.isValid()) throw new Error('archive-stale');
+        return report;
+    });
+    bindInjectionSettings(wrapper, { getConfig: () => cfg, patchConfig: persist, getParticipants: listJudgementParticipants, getCurrentUserId });
     const judgementPanel = bindJudgementPanel(wrapper, {
         ...views,
         getConfig: () => cfg,
@@ -397,9 +430,12 @@ async function mount() {
                 getContext, isCurrent, signal,
             });
         },
-        async loadPersonaAvatar() {
-            const personas = await import('../../../../scripts/personas.js').catch(() => null);
-            return context => context.userAvatar || context.user_avatar || personas?.user_avatar || '';
+        makeRuntime(options) {
+            liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
+                getRoles: () => participantRows(listJudgementParticipants()),
+                publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
+                ...options });
+            return liveRuntime;
         },
     });
     const rolePanel = bindWorldbookRolePanel(wrapper, {
@@ -426,24 +462,25 @@ async function mount() {
         inputPanel.clearPreview();
         rolePanel.reset();
         judgementPanel.resetChat();
+        liveRuntime.clearInjection();
         redrawMatrix();
+        return liveRuntime.refresh();
     };
     const invalidatePreviews = () => {
         inputPanel.clearPreview();
         judgementPanel.invalidate();
+        liveRuntime.clearInjection();
+        return liveRuntime.refresh();
     };
-    installEventHooks({
-        CHAT_CHANGED: resetChatViews,
-        CHAT_LOADED: resetChatViews,
-        CHAT_DELETED: resetChatViews,
-        MESSAGE_EDITED: invalidatePreviews,
-        MESSAGE_DELETED: invalidatePreviews,
-        MESSAGE_SWIPED: invalidatePreviews,
-        MESSAGE_SWIPE_DELETED: invalidatePreviews,
-        MESSAGE_SENT: judgementPanel.invalidate,
-        MESSAGE_RECEIVED: judgementPanel.invalidate,
-        GENERATION_STARTED: judgementPanel.invalidate,
-    });
+    installEventHooks(turnEventHandlers({
+        runtime: liveRuntime, getContext, getConfig: () => cfg, resetChat: resetChatViews,
+        onHistoryChanged: invalidatePreviews, report: error => log('warn', error.message),
+        onGeneration() {
+            judgementPanel.invalidate();
+            return liveRuntime.refresh({ forGeneration: true });
+        },
+    }));
+    void liveRuntime.refresh().catch(error => log('warn', error.message));
     paint();
     redrawMatrix();
     const status = checkApiConfig(cfg);

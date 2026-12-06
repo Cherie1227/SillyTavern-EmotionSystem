@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 
 import PARAM_EXPORTS, { PARAM_IDS, PARAM_COUNT, meta, def, p, band, table } from '../../src/domain/params/index.js';
 
@@ -35,7 +36,7 @@ const EXPECTED_IDS = [
     'P-X-18', 'P-X-19', 'P-X-20', 'P-X-21'
 ].sort();
 
-test('参数表覆盖 v2 附录 A 与已接入的专题参数', () => {
+test('参数表覆盖 v2 附录 A 与已接入的专题参数（附录 A 参数登记、R-NUM-01）', () => {
     assert.equal(PARAM_COUNT, EXPECTED_IDS.length);
     assert.deepEqual(PARAM_IDS, EXPECTED_IDS);
 });
@@ -46,21 +47,21 @@ test('取未定义的编号必须抛错，不得返回 undefined（R-NUM-01 的�
     assert.throws(() => p('P-EMO-99'), /未定义的参数编号/);
 });
 
-test('已作废的人格兜底参数保留元数据，读取值时报错', () => {
+test('已作废的人格兜底参数保留元数据，读取值时报错（R-PER-10、附录 A 已作废参数）', () => {
     // P-PER-13 已作废：unknown 的 baseline 改由兜底 level 算出
     assert.throws(() => p('P-PER-13'), /已作废/);
     assert.equal(meta('P-PER-13').status, 'repealed');
     assert.equal(meta('P-PER-13').value, null);
 });
 
-test('band() 拒绝非区间参数，防止把标量当区间送进 at()', () => {
+test('band() 拒绝非区间参数，防止把标量当区间送进 at()（R-NUM-01、§3.2 区间参数类型）', () => {
     assert.throws(() => band('P-SPAN-01'), /不是区间参数/);
     assert.throws(() => band('P-EMO-01'), /不是区间参数/);
     assert.deepEqual(band('P-EMO-07'), [8, 15]);
     assert.deepEqual(band('P-X-12'), [0.15, 0.3]);
 });
 
-test('table() 只接受分档表', () => {
+test('table() 只接受分档表（附录 A 分档表参数形状）', () => {
     assert.throws(() => table('P-EMO-07'), /不是分档表/);
     const pad = table('P-VITAL-12');
     assert.equal(pad.length, 4);
@@ -68,7 +69,7 @@ test('table() 只接受分档表', () => {
     assert.deepEqual(pad[3], { max: 100, band: [480, 960] });
 });
 
-test('区间对称性硬约束：at(band, 0.5) 必须落在设计点上', () => {
+test('区间对称性硬约束：at(band, 0.5) 必须落在设计点上（R-NUM-01、附录 A 区间中点约束）', () => {
     // 附录 A 明写「区间须对称于 0.25」，否则 at 中点漂移会让既有断言变红
     // 浮点比较一律用容差（R-TST-03 / T-DET-03），不得用 ===
     const EPS = 1e-9;
@@ -87,7 +88,7 @@ test('区间对称性硬约束：at(band, 0.5) 必须落在设计点上', () => 
     assert.ok(band('P-DES-09')[1] < 1, 'P-DES-09 上界 ≥ 1 会让 activation 系统性塌到 0');
 });
 
-test('E3 九项族权重：中点 = 名义值，且每族合计 ≤ P-X-12.hi（T-X-31 ①②）', () => {
+test('E3 九项族权重：中点 = 名义值，且每族合计 ≤ P-X-12.hi（T-X-31 ①②）（R-X-18、附录 B.16 权重总和上限）', () => {
     const EPS = 1e-9;
     const mid = (b) => b[0] + (b[1] - b[0]) * 0.5;
     const near = (actual, expected, msg) =>
@@ -122,24 +123,24 @@ test('E3 九项族权重：中点 = 名义值，且每族合计 ≤ P-X-12.hi（
     assert.equal(Object.keys(FAMILY).length, 4);
 });
 
-test('PAD 半衰期与注入门槛归实时状态，历史编号已退役', () => {
+test('PAD 半衰期与注入门槛归实时状态，历史编号已退役（R-EMO-11、实时状态专规 §六）', () => {
     for (const id of ['P-EMO-04', 'P-EMO-05', 'P-INJ-13']) {
         assert.equal(meta(id).status, 'repealed');
         assert.throws(() => p(id), /已作废/);
     }
-    assert.equal(p('P-VITAL-13'), 0.2);
+    assertNear(p('P-VITAL-13'), 0.2);
     assert.equal(p('P-LOAD-07'), 30);
     assert.equal(p('P-LOAD-10'), true);
 });
 
-test('参数对象冻结，运行期不可被改写（附录 A 是唯一数据源）', () => {
+test('参数对象冻结，运行期不可被改写（附录 A 是唯一数据源）（附录 A 参数唯一来源）', () => {
     const entry = def('P-SPAN-01');
     assert.ok(Object.isFrozen(entry));
     assert.throws(() => { entry.value = 9999; }, TypeError);
     assert.equal(p('P-SPAN-01'), 4320);
 });
 
-test('H 与情绪最高档半衰期必须相等（A.11 联动警告）', () => {
+test('H 与情绪最高档半衰期必须相等（A.11 联动警告）（R-CLK-06、附录 A.11）', () => {
     const h = p('P-SPAN-01');
     const halfLives = p('P-EMO-03');
     assert.deepEqual(halfLives, [60, 180, 480, 1440, 4320]);
@@ -230,7 +231,7 @@ test('P-EMO-02 五档也必须递减（R-EMO-07 / T-EMO-08：与 growth 同向�
     }
 });
 
-test('P-REL-09 五段必须无缝铺满 [-20,40]（T-REL-09 / RV-11）', () => {
+test('P-REL-09 五段必须无缝铺满 [-20,40]（T-REL-09 / RV-11）（R-REL-07）', () => {
     const bands = p('P-REL-09');
     const EPS = 1e-9;
     assert.equal(bands.length, 5);
@@ -250,7 +251,7 @@ test('P-REL-09 五段必须无缝铺满 [-20,40]（T-REL-09 / RV-11）', () => {
     }
 });
 
-test('P-JUDGE-02 是整数计数，不是区间参数（A4 注意条）', () => {
+test('P-JUDGE-02 是整数计数，不是区间参数（A4 注意条）（R-X-19、附录 A 判定角色配额）', () => {
     const v = p('P-JUDGE-02');
     assert.equal(typeof v, 'number');
     assert.ok(Number.isInteger(v), '分析角色上限是计数，不得写成 [lo,hi] 区间');
@@ -258,7 +259,7 @@ test('P-JUDGE-02 是整数计数，不是区间参数（A4 注意条）', () => 
     assert.throws(() => band('P-JUDGE-02'), /不是区间参数/);
 });
 
-test('v2 判定模式决定次数，退役的历史次数参数不可读取（A7）', () => {
+test('v2 判定模式决定次数，退役的历史次数参数不可读取（A7）（R-X-06、A7）', () => {
     assert.equal(meta('P-JUDGE-01').status, 'repealed');
     assert.throws(() => p('P-JUDGE-01'), /已作废/);
     assert.equal(p('P-CALL-01'), 8192);
@@ -266,14 +267,14 @@ test('v2 判定模式决定次数，退役的历史次数参数不可读取（A7
     assert.equal(p('P-CALL-04'), 0);
 });
 
-test('跨场景至少需要两个场景，退役的次数门槛不可读取（T-X-03）', () => {
+test('跨场景至少需要两个场景，退役的次数门槛不可读取（T-X-03）（R-X-04）', () => {
     assert.equal(p('P-X-02'), 2);
     assert.throws(() => band('P-X-02'), /不是区间参数/);
     assert.equal(meta('P-X-01').status, 'repealed');
     assert.throws(() => p('P-X-01'), /已作废/);
 });
 
-test('人格可变性覆盖 59 个活跃码位，最大偏移按稳定档固定（§8.3）', () => {
+test('人格可变性覆盖 59 个活跃码位，最大偏移按稳定档固定（§8.3）（R-PER-01、附录 A 人格参数）', () => {
     const volatility = p('P-PER-01');
     const activeCodes = Array.from({ length: 60 }, (_, index) => String(index + 1).padStart(2, '0'))
         .filter(code => code !== '30');

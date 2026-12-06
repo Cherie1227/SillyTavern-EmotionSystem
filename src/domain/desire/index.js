@@ -154,7 +154,7 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
 /** Settle an accepted D5 frame against a supplied pre-state and emit next-turn effects. */
 export function reduceDesireTurn(previous, {
     characterId, currentUserId, current = [], desires = [], inferredCandidates = [],
-    deltaMinutes, observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
+    deltaMinutes, previousMinute, storyMinute, observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
 }) {
     const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, desire]));
     const records = new Map(existing);
@@ -163,7 +163,7 @@ export function reduceDesireTurn(previous, {
     const alreadyObserved = observedTurn !== null && consumed.has(observedTurn);
     const frame = {
         characterId, currentUserId, locateEvidence: locateCurrentDesireEvidence(current),
-        inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes,
+        inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes, previousMinute, storyMinute,
         observationComplete: observedTurn !== null && !alreadyObserved, emotionRoots, emotionEvents,
     };
     const roots = Object.values(emotionRoots ?? {}).map(root => ({ rootId: root.rootId, strength: root.value }));

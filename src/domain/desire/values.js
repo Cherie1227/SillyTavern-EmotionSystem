@@ -1,12 +1,25 @@
 import { p } from '../params/index.js';
+import { bandOf } from '../bands/index.js';
 import { atStrict, clamp, decay, ratio } from '../primitives/index.js';
 import { spanTierFor } from '../time/index.js';
+import { opportunityClosed } from './opportunity.js';
 
 const baseUrgencyBands = p('P-DES-04');
 const urgencyDecayBands = p('P-DES-07').map(({ max, band }) => ({
     max, halfLife: atStrict(band, 0.5),
 }));
 const decidedResponses = new Set(['acted', 'restrained', 'deferred']);
+
+/** Keep the per-turn injection decision without storing the instantaneous impulse. */
+export function desirePresentation(desire, projection) {
+    if (!projection || !Object.hasOwn(projection, 'impulse')) return projection;
+    const intensity = Math.max(desire?.urgency, projection.impulse);
+    const { id, window, rankScore } = projection;
+    if (!Number.isFinite(intensity)) return { id, window, rankScore };
+    const qualifying = window === 'background' ? Math.max(desire.drive, intensity) : intensity;
+    return { id, window, rankScore, intensityLabel: intensity === 100 ? '满值' : bandOf('seven', intensity).text,
+        meetsThreshold: qualifying >= p('P-INJ-11') };
+}
 
 export function urgencyFloor() {
     return atStrict(p('P-DES-06'), 0.5);
@@ -68,9 +81,10 @@ export function responded(response) {
 
 export function decideWindow(desire, impulse) {
     if (desire.lifecycle !== 'active') return 'inactive';
+    if (opportunityClosed(desire.motivation)) return 'waiting';
     const urgency = clamp(desire.urgency, 0, 100);
     const immediate = clamp(impulse, 0, 100);
-    if (urgency === 100 || immediate === 100) return 'forced';
+    if (urgency === 100 || immediate === 100) return responded(desire.motivation?.response) ? 'waiting' : 'forced';
     if (desire.drive < p('P-ACT-03')) return 'inactive';
     if (responded(desire.motivation?.response)) return 'waiting';
     if (immediate > p('P-ACT-02')) return 'impulse';

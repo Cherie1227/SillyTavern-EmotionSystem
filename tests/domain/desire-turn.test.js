@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 import { reduceDesireTurn } from '../../src/domain/desire/index.js';
 import { createDesire } from '../../src/domain/desire/records.js';
 import { calculateJudgementPreview } from '../../src/domain/judgement-preview.js';
@@ -28,7 +29,7 @@ function accepted(payload, current, desire) {
     }).sections;
 }
 
-test('different evidence grades within the same guidance range alter urgency, preserve drive and queue minor hope', () => {
+test('different evidence grades within the same guidance range alter urgency, preserve drive and queue minor hope（R-ACT-07、R-ACT-13）', () => {
     const desire = existing();
     const run = actionImpact => {
         const section = accepted({ desire: wrap({ desires: [{
@@ -40,18 +41,25 @@ test('different evidence grades within the same guidance range alter urgency, pr
     };
     const first = run(12);
     const second = run(22);
-    assert.deepEqual(first.state.desires.map(item => item.urgency), [40.8]);
-    assert.deepEqual(second.state.desires.map(item => [item.drive, item.urgency, item.frustration]), [[60, 39.8, 6]]);
+    assert.equal(first.state.desires.length, 1);
+    assertNear(first.state.desires[0].urgency, 40.8);
+    assert.equal(second.state.desires.length, 1);
+    const [acted] = second.state.desires;
+    assert.equal(acted.drive, 60);
+    assertNear(acted.urgency, 39.8);
+    assertNear(acted.frustration, 6);
     assert.deepEqual(second.projections.map(item => [item.window, item.impulse]), [['waiting', 0]]);
     assert.equal(second.queuedFeedback[0].rootId, 'hope');
-    assert.equal(second.queuedFeedback[0].strength, 1.44);
+    assertNear(second.queuedFeedback[0].strength, 1.44);
     assert.equal(second.queuedFeedback[0].quote, question);
     assert.equal(second.queuedFeedback[0].targetId, undefined);
     assert.equal(second.state.relationship, undefined);
-    assert.deepEqual(run(23).state.desires.map(item => item.urgency), [39.7]);
+    const varied = run(23);
+    assert.equal(varied.state.desires.length, 1);
+    assertNear(varied.state.desires[0].urgency, 39.7);
 });
 
-test('evidenced satisfaction updates drive once while an independent new intention can strengthen it', () => {
+test('evidenced satisfaction updates drive once while an independent new intention can strengthen it（R-DES-03、R-ACT-12、R-ACT-14）', () => {
     const desire = existing();
     const messages = [
         { messageRef: 'm-user', speakerId: currentUserId, isUser: true, text: playerReply },
@@ -67,15 +75,16 @@ test('evidenced satisfaction updates drive once while an independent new intenti
     const success = { outcome: { status: 'success', strength: 40, ...reply } };
     const result = settle({ ...success, driveDelta: { direction: -1, strength: 40, ...reply } });
     const [updated] = result.state.desires;
-    assert.deepEqual([updated.drive, updated.urgency, updated.frustration], [51.36, 10, 0]);
-    assert.equal(settle(success, updated, result.consumedKeys).state.desires[0].drive, 51.36);
+    assertNear(updated.drive, 51.36);
+    assert.deepEqual([updated.urgency, updated.frustration], [10, 0]);
+    assertNear(settle(success, updated, result.consumedKeys).state.desires[0].drive, 51.36);
 
     const supported = settle({ driveDelta: { direction: 1, strength: 40, ...evidence(ongoingGoal) } });
-    assert.equal(supported.state.desires[0].drive, 65.76);
+    assertNear(supported.state.desires[0].drive, 65.76);
     assert.equal(settle({}, desire).state.desires[0].drive, desire.drive);
 });
 
-test('a manual preview calculates the numeric desire without consuming delayed emotion or creating a relation', () => {
+test('a manual preview calculates the numeric desire without consuming delayed emotion or creating a relation（R-X-20、R-ACT-13）', () => {
     const observations = accepted({ desire: wrap({ desires: [{
         ...identity, ...evidence(question), response: 'acted', actionImpact: 22, responseEvidence: evidence(question),
     }] }) }, current);
@@ -93,7 +102,7 @@ test('a manual preview calculates the numeric desire without consuming delayed e
     assert.equal(character.relationship, undefined);
 });
 
-test('only a current, positive and target-matched root can prove an inferred desire', () => {
+test('only a current, positive and target-matched root can prove an inferred desire（R-DES-12、R-EMO-12）', () => {
     const candidate = { ...identity, rootId: 'envy', quote: '他看着对方离开，忍不住胡思乱想。' };
     const root = targetId => ({ rootId: 'envy', value: 65, sources: [{ targetId, value: 65, resolved: false }] });
     const event = {
@@ -107,7 +116,7 @@ test('only a current, positive and target-matched root can prove an inferred des
     const acceptedState = reduce('currentObservation', currentUserId).state;
     assert.equal(acceptedState.desires.length, 1);
     assert.equal(acceptedState.desires[0].inferred, true);
-    assert.equal(acceptedState.desires[0].drive, 30.5625);
+    assertNear(acceptedState.desires[0].drive, 30.5625);
     assert.equal(reduce('currentObservation', 'npc.png').state.desires.length, 0);
     assert.equal(reduce('queuedFeedback', currentUserId).state.desires.length, 0);
 });

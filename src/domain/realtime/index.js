@@ -66,6 +66,11 @@ export function reduceRealtimeTurn(previous, {
 
 // 《实时状态模块》§4.3. These display parameters are independent of persisted state.
 export const RESTING_HEART_RATE = 72;
+// Mobile calibration selected for the fictional character dashboard.
+export function projectCharacterVitals(state = INITIAL_REALTIME_STATE, previousHeartRate) {
+    return deriveRealtimeReadings(state, { previousHeartRate, heartRateAlpha: 0.35,
+        breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 } });
+}
 const heartRange = [42, 180];
 // Preserve the seven calibrated targets and interpolate the increase between adjacent readings.
 const motionHeartCurve = [[0, 0], [5, 5], [20, 12.5], [45, 21.5], [70, 40], [90, 70], [100, 95]];
@@ -79,16 +84,20 @@ function motionHeartDelta(value) {
     return lowDelta + (highDelta - lowDelta) * ((motion - low) / (high - low));
 }
 
-function calculateHeartRate(state, previousHeartRate, alpha) {
-    if (!Number.isFinite(alpha) || alpha < 0.25 || alpha > 0.45) {
-        throw new RangeError('心率平滑系数超出 P-VITAL-09 的范围');
-    }
-    const breakdown = {
+export function heartRateFactors(state) {
+    return {
         baseline: RESTING_HEART_RATE,
         arousal: 40 * state.pad.a / 100,
         motion: motionHeartDelta(state.motion),
         load: 15 * state.load.stress / 100,
     };
+}
+
+function calculateHeartRate(state, previousHeartRate, alpha) {
+    if (!Number.isFinite(alpha) || alpha < 0.25 || alpha > 0.45) {
+        throw new RangeError('心率平滑系数超出 P-VITAL-09 的范围');
+    }
+    const breakdown = heartRateFactors(state);
     const target = Object.values(breakdown).reduce((sum, next) => sum + next, 0);
     const previous = clamp(previousHeartRate ?? RESTING_HEART_RATE, ...heartRange);
     return { bpm: clamp(previous + (target - previous) * alpha, ...heartRange), breakdown };

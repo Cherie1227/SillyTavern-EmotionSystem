@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNear } from './support/numeric.js';
 import test from 'node:test';
 import { calculateJudgementPreview } from '../src/domain/judgement-preview.js';
 import { buildJudgeRequest } from '../src/judge/request.js';
@@ -29,22 +30,32 @@ const anchor = (level, materialIndex, selector) => ({
     scope: selector ? 'conditional' : 'shared', ...selector,
 });
 
-function assess(row, anchors = [], request = frame) {
+function assess(row, anchors = [], request = frame, observations = []) {
     const raw = { relationship: { characters: [{ characterId: actor, targetId, ...row }] },
-        personality: { characters: [{ characterId: actor, anchors }] } };
+        personality: { characters: [{ characterId: actor, anchors, observations }] } };
     const parsed = parseJudgeResponse(JSON.stringify(raw), request);
     const projection = calculateJudgementPreview({ sections: parsed.sections, frame: request, timing: {} });
     return { parsed, ...projection, actor: projection.calculation?.characters.find(row => row.characterId === actor) };
 }
 
-test('D7 latest-floor preview shows six sampled scores and settles an explicit light shift once', () => {
+test('repeated relationship introductions can be located by exact offsets (R-X-07)', () => {
+    const text = starting + '许秋收起杯子。' + starting;
+    const request = { ...frame, current: [{ ...frame.current[0], text }] };
+    assert.match(JSON.parse(buildJudgeRequest(request)[3].content).repeatedQuoteGuide, /passageStart/);
+    const result = assess({ initialization: { ...initialization, passageStart: text.lastIndexOf(starting) } }, [], request);
+    assert.deepEqual(result.parsed.diagnostics, []);
+    assert.equal(result.parsed.sections.relationship.characters[0].initialization.passageStart, text.lastIndexOf(starting));
+    assert.ok(assess({ initialization }, [], request).parsed.diagnostics.some(d => d.code === 'ambiguous-evidence'));
+});
+
+test('D7 latest-floor preview shows six sampled scores and settles an explicit light shift once（R-REL-02）', () => {
     const rules = JSON.parse(buildJudgeRequest(frame)[3].content);
     assert.ok(rules.relationshipInitialization);
     const res = assess({ initialization, effects: [liking, { ...liking, matter: '同一次谈心的另一说法' }] });
     assert.deepEqual(res.parsed.diagnostics, []);
     assert.deepEqual(Object.keys(res.actor.relationship.fields).sort(),
         ['attachment', 'liking', 'resentment', 'respect', 'tension', 'trust']);
-    assert.equal(res.actor.relationship.fields.trust, 53.75);
+    assertNear(res.actor.relationship.fields.trust, 53.75);
     assert.equal(res.actor.relationship.fields.attachment, 55);
     assert.equal(res.actor.relationship.fields.resentment, 0);
     assert.ok(res.actor.relationship.fields.liking > 53.75);
@@ -52,7 +63,65 @@ test('D7 latest-floor preview shows six sampled scores and settles an explicit l
     assert.deepEqual(assess({ initialization, effects: [liking] }).actor, res.actor);
 });
 
-test('D7 preview does not build numerical state from a bare native score, a mismatched player or an absent start', () => {
+test('an explicit feeling of greater trust can precede an intention; the intention is no independent proof（R-REL-03）', () => {
+    const withWillingness = '许秋感到更信任林澄，愿意把驿站钥匙交给她。';
+    function evaluate(sentence) {
+        const request = { ...frame, current: [{ ...frame.current[0], text: starting + sentence }] };
+        return assess({ initialization, effects: [{ ...trust, ...cited(sentence) }] }, [], request);
+    }
+    const accepted = evaluate(withWillingness);
+    assert.ok(accepted.actor.relationship.fields.trust > 53.75);
+    assert.equal(accepted.actor.relationship.changes.length, 1);
+    assert.deepEqual(accepted.actor.relationship.changes[0].corroboration, []);
+    for (const sentence of [
+        '许秋以为林澄更信任自己，愿意把驿站钥匙交给她。',
+        '许秋假装更信任林澄，愿意把驿站钥匙交给她。',
+        '许秋感到更信任林澄，愿意把驿站钥匙交给她其实没有这回事。',
+        '林澄感到更信任许秋，愿意把驿站钥匙交给她。',
+        '许秋感到更信任陶夏，愿意把驿站钥匙交给她。',
+        '许秋愿意把驿站钥匙交给林澄。',
+    ]) assertNear(evaluate(sentence).actor.relationship.fields.trust, 53.75, sentence);
+});
+
+for (const { field, stage, start, shift } of [
+    { field: 'trust', stage: 2, start: starting, shift: '许秋更信任林澄。' },
+    { field: 'attachment', stage: 3, start: '许秋与林澄是好友。', shift: '许秋更依恋林澄。' },
+]) {
+    test(`D8 native ${field} ${stage}→${stage + 1} stays in the relationship; independent behavior votes once（R-X-05）`, () => {
+        const behavior = '许秋独自把工具按编号分门别类地收进柜子。';
+        const request = { ...frame, current: [{ ...frame.current[0], text: start + shift + behavior }] };
+        const anchors = [anchor(1, 0)];
+        const effect = { field, direction: 1, grade: 'light', strength: 80, matter: '态度变化', ...cited(shift) };
+        const observation = { code: '17', direction: 1, contextId: '收纳工具', sourceType: 'present',
+            sourceTag: 'nonUser', ...cited(behavior) };
+        for (const [position, expectedBand] of [[0.99, stage + 1], [0.5, stage]]) {
+            const row = { initialization: { source: 'current', stage, position, ...cited(start) } };
+            const baseline = assess(row, anchors, request).actor;
+            const changed = { ...row, effects: [effect] };
+            const relationOnly = assess(changed, anchors, request);
+            assert.deepEqual(relationOnly.parsed.diagnostics, []);
+            const [event] = relationOnly.actor.relationship.changes;
+            assert.deepEqual([event.beforeBand, event.afterBand], [stage, expectedBand]);
+            assert.equal(event.primary.quote, shift);
+            assert.ok(relationOnly.actor.relationship.fields[field] > baseline.relationship.fields[field]);
+            assert.deepEqual(relationOnly.actor.personality, baseline.personality);
+
+            const targeted = { code: '08', direction: 1, contextId: '与林澄相处', sourceType: 'present',
+                targetSpecific: true, ...cited(shift) };
+            const mixed = assess(changed, anchors, request, [targeted, observation, { ...observation, contextId: '整理器材' }]);
+            assert.deepEqual(mixed.parsed.diagnostics.map(issue => issue.code), ['target-specific-personality-observation']);
+            assert.deepEqual(mixed.actor.relationship, relationOnly.actor.relationship);
+            const accepted = mixed.actor.personality.facets['17'].pendingEvidence;
+            assert.equal(accepted.length, 1);
+            assert.deepEqual([accepted[0].messageRef, accepted[0].quote, accepted[0].sourceTag], ['m', behavior, 'nonUser']);
+            const direct = assess(row, anchors, request, [observation]);
+            assert.deepEqual(mixed.actor.personality, direct.actor.personality);
+            assert.deepEqual(mixed.actor.personality.facets['08'], baseline.personality.facets['08']);
+        }
+    });
+}
+
+test('D7 preview does not build numerical state from a bare native score, a mismatched player or an absent start（R-REL-01）', () => {
     const req = { ...frame, roles: [{ ...role, materials: ['好感 85'] }] };
     const forged = { source: 'card', materialIndex: 0, quote: '好感 85', stage: 3, position: 1 };
     for (const row of [{ effects: [liking] }, { initialization: forged, effects: [liking] },
@@ -65,7 +134,7 @@ test('D7 preview does not build numerical state from a bare native score, a mism
     assert.equal(failed.calculation, undefined);
 });
 
-test('D7 binds an exact card condition at the normal decode/preview entry, with one shared current', () => {
+test('D7 binds an exact card condition at the normal decode/preview entry, with one shared current（R-REL-04）', () => {
     const generic = anchor(1, 0);
     const target = anchor(5, 1, { targetId });
     const scene = anchor(-4, 2, { contextId: '救援现场' });

@@ -61,3 +61,9 @@ export function sha256(text) {
     }
     return Array.from(state, word => word.toString(16).padStart(8, '0')).join('');
 }
+
+/** Stable identity for an exact UTF-16 slice of one actor's message variant. */
+export function passageEvidenceId(message, characterId, start, end) {
+    const identity = message.turnId ?? message.variant?.turnId ?? sha256(message.text);
+    return sha256(JSON.stringify([identity, message.messageRef, start, end, characterId]));
+}

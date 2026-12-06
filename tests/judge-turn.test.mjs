@@ -13,7 +13,7 @@ const reply = (mes = longBody, extra) => ({ name: '林澄', original_avatar: 'ac
 const user = (mes, extra) => ({ name: '行者', is_user: true, mes, ...extra });
 const build = (chat, overrides) => buildJudgeTurn({ chat, roles: [role], currentUserId: player, ...overrides });
 
-test('T-CALL-13｜手动重判只认最新楼，删掉后续楼或从该处开分支可以重试', () => {
+test('T-CALL-13｜手动重判只认最新楼，删掉后续楼或从该处开分支可以重试（R-X-20）', () => {
     const old = [user('请帮我打开门。'), reply()];
     const after = [...old, user('我们现在去花园吧。')];
     assert.equal(latestManualJudgeTargetIndex(after), -1);
@@ -44,7 +44,7 @@ test('R-CALL-03｜最近玩家和活动角色滑层组成证据集合，语境�
     assert.equal(result.filterReport.contextCount, 1);
 });
 
-test('语境沿物理楼位，不补空楼，当前玩家正文不随窗口变化', () => {
+test('语境沿物理楼位，不补空楼，当前玩家正文不随窗口变化（R-INP-01）', () => {
     const chat = [reply('窗口外的旧楼'), reply('窗口内尚有正文'), reply('隐藏', { is_system: true }),
         reply('<秘密>不发送的附加材料</秘密>'), user('当前玩家正文'), reply()];
     const preprocessRules = [{ mode: 'exclude', format: 'tag', pattern: '秘密' }];
@@ -57,7 +57,7 @@ test('语境沿物理楼位，不补空楼，当前玩家正文不随窗口变�
     assert.match(broad.frame.current[1].messageRef, /^m_preview_5_[a-f0-9]{64}$/u);
 });
 
-test('同一用户发言后的连续角色楼不反复把玩家楼当作新证据', () => {
+test('同一用户发言后的连续角色楼不反复把玩家楼当作新证据（R-X-09）', () => {
     const chat = [user('我来赴约。'), reply(), reply(longBody, { name: '茗', original_avatar: 'ming.png' })];
     const current = build(chat).frame.current;
     assert.equal(current.length, 1);
@@ -66,7 +66,7 @@ test('同一用户发言后的连续角色楼不反复把玩家楼当作新证�
     assert.deepEqual(build(chat).frame.context.map(message => message.messageIndex), [0, 1]);
 });
 
-test('SDC 和被排除的内容不进入模型，清洁后的角色正文仍需达到 20 字', () => {
+test('SDC 和被排除的内容不进入模型，清洁后的角色正文仍需达到 20 字（R-INP-01）', () => {
     const tag = '<!-- SDC-start | date=2026-03-14 | time=10:00 -->';
     const preprocessing = {
         preprocessRules: [{ mode: 'exclude', format: 'tag', pattern: 'details' }],
@@ -81,7 +81,7 @@ test('SDC 和被排除的内容不进入模型，清洁后的角色正文仍需�
     assert.equal(equal.filterReport.absoluteTimePoints, 1);
 });
 
-test('角色配额先筛本轮人物，手动仅限明确选中，暂停者不进入请求', () => {
+test('角色配额先筛本轮人物，手动仅限明确选中，暂停者不进入请求（R-X-20）', () => {
     const named = { characterId: 'npc:里安', name: '里安', aliases: ['阿里'], modules: { state: examine } };
     const old = { characterId: 'npc:莫离', name: '莫离', modules: { desire: examine } };
     const paused = { characterId: 'npc:宁远', name: '宁远', modules: { emotion: examine }, trackingEnabled: false };
@@ -96,7 +96,7 @@ test('角色配额先筛本轮人物，手动仅限明确选中，暂停者不�
     assert.equal(build(chat, { selectedIds: new Set() }).reason, 'noEligibleRoles');
 });
 
-test('关系只可指向稳定当前玩家，未知身份时保留其他分区', () => {
+test('关系只可指向稳定当前玩家，未知身份时保留其他分区（R-REL-01）', () => {
     const full = build([reply()]);
     assert.deepEqual(full.frame.roles[0].modules, ['emotion', 'relationship', 'personality']);
     const unknown = build([user('我就是玩家。'), reply()], { currentUserId: '__user__' });
@@ -110,7 +110,7 @@ test('关系只可指向稳定当前玩家，未知身份时保留其他分区',
     assert.equal(own.diagnostics.relationshipSkips[0].reason, 'invalidRelationshipSubject');
 });
 
-test('用户切换、正文或语境编辑、隐藏、删楼、新消息和切换相同文字的滑层使旧请求失效', () => {
+test('用户切换、正文或语境编辑、隐藏、删楼、新消息和切换相同文字的滑层使旧请求失效（R-STOR-03）', () => {
     const makeChat = () => [reply('旧背景'), user('当前玩家表态。'), reply('', { swipes: [longBody, longBody], swipe_id: 0 })];
     const original = makeChat();
     const { frame, guard } = build(original);
@@ -133,12 +133,12 @@ test('用户切换、正文或语境编辑、隐藏、删楼、新消息和切�
     assert.throws(() => { frame.current[0].text = '改写'; }, TypeError);
 });
 
-test('同一请求中的消息引用不能互相冒用', () => {
+test('同一请求中的消息引用不能互相冒用（R-CALL-06）', () => {
     const result = build([user('新玩家正文。'), reply()], { resolveMessageId: () => 'same' });
     assert.equal(result.reason, 'ambiguousMessageRef');
 });
 
-test('宿主有稳定消息 ID 时，相同正文替换成另一条消息也会使旧请求失效', () => {
+test('宿主有稳定消息 ID 时，相同正文替换成另一条消息也会使旧请求失效（R-STOR-02）', () => {
     const chat = [reply(longBody, { id: 'original' })];
     const resolveMessageId = message => message.id;
     const { guard } = build(chat, { resolveMessageId });

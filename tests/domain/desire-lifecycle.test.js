@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertNear } from '../support/numeric.js';
 import test from 'node:test';
 import { reduceDesireTurn } from '../../src/domain/desire/index.js';
 import { createDesire } from '../../src/domain/desire/records.js';
@@ -27,7 +28,7 @@ const parse = (current, rows, overrides = {}) => parseJudgeResponse(
 );
 const accepted = parsed => parsed.sections.desire.characters[0].desires;
 
-test('T-ACT-24 counts distinct, completed observations; high urgency with no story time stays active', () => {
+test('T-ACT-24 counts distinct, completed observations; high urgency with no story time stays active（R-ACT-16、R-DES-13）', () => {
     let floor = start(record);
     let high = start({ ...record, urgency: 40 });
     const required = p('P-ACT-21');
@@ -48,7 +49,7 @@ test('T-ACT-24 counts distinct, completed observations; high urgency with no sto
     assert.equal(frozen.projections[0].window, 'inactive');
 });
 
-test('T-ACT-25 archived desires keep their evidence and never wake; a dormant desire wakes on a fresh weak cue', () => {
+test('T-ACT-25 archived desires keep their evidence and never wake; a dormant desire wakes on a fresh weak cue（R-ACT-16）', () => {
     const sleeping = { ...record, silentTurns: 3, lifecycle: 'dormant' };
     const current = message('decision', '他明确放弃了追查。又听到一点线索。');
     const abandon = { messageRef: 'decision', quote: '他明确放弃了追查。' };
@@ -73,7 +74,7 @@ test('T-ACT-25 archived desires keep their evidence and never wake; a dormant de
     assert.equal(oldMention.state.desires[0].lifecycle, 'dormant');
 });
 
-test('a forged, stale or unregistered abandonment cannot archive a goal', () => {
+test('a forged, stale or unregistered abandonment cannot archive a goal（R-ACT-16、R-INJ-09）', () => {
     const current = message('current', '他依旧在寻找线索。');
     const body = { messageRef: 'current', quote: '寻找线索' };
     const raw = [
@@ -91,7 +92,7 @@ test('a forged, stale or unregistered abandonment cannot archive a goal', () => 
     assert.equal(run(start(record), current, { desires: rows }).state.desires[0].lifecycle, 'active');
 });
 
-test('T-ACT-23/33 verified ignored counts once with no feedback; a corroborated restraint consumes the action only', () => {
+test('T-ACT-23/33 verified ignored counts once with no feedback; a corroborated restraint consumes the action only（R-ACT-15）', () => {
     const current = message('thought', '他只是在心里盘算了一会儿。');
     const ignored = { id: record.id, silenceKind: 'ignored' };
     const forced = { forcedDesires: [{ characterId, id: record.id }] };
@@ -111,10 +112,10 @@ test('T-ACT-23/33 verified ignored counts once with no feedback; a corroborated 
     const next = run(result, expressed, { desires: response });
     assert.equal(next.state.desires[0].ignoredForcedTurns, 1);
     assert.equal(next.state.desires[0].motivation.response, 'restrained');
-    assert.equal(next.state.desires[0].frustration, 13.8);
+    assertNear(next.state.desires[0].frustration, 13.8);
 });
 
-test('T-DES-09/10 dormant inference cleans up lost roots, unknown roots preserve support, closure retains history', () => {
+test('T-DES-09/10 dormant inference cleans up lost roots, unknown roots preserve support, closure retains history（R-DES-10、R-ACT-16）', () => {
     const current = message('later');
     const inferred = { ...record, lifecycle: 'dormant', inferred: true, inferredFrom: ['envy'], drive: 0 };
     assert.deepEqual(run(start(inferred), current).state.desires[0].inferredFrom, ['envy']);
@@ -131,7 +132,7 @@ test('T-DES-09/10 dormant inference cleans up lost roots, unknown roots preserve
     assert.deepEqual(run(start(inferred), current, { emotionRoots: supported, emotionEvents: queue }).state.desires[0], inferred);
 });
 
-test('an exact quote with a known different actor cannot settle the protagonist’s action', () => {
+test('an exact quote with a known different actor cannot settle the protagonist’s action（R-INJ-09、§7.3 行动归属）', () => {
     const current = message('many', '同伴挑出一支笔递给店员。小舟打开了门。同伴说小舟答应带路。');
     const check = (quote, body = current) => {
         const rows = [{ id: record.id, response: 'acted', actionImpact: 50,

@@ -25,7 +25,7 @@ const detail = (value = {}, finishReason = 'stop') => ({ content: JSON.stringify
 const scout = (...candidates) => detail({ candidates });
 const section = (messages, index) => JSON.parse(messages[index].content);
 
-test('T-CALL-01/02 固定前三段，角色材料和语境不能提供证据标识或插件状态', () => {
+test('T-CALL-01/02 固定前三段，角色材料和语境不能提供证据标识或插件状态（R-CALL-01）', () => {
     const first = fixture();
     const next = fixture();
     next.roles.reverse();
@@ -54,7 +54,7 @@ test('T-CALL-01/02 固定前三段，角色材料和语境不能提供证据标�
     assert.equal(single.some(message => /external|history-source/.test(message.content)), false);
 });
 
-test('只向模型提供获准角色已登记的账本键，并且不泄露账本值', () => {
+test('只向模型提供获准角色已登记的账本键，并且不泄露账本值（R-X-12）', () => {
     const frame = fixture();
     frame.ledgerEntries = [
         { characterId: 'actor-1', key: '任务等级', value: 71 },
@@ -70,7 +70,7 @@ test('只向模型提供获准角色已登记的账本键，并且不泄露账�
         .every(message => !message.content.includes('external')));
 });
 
-test('A27 只提供对应角色和同一玩家的已核验封套', () => {
+test('A27 只提供对应角色和同一玩家的已核验封套（R-X-04）', () => {
     const frame = fixture();
     frame.relationshipCandidates = [
         { candidateId: 'candidate-ok', characterId: 'actor-1', targetId: 'player-1', rootId: 'anger',
@@ -84,7 +84,7 @@ test('A27 只提供对应角色和同一玩家的已核验封套', () => {
     ]);
 });
 
-test('T-INT-09 空名单、短正文、当前证据重复和非最新手动请求均零调用', async () => {
+test('T-INT-09 空名单、短正文、当前证据重复和非最新手动请求均零调用（R-X-03）', async () => {
     const call = () => assert.fail('ineligible frame should not charge a model request');
     const empty = { ...fixture(), roles: [] };
     const short = fixture();
@@ -97,7 +97,7 @@ test('T-INT-09 空名单、短正文、当前证据重复和非最新手动请�
     assert.deepEqual(await runJudgement(fixture(), { call, trigger: 'manual' }), { status: 'stale', calls: 0, diagnostics: [] });
 });
 
-test('T-INT-09 单次与合法手动都只发一个细判，手动跳过已配置的侦察', async () => {
+test('T-INT-09 单次与合法手动都只发一个细判，手动跳过已配置的侦察（R-X-20）', async () => {
     for (const options of [{}, { trigger: 'manual', mode: 'two-stage', isCurrent: () => true }]) {
         const result = await runJudgement(fixture(), {
             ...options,
@@ -114,7 +114,7 @@ test('T-INT-09 单次与合法手动都只发一个细判，手动跳过已配�
     }
 });
 
-test('T-CALL-11 两阶段合法归零时没有第二次请求', async () => {
+test('T-CALL-11 两阶段合法归零时没有第二次请求（R-X-03）', async () => {
     const result = await runJudgement(fixture(), {
         mode: 'two-stage',
         call(messages, { stage, maxTokens }) {
@@ -127,7 +127,7 @@ test('T-CALL-11 两阶段合法归零时没有第二次请求', async () => {
     assert.deepEqual(result, { status: 'no-change', calls: 1, diagnostics: [] });
 });
 
-test('T-CALL-11/12 侦察只可缩小范围，两阶段读取相同的冻结正文和名册', async () => {
+test('T-CALL-11/12 侦察只可缩小范围，两阶段读取相同的冻结正文和名册（R-X-03）', async () => {
     const frame = fixture();
     const captured = [];
     const result = await runJudgement(frame, {
@@ -167,7 +167,7 @@ test('T-CALL-11/12 侦察只可缩小范围，两阶段读取相同的冻结正�
     assert.ok(codes.includes('unauthorized-section'));
 });
 
-test('无法确定的侦察不等于归零，正常结束的已知围栏可恢复且有诊断', async () => {
+test('无法确定的侦察不等于归零，正常结束的已知围栏可恢复且有诊断（R-CALL-08）', async () => {
     for (const response of [
         { content: '{"candidates":[]', finishReason: 'length' },
         { content: '{"candidates": [', finishReason: 'stop' },
@@ -186,7 +186,7 @@ test('无法确定的侦察不等于归零，正常结束的已知围栏可恢�
     assert.ok(result.diagnostics.some(item => item.code === 'format-violation' && item.stage === 'scout'));
 });
 
-test('T-CALL-07 取消传给底层网络，解析期间取消也不返回已解析结果', async () => {
+test('T-CALL-07 取消传给底层网络，解析期间取消也不返回已解析结果（R-CALL-05）', async () => {
     const controller = new AbortController();
     let aborted = false;
     const request = runJudgement(fixture(), {
@@ -213,7 +213,7 @@ test('T-CALL-07 取消传给底层网络，解析期间取消也不返回已解�
     assert.deepEqual(cancelled, { status: 'cancelled', calls: 1, diagnostics: [] });
 });
 
-test('T-INT-10 过期侦察结果不会触发细判，过期细判结果也不会交给解码器', async () => {
+test('T-INT-10 过期侦察结果不会触发细判，过期细判结果也不会交给解码器（R-X-09）', async () => {
     for (const mode of ['single', 'two-stage']) {
         let latest = true;
         const result = await runJudgement(fixture(), {
@@ -228,7 +228,7 @@ test('T-INT-10 过期侦察结果不会触发细判，过期细判结果也不�
     }
 });
 
-test('网络超时仅可重试一次，结构错误不会偷偷追加请求', async () => {
+test('网络超时仅可重试一次，结构错误不会偷偷追加请求（R-CALL-05）', async () => {
     let firstRequest;
     const result = await runJudgement(fixture(), {
         mode: 'two-stage',

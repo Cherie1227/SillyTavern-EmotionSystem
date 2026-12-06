@@ -12,13 +12,13 @@ import { describeModelCache, MODEL_LIST_LIMIT } from '../src/panel/pickers.js';
 
 /* ————————————— describeModelCache ————————————— */
 
-test('没拉取过时给出明确提示，而不是「共 0 个」', () => {
+test('没拉取过时给出明确提示，而不是「共 0 个」（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.equal(describeModelCache({ endpoint: '', fetchedAt: 0, ids: [] }, ''), '还没拉取过');
     assert.equal(describeModelCache(null, ''), '还没拉取过');
     assert.equal(describeModelCache(undefined, ''), '还没拉取过');
 });
 
-test('有缓存时报总数、端点、时间', () => {
+test('有缓存时报总数、端点、时间（模型列表专项，自包含用例 R-TST-05）', () => {
     const cache = {
         endpoint: 'https://api.x.com/v1',
         fetchedAt: new Date('2026-02-01T10:00:00+08:00').getTime(),
@@ -30,21 +30,21 @@ test('有缓存时报总数、端点、时间', () => {
     assert.ok(!text.includes('筛选后'));
 });
 
-test('有搜索词时额外报筛选后数量', () => {
+test('有搜索词时额外报筛选后数量（模型列表专项，自包含用例 R-TST-05）', () => {
     const cache = { endpoint: '', fetchedAt: 0, ids: ['gpt-4o', 'gpt-4o-mini', 'claude'] };
     assert.match(describeModelCache(cache, 'gpt'), /共 3 个 · 筛选后 2 个/);
 });
 
-test('筛选后为 0 也照实报，不隐藏', () => {
+test('筛选后为 0 也照实报，不隐藏（模型列表专项，自包含用例 R-TST-05）', () => {
     const cache = { endpoint: '', fetchedAt: 0, ids: ['a', 'b'] };
     assert.match(describeModelCache(cache, 'zzz'), /筛选后 0 个/);
 });
 
-test('只有时间缺失时不显示 "Invalid Date"', () => {
+test('只有时间缺失时不显示 "Invalid Date"（模型列表专项，自包含用例 R-TST-05）', () => {
     const text = describeModelCache({ endpoint: '', fetchedAt: 0, ids: ['a'] }, '');
     assert.equal(text, '共 1 个');
 });
 
-test('列表上限是个正数，界面上要用它算「还有几个没显示」', () => {
+test('列表上限是个正数，界面上要用它算「还有几个没显示」（模型列表专项，自包含用例 R-TST-05）', () => {
     assert.ok(Number.isInteger(MODEL_LIST_LIMIT) && MODEL_LIST_LIMIT > 0);
 });

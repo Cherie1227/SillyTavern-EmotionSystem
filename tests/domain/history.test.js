@@ -22,7 +22,7 @@ const frame = (variant, fields = {}) => createInputFrame({
     ...fields,
 });
 
-test('R-STOR-02｜正文的完整摘要使用固定 UTF-8 编码和正文版本', () => {
+test('正文的完整摘要使用固定 UTF-8 编码和正文版本（R-STOR-02）', () => {
     const cases = ['', '中文🧭', '首行\r\n次行', '\ud800', '片段'.repeat(60)];
     for (const body of cases) {
         const original = createTurnVariant('local:1', 0, body);
@@ -38,7 +38,7 @@ test('R-STOR-02｜正文的完整摘要使用固定 UTF-8 编码和正文版本'
     }
 });
 
-test('T-STOR-01｜删楼后可按稳定身份核对后继，依赖已删除前驱的旧帧不得生效', () => {
+test('T-STOR-01｜删楼后可按稳定身份核对后继，依赖已删除前驱的旧帧不得生效（R-STOR-03）', () => {
     const floors = Array.from({ length: 12 }, (_, i) => message(`正文 ${i + 1}`));
     const before = state(...floors);
     const readout = { emotion: [{ strength: 35, quote: '正文 11' }] };
@@ -54,7 +54,7 @@ test('T-STOR-01｜删楼后可按稳定身份核对后继，依赖已删除前�
     }), false);
 });
 
-test('T-STOR-02｜按持久身份找回隐藏前的原始说话者与同一变体', () => {
+test('T-STOR-02｜按持久身份找回隐藏前的原始说话者与同一变体（R-STOR-03、R-STOR-06）', () => {
     const original = message('正文甲', { hostId: 'message-a', sentAt: 21 });
     const before = state(original);
     const hidden = reconcileMessageIdentities(before, [{ ...original, speakerId: 'host-system', hidden: true }]);
@@ -66,7 +66,7 @@ test('T-STOR-02｜按持久身份找回隐藏前的原始说话者与同一变�
     assert.equal(restored.entries[0].variant.turnId, before.entries[0].variant.turnId);
 });
 
-test('T-STOR-03｜切回 A 沿用相同前驱的原帧，候选总数不参与变体身份', () => {
+test('T-STOR-03｜切回 A 沿用相同前驱的原帧，候选总数不参与变体身份（R-STOR-01、R-STOR-02）', () => {
     const replyA = message('甲正文', { sentAt: 41 });
     const before = state(replyA);
     const a = frame(before.entries[0].variant, { frameId: 'frame:A' });
@@ -81,7 +81,7 @@ test('T-STOR-03｜切回 A 沿用相同前驱的原帧，候选总数不参与�
     assert.equal(matchesFrameContext(a, { ...context, rulesVersion: 'unsupported-rules' }), false);
 });
 
-test('T-STOR-06｜相同台词事件缺少足够标识时保留待核，后续可按持久标识认回', () => {
+test('T-STOR-06｜相同台词事件缺少足够标识时保留待核，后续可按持久标识认回（R-STOR-06）', () => {
     const duplicate = message('相同台词');
     const initial = state(duplicate, duplicate);
     const [first, second] = initial.entries;
@@ -98,7 +98,7 @@ test('T-STOR-06｜相同台词事件缺少足够标识时保留待核，后续�
     assert.deepEqual(resolved.deletedMessageIds, [first.messageId]);
 });
 
-test('T-STOR-06｜上一版本与新正文即使在同楼、同 swipe、同一时刻仍是不同变体', () => {
+test('T-STOR-06｜上一版本与新正文即使在同楼、同 swipe、同一时刻仍是不同变体（R-STOR-02、R-STOR-06）', () => {
     const reply = message('初版正文', { sentAt: 40 });
     const before = state(reply);
     const after = reconcileMessageIdentities(before, [message('修改正文', { sentAt: 40 })]);
@@ -106,7 +106,7 @@ test('T-STOR-06｜上一版本与新正文即使在同楼、同 swipe、同一�
     assert.notEqual(after.entries[0].variant.turnId, before.entries[0].variant.turnId);
 });
 
-test('R-STOR-06｜同 speaker 且无时间的未知编辑保留问题，顺序变化仍可按唯一原文回找', () => {
+test('同 speaker 且无时间的未知编辑保留问题，顺序变化仍可按唯一原文回找（R-STOR-06）', () => {
     const alpha = message('第一次说话');
     const beta = message('第二次说话');
     const before = state(alpha, beta);
@@ -121,7 +121,7 @@ test('R-STOR-06｜同 speaker 且无时间的未知编辑保留问题，顺序�
     assert.deepEqual(changed.deletedMessageIds, []);
 });
 
-test('R-STOR-06｜重复宿主持久 ID 不分给任一楼，本地编号不会重用', () => {
+test('重复宿主持久 ID 不分给任一楼，本地编号不会重用（R-STOR-06）', () => {
     const alpha = message('甲', { hostId: 'host-a' });
     const beta = message('乙', { localId: 'local:12' });
     const before = state(alpha, beta);
@@ -132,7 +132,7 @@ test('R-STOR-06｜重复宿主持久 ID 不分给任一楼，本地编号不会�
     assert.equal(after.entries[2].messageId, 'local:13');
 });
 
-test('R-STOR-04/05｜输入帧可序列化，保留原配置、玩家绑定和跳过分区', () => {
+test('输入帧可序列化，保留原配置、玩家绑定和跳过分区（R-STOR-04、R-STOR-05）', () => {
     const original = { windows: { limit: 2 } };
     const variant = createTurnVariant('local:1', 0, '正文甲');
     const saved = frame(variant, { config: original });

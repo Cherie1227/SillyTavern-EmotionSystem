@@ -117,6 +117,7 @@ export function relationshipSpeedAnchors(facets = {}) {
 
 export function relationshipSpeed({ field, direction, anchors = {}, conditionalProfiles = [], targetId, contextId }) {
     const matchedProfiles = [];
+    const contributingCodes = [];
     let total = 1;
     for (const [column, sign] of [[0, 1], [1, -1]]) {
         for (const code of [...fieldFacets[field][column], ...globalFacets[column]]) {
@@ -140,8 +141,10 @@ export function relationshipSpeed({ field, direction, anchors = {}, conditionalP
             const limit = anchor.stability === 'general' ? p('P-PER-03a').general : 0;
             if (limit > 0 && !Number.isFinite(anchor.offset)) continue;
             const drift = limit > 0 ? clamp(anchor.offset / limit, -1, 1) : 0;
-            total += sign * direction * (baselineWeight * bias + offsetWeight * drift);
+            const contribution = sign * direction * (baselineWeight * bias + offsetWeight * drift);
+            if (contribution !== 0) contributingCodes.push(code);
+            total += contribution;
         }
     }
-    return { speed: clamp(total, ...p('P-REL-11')), matchedProfiles };
+    return { speed: clamp(total, ...p('P-REL-11')), matchedProfiles, contributingCodes };
 }

@@ -16,14 +16,14 @@ const at = (d, h = 0, m = 0) => d * day + h * 60 + m;
 
 // ── 闸 1：解析（T-CLK-01 ～ 05） ──────────────────────────────────
 
-test('T-CLK-01｜格式 A 解析（R-CLK-01）', () => {
+test('T-CLK-01｜格式 A 解析（R-CLK-11）', () => {
     const { points } = parseTimestamps('<!-- SDC-start | date=2026-03-14 | time=21:35 -->');
     assert.equal(points.length, 1);
     assert.equal(points[0].format, 'A');
     assert.equal(points[0].absMinutes, absMinutes({ year: 2026, month: 3, day: 14, hour: 21, minute: 35 }));
 });
 
-test('T-CLK-01b｜格式 A 的真实字段序（含 weekday，规范 §4.1 漏记）', () => {
+test('T-CLK-01b｜格式 A 的真实字段序（含 weekday，规范 §4.1 漏记）（R-CLK-11）', () => {
     // 真实正文是 date / weekday / time 三个字段。规范写的是两字段位置式样例，
     // 按位置解析在真实数据上命中 0 次；按键值对解析则两种写法都必须通过。
     const withWeekday = parseTimestamps('<!-- SDC-start | date=2026-09-14 | weekday=周一 | time=21:47 -->');
@@ -32,7 +32,7 @@ test('T-CLK-01b｜格式 A 的真实字段序（含 weekday，规范 §4.1 漏�
     assert.equal(withWeekday.points[0].absMinutes, without.points[0].absMinutes);
 });
 
-test('T-CLK-01c｜格式 A 字段顺序无关（不得依赖位置）', () => {
+test('T-CLK-01c｜格式 A 字段顺序无关（不得依赖位置）（R-CLK-11）', () => {
     const reordered = parseTimestamps('<!-- SDC-start | time=21:47 | date=2026-09-14 -->');
     assert.equal(reordered.points.length, 1);
     assert.equal(reordered.points[0].absMinutes, absMinutes({ year: 2026, month: 9, day: 14, hour: 21, minute: 47 }));
@@ -57,7 +57,7 @@ test('T-CLK-01d｜未知字段不得导致失败，weekday 与 date 矛盾时以
     assert.match(conflict.warnings[0], /weekday/u);
 });
 
-test('T-CLK-01e｜格式 A 缺 time 字段 → 计入 invalid，不抛错', () => {
+test('T-CLK-01e｜格式 A 缺 time 字段 → 计入 invalid，不抛错（R-CLK-11）', () => {
     const r = parseTimestamps('<!-- SDC-start | date=2026-09-14 -->');
     assert.equal(r.points.length, 0);
     assert.equal(r.invalid, 1);
@@ -70,7 +70,7 @@ test('T-CLK-02｜格式 B 解析（R-CLK-01）', () => {
     assert.equal(points[0].absMinutes, absMinutes({ year: 2026, month: 3, day: 14, hour: 21, minute: 35 }));
 });
 
-test('T-CLK-02b｜格式 B 支持半角冒号与补零写法', () => {
+test('T-CLK-02b｜格式 B 支持半角冒号与补零写法（R-CLK-01）', () => {
     const half = parseTimestamps('时间: 2026年03月14日 21:35');
     const pad = parseTimestamps('时间：2026年03月04日 09:05');
     assert.equal(half.points.length, 1);
@@ -134,12 +134,12 @@ test('T-CLK-07b｜正文未提时间推进 → Δ 一律为 0（R-CLK-03）', ()
     assert.equal(confirmsElapsed('她笑了一下。', 300), false);
 });
 
-test('T-CLK-07c｜闸 2 容差 0.01 分钟', () => {
+test('T-CLK-07c｜闸 2 容差 0.01 分钟（R-CLK-03）', () => {
     assert.equal(confirmsElapsed('过了10分钟', 10.009), true);
     assert.equal(confirmsElapsed('过了10分钟', 10.02), false);
 });
 
-test('T-CLK-07d｜中文数字与量词', () => {
+test('T-CLK-07d｜中文数字与量词（R-CLK-03）', () => {
     assert.equal(parseAnyTimeExpression('三个小时后').minutes, 180);
     assert.equal(parseAnyTimeExpression('半个小时').minutes, 30);
     assert.equal(parseAnyTimeExpression('两天').minutes, 2 * day);
@@ -179,7 +179,7 @@ test('T-CLK-06b｜闸 3 粒度是分句，不跨句传染（R-CLK-04）', () => 
     assert.equal(r2.points.length, 1);
 });
 
-test('T-CLK-06c｜「还剩」必须落在时间语义上才抑制（真实语料修正）', () => {
+test('T-CLK-06c｜「还剩」必须落在时间语义上才抑制（真实语料修正）（R-CLK-12）', () => {
     // 真实正文里这两个词几乎总是描述实物数量，若整句连坐会**丢弃真实时间戳**，
     // 导致 Δ 偏小、情绪衰减不足 —— 有证据被当成无证据，违反 A8 的本意。
     const std = '时间：2026年3月14日 21:35';
@@ -201,7 +201,7 @@ test('T-CLK-06c｜「还剩」必须落在时间语义上才抑制（真实语�
     }
 });
 
-test('T-CLK-06d｜纯条件词无条件抑制，不受时间域限定的影响', () => {
+test('T-CLK-06d｜纯条件词无条件抑制，不受时间域限定的影响（R-CLK-04、R-CLK-12）', () => {
     assert.equal(isHypotheticalClause('如果三天后见面'), true);
     assert.equal(isHypotheticalClause('假如她还记得'), true);
     assert.equal(isHypotheticalClause('We will meet'), true);
@@ -211,7 +211,7 @@ test('T-CLK-06d｜纯条件词无条件抑制，不受时间域限定的影响',
 
 // ── 缺年份跨年（T-CLK-10） ────────────────────────────────────────
 
-test('T-CLK-10｜缺年份同年前推（§4.4）', () => {
+test('T-CLK-10｜缺年份同年前推（§4.4）（R-CLK-05、§4.4 缺年份推定）', () => {
     const prev = absMinutes({ year: 2025, month: 12, day: 30, hour: 8, minute: 0 });
     const r = parseTimestamps('时间：1月2日 10:00', { prevAbsMinutes: prev });
     assert.equal(r.points.length, 1);
@@ -219,13 +219,13 @@ test('T-CLK-10｜缺年份同年前推（§4.4）', () => {
     assert.equal(r.points[0].absMinutes, absMinutes({ year: 2026, month: 1, day: 2, hour: 10, minute: 0 }));
 });
 
-test('T-CLK-10b｜缺年份不跨年时保持同年（§4.4）', () => {
+test('T-CLK-10b｜缺年份不跨年时保持同年（§4.4）（R-CLK-05、§4.4 缺年份推定）', () => {
     const prev = absMinutes({ year: 2026, month: 3, day: 1, hour: 8, minute: 0 });
     const r = parseTimestamps('时间：3月14日 10:00', { prevAbsMinutes: prev });
     assert.equal(r.points[0].year, 2026);
 });
 
-test('T-CLK-10c｜首轮缺年份且无参照 → 不猜，计入 undated（A8 无证据不变）', () => {
+test('T-CLK-10c｜首轮缺年份且无参照 → 不猜，计入 undated（A8 无证据不变）（R-CLK-10、§4.4 缺年份推定）', () => {
     const r = parseTimestamps('时间：1月2日 10:00');
     assert.equal(r.points.length, 0, '猜一个年份比不给更糟：猜错 Δ 差整年');
     assert.equal(r.undated, 1);
@@ -254,7 +254,7 @@ test('T-CLK-09｜轮内多戳取末值（R-CLK-05）', () => {
     assert.equal(r.span, 4 * 60, '轮内跨度必须可用于诊断');
 });
 
-test('T-CLK-09b｜轮内多戳矛盾 → 取 max 并计数（§4.4）', () => {
+test('T-CLK-09b｜轮内多戳矛盾 → 取 max 并计数（§4.4）（R-CLK-05）', () => {
     const t = absMinutes({ year: 2026, month: 3, day: 14, hour: 10, minute: 0 });
     const r = computeTurnDelta([
         { absMinutes: t, index: 0, format: 'B' },
@@ -294,12 +294,12 @@ test('T-CLK-12｜spanTierFor 非法输入（R-CLK-06）', () => {
     assert.equal(spanTierFor(H + 1, { H: undefined }), 'epoch');
 });
 
-test('R-CLK-06｜Δ≤0 → none，且不抛错', () => {
+test('Δ≤0 → none，且不抛错（R-CLK-06）', () => {
     assert.equal(spanTierFor(-100), 'none');
     assert.equal(spanTierFor(-0.5), 'none');
 });
 
-test('T-CLK-12b｜建立锚点，倒流保留锚点，回到原时间时不重复计算', () => {
+test('T-CLK-12b｜建立锚点，倒流保留锚点，回到原时间时不重复计算（R-CLK-05、R-CLK-06）', () => {
     const clock = text => `时间：2026年3月14日 ${text}`;
     const first = resolveStoryClock(null, clock('10:00'));
     assert.equal(first.kind, 'first');
@@ -327,7 +327,7 @@ test('T-CLK-12b｜建立锚点，倒流保留锚点，回到原时间时不重�
     assert.equal(elapsed.proposalAgreed, false);
 });
 
-test('R-CLK-05｜缺年份的同月早时按倒流处理，跨月倒序时保留现有锚点', () => {
+test('缺年份的同月早时按倒流处理，跨月倒序时保留现有锚点（R-CLK-05）', () => {
     const previous = absMinutes({ year: 2026, month: 3, day: 14, hour: 10, minute: 0 });
     const earlier = resolveStoryClock(previous, '时间：3月14日 09:55');
     assert.equal(earlier.delta, 0);
@@ -339,7 +339,7 @@ test('R-CLK-05｜缺年份的同月早时按倒流处理，跨月倒序时保留
     assert.equal(unclear.end, previous);
 });
 
-test('R-CLK-03/04/05｜仅明确、唯一且已发生的相对推进可移动已有锚点', () => {
+test('仅明确、唯一且已发生的相对推进可移动已有锚点（R-CLK-03、R-CLK-04、R-CLK-05）', () => {
     const previous = 1000;
     for (const text of [
         '书上写着十分钟。',
@@ -397,7 +397,7 @@ test('T-CLK-14b｜闰年 366 天、平年 365 天（R-CLK-02）', () => {
     assert.equal(c - b, 365 * day);
 });
 
-test('T-CLK-14c｜fromAbsMinutes 是 absMinutes 的逆（往返一致）', () => {
+test('T-CLK-14c｜fromAbsMinutes 是 absMinutes 的逆（往返一致）（R-CLK-02）', () => {
     for (const t of [
         { year: 1900, month: 1, day: 1, hour: 0, minute: 0 },
         { year: 2024, month: 2, day: 29, hour: 23, minute: 59 },

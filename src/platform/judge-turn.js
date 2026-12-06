@@ -112,6 +112,7 @@ export function buildJudgeTurn({
     expandReadMacro,
     excludeVariableUpdates,
     includeAuthorMarkup = false,
+    allowEmptyRoster = false,
     getRelationship,
     resolveSpeakerId,
     resolveMessageId,
@@ -168,7 +169,7 @@ export function buildJudgeTurn({
         currentUserId: userId, getRelationship,
     });
     const diagnostics = { ...quota, relationshipSkips: skips };
-    if (!quota.selected.length) return { ok: false, reason: 'noEligibleRoles', targetMessageIndex, filterReport, diagnostics };
+    if (!quota.selected.length && !allowEmptyRoster) return { ok: false, reason: 'noEligibleRoles', targetMessageIndex, filterReport, diagnostics };
 
     const participants = quota.selected.map(({ characterId, modules }) => {
         const { characterName, aliases, materials, unresolvedDesires } = known.get(characterId);

@@ -1,6 +1,6 @@
 import { JUDGEMENT_SECTION_LABELS, renderJudgementCards } from './judgement-cards.js';
 
-const NO_RESULT = '本聊天还没有试跑结果。';
+const NO_RESULT = '本聊天还没有判定记录。';
 
 const FAILURE_LABELS = {
     auth: 'API 认证失败，请核对连接设置。',
@@ -10,16 +10,20 @@ const FAILURE_LABELS = {
     'client-timeout': 'API 请求超时，请稍后重试。',
     parse: 'API 回复为空或格式无法读取。',
     config: 'API 配置有误，请核对连接设置。',
-    'detail-incomplete': '模型提前结束，本轮没有可显示的结果。',
+    'detail-incomplete': '模型提前结束，未取得完整回复。',
     'invalid-detail': '模型回复中没有通过校验的分区。',
 };
 
 const DIAGNOSTIC_LABELS = {
+    'ledger-delta-needs-value': '作者玩法读到变化量，请给出变化后的完整数值',
     'invalid-response-json': '回复的 JSON 语法有误或结构未闭合',
     'truncated-response': '模型输出达到长度上限',
     'unsupported-finish-reason': '模型以不受支持的方式停止',
     'response-format-violation': '回复带有多余的外层格式',
     'invalid-section': '分区结构有误，已跳过',
+    'misplaced-character-payload': '角色回包含有其他模块的字段，未读到本区有效观察',
+    'ignored-foreign-character-fields': '已保留本区有效观察，忽略了其他模块的字段',
+    'missing-character-id': '角色观察缺少 characterId',
     'duplicate-section': '分区重复，已跳过',
     'missing-truncated-section': '截断后缺少完整分区，已跳过',
     'unauthorized-section': '忽略了未请求的分区',
@@ -43,6 +47,7 @@ const DIAGNOSTIC_LABELS = {
     'invalid-new-desire': '新欲望字段不符合要求',
     'ambiguous-desire-target': '欲望对象的名字对应多个人物，已跳过',
     'wrong-desire-action-actor': '原句中的行动者是另一位已知人物，已跳过这条行动',
+    'unverified-desire-deferral': '引句未显示有具体时间或条件的暂缓安排',
     'missing-action-impact': '行动观察缺少影响分数，跳过行动数值结算',
     'invalid-action-impact': '行动观察的影响分数无效，跳过行动数值结算',
     'independent-relief': '单独报出的释然刺激已跳过',
@@ -53,17 +58,18 @@ const DIAGNOSTIC_LABELS = {
 
 function failureMessage(reason, diagnostics) {
     if (diagnostics.some(item => item.code === 'invalid-response-json')) {
-        return '已收到模型回复，但 JSON 语法有误，本轮没有可显示的结果。';
+        return '已收到模型回复，但 JSON 语法有误。';
     }
-    return FAILURE_LABELS[reason] ?? '本轮没有可显示的结果。';
+    return FAILURE_LABELS[reason] ?? '未取得可用的判定结果。';
 }
 
 function diagnosticLines(diagnostics) {
     const counts = new Map();
-    for (const { code, section } of diagnostics) {
+    for (const { code, section, characterId, index, fields } of diagnostics) {
         const sectionName = Object.hasOwn(JUDGEMENT_SECTION_LABELS, section) ? JUDGEMENT_SECTION_LABELS[section] : null;
         const explanation = DIAGNOSTIC_LABELS[code] ?? '有观察字段未通过校验';
-        const message = sectionName ? `${sectionName} · ${explanation}` : explanation;
+        const location = fields?.length ? [characterId, `characters[${index}].${fields.join(' / ')}`].filter(Boolean).join(' · ') : '';
+        const message = [sectionName, explanation, location].filter(Boolean).join(' · ');
         counts.set(message, (counts.get(message) ?? 0) + 1);
     }
     return [...counts].map(([message, count]) => count > 1 ? `${message}（${count} 条）` : message);
@@ -73,14 +79,23 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
     const back = root.querySelector('#emov2_judge_back');
     const floor = root.querySelector('#emov2_judge_floor');
     const summary = root.querySelector('#emov2_judge_outcome');
+    const attempt = root.querySelector('#emov2_judge_attempt');
     const cards = root.querySelector('#emov2_judge_cards');
     const diagnostic = root.querySelector('#emov2_judge_diagnostics');
     const diagnosticList = root.querySelector('#emov2_judge_diagnostic_list');
     const raw = root.querySelector('#emov2_judge_raw');
     const rawData = root.querySelector('#emov2_judge_observations');
+    let hasAcceptedResult = false;
+
+    function showAttempt(message = '') {
+        attempt.textContent = message;
+        attempt.hidden = !message;
+    }
 
     function clear() {
         if (!summary) return;
+        hasAcceptedResult = false;
+        showAttempt();
         floor.hidden = true;
         floor.textContent = '';
         summary.textContent = NO_RESULT;
@@ -94,21 +109,33 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         raw.hidden = true;
     }
 
-    function publish(result, turn, { calculation, issues = [], notices = [], relationshipStatuses = [] } = {}) {
+    function publish(result, turn, { calculation, issues = [], notices = [], relationshipStatuses = [], vitals,
+        committed = false, navigate = true } = {}) {
         if (!summary) return;
         const { roles, currentUserId, currentUserName } = turn.frame;
         const diagnostics = [...result.diagnostics, ...issues];
         const accepted = result.status === 'accepted';
+        const failure = accepted ? '' : failureMessage(result.reason, diagnostics);
+        if (!accepted && hasAcceptedResult) {
+            const location = Number.isInteger(turn.targetMessageIndex) ? `第 ${turn.targetMessageIndex} 楼` : '本次';
+            showAttempt([`${location}重判未保存。`, failure, ...notices].join(' '));
+            if (navigate) showResult?.();
+            return;
+        }
+        showAttempt();
+        const floorStatus = accepted ? (committed ? '已记录' : '试跑')
+            : (relationshipStatuses.length ? '本地关系资料' : '判定未保存');
         floor.textContent = Number.isInteger(turn.targetMessageIndex)
-            ? `第 ${turn.targetMessageIndex} 楼 · 试跑`
-            : '本轮试跑';
+            ? `第 ${turn.targetMessageIndex} 楼 · ${floorStatus}`
+            : floorStatus;
         floor.hidden = false;
         if (accepted) {
+            hasAcceptedResult = true;
             const { sections: observations, failedSections, truncated } = result.parsed;
             renderJudgementCards(cards, {
-                participants: roles, observations, calculation, currentUserId, currentUserName, failedSections, relationshipStatuses,
+                participants: roles, observations, calculation, currentUserId, currentUserName, failedSections, relationshipStatuses, vitals,
             });
-            const note = truncated ? '模型输出被截断，已保留通过校验的分区。' : '试跑已完成。';
+            const note = truncated ? '模型输出被截断，已保留通过校验的分区。' : committed ? '判定已保存。' : '试跑已完成。';
             summary.textContent = [note, ...notices].join(' ');
             summary.dataset.level = diagnostics.length || failedSections.length || notices.length ? 'warn' : 'ok';
             rawData.textContent = JSON.stringify({ observations, calculation, failedSections, diagnostics,
@@ -116,6 +143,10 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
             raw.hidden = false;
         } else {
             const local = relationshipStatuses.length > 0;
+            cards.replaceChildren();
+            rawData.textContent = '';
+            raw.open = false;
+            raw.hidden = true;
             if (local) {
                 const available = new Set(relationshipStatuses.map(row => row.characterId));
                 renderJudgementCards(cards, {
@@ -125,8 +156,7 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
                 rawData.textContent = JSON.stringify({ relationshipStatuses, diagnostics }, null, 2);
                 raw.hidden = false;
             }
-            const message = result.status === 'local-preview' ? [] : [failureMessage(result.reason, diagnostics)];
-            summary.textContent = [...(local ? ['已查看本地作者资料。'] : []), ...message, ...notices].join(' ');
+            summary.textContent = [...(local ? ['已显示本地关系资料。'] : []), failure, ...notices].join(' ');
             summary.dataset.level = local ? 'warn' : 'error';
         }
         const items = diagnosticLines(diagnostics).map(message => {
@@ -136,9 +166,9 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         });
         diagnosticList.replaceChildren(...items);
         diagnostic.hidden = items.length === 0;
-        showResult?.();
+        if (navigate) showResult?.();
     }
 
     back?.addEventListener('click', () => showRoles?.());
-    return { clear, publish };
+    return { clear, publish, showAttempt };
 }

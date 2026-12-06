@@ -17,7 +17,7 @@ function stronger(id, grade, extra = {}) {
 }
 const approx = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
 
-test('T-REL-05/T-REL-12 independent meaningful 60→61.85, exact replay, alias/grade/matter change cannot recharge', () => {
+test('T-REL-05/T-REL-12 independent meaningful 60→61.85, exact replay, alias/grade/matter change cannot recharge（R-REL-03、R-REL-09、R-X-09）', () => {
     const first = turn(null, '1', [event('one')], { storyMinute: 0 });
     approx(first.fields.liking, 61.85);
     assert.equal(first.state.counters.suppressedByCap, 1);
@@ -31,7 +31,7 @@ test('T-REL-05/T-REL-12 independent meaningful 60→61.85, exact replay, alias/g
     assert.deepEqual(replayRelationshipFields(first.state), replayRelationshipFields(JSON.parse(JSON.stringify(first.state))));
 });
 
-test('same-field opposite directions consume the same window; time boundary releases only its expired rows', () => {
+test('same-field opposite directions consume the same window; time boundary releases only its expired rows（R-REL-03、§9.3.1 滚动预算）', () => {
     const event2 = (id, direction, field = 'liking') => event(id, 'meaningful', { strength: 800 / 13, direction, field });
     const a = turn(null, 'a', [event2('a', 1)], { storyMinute: 0 });
     const b = turn(a.state, 'b', [event2('b', -1)], { storyMinute: 1 });
@@ -47,7 +47,7 @@ test('same-field opposite directions consume the same window; time boundary rele
     assert.equal(a.state.entries.length, 1);
 });
 
-test('pending undated charges count immediately and age from first anchor or last known clock', () => {
+test('pending undated charges count immediately and age from first anchor or last known clock（R-REL-03、§9.3.1 无时间锚的预算占用）', () => {
     const a = turn(null, 'a', [event('a'), event('b')]);
     const b = turn(a.state, 'b', [event('c')], { storyMinute: 900 });
     const c = turn(b.state, 'c', [event('d')], { storyMinute: 1079 });
@@ -61,7 +61,7 @@ test('pending undated charges count immediately and age from first anchor or las
     assert.equal(b.state.entries[0].minute, null);
 });
 
-test('per-field budget holes and legacy checkpoint start conservatively, without binding independent keys', () => {
+test('per-field budget holes and legacy checkpoint start conservatively, without binding independent keys（R-REL-09、§9.3.1 历史预算缺失）', () => {
     const a = turn(null, 'a', [event('a'), event('b', 'meaningful', { field: 'trust' })], {
         budgetGaps: [{ field: 'liking', grade: 'meaningful' }],
     });
@@ -78,7 +78,7 @@ test('per-field budget holes and legacy checkpoint start conservatively, without
     assert.deepEqual(restored.fields, a.fields);
 });
 
-test('ordinary facts wait for three and retain three sources; explicit light acts on this turn', () => {
+test('ordinary facts wait for three and retain three sources; explicit light acts on this turn（R-REL-03）', () => {
     const light = (id, shift, direction = 1) => event(id, 'light', { explicitShift: shift, direction, proof: {} });
     const a = turn(null, 'a', [light('a', false)]);
     const b = turn(a.state, 'b', [light('a', false), light('b', false)]);
@@ -96,7 +96,7 @@ test('ordinary facts wait for three and retain three sources; explicit light act
     assert.equal(turn(reverse.state, 'e', [light('e', false)]).changes[0].weakCount, 1);
 });
 
-test('rephrasing an unchanged attitude across floors supplies only one ordinary fact; independent actions count', () => {
+test('rephrasing an unchanged attitude across floors supplies only one ordinary fact; independent actions count（R-REL-03、R-X-09）', () => {
     const ordinary = (id, extra = {}) => event(id, 'light', { proof: {}, factKind: 'attitude:liking:1', ...extra });
     const a = turn(null, 'a', [ordinary('a')]);
     const b = turn(a.state, 'b', [ordinary('b')]);
@@ -111,7 +111,7 @@ test('rephrasing an unchanged attitude across floors supplies only one ordinary 
     assert.equal(turn(reversed.state, 'f', [ordinary('f')]).changes[0].weakCount, 1);
 });
 
-test('duplicate nominations in different response order settle identically; contradictory fact direction settles neither', () => {
+test('duplicate nominations in different response order settle identically; contradictory fact direction settles neither（R-REL-03、R-X-07、R-X-09）', () => {
     const a = event('a', 'light', { explicitShift: true });
     const b = event('a', 'meaningful');
     assert.deepEqual(turn(null, 't', [a, b]), turn(null, 't', [b, a]));
@@ -121,7 +121,7 @@ test('duplicate nominations in different response order settle identically; cont
     assert.equal(mismatch.diagnostics[0].reason, 'conflicting-relationship-direction');
 });
 
-test('only tracked subject to frozen player may initialize or write', () => {
+test('only tracked subject to frozen player may initialize or write（R-REL-01、R-REL-02）', () => {
     for (const override of [{ currentUserId: '' }, { targetId: 'npc' }, { characterId: 'u' }, { qualified: false }]) {
         assert.equal(turn(null, '1', [event('a')], override).state, null);
     }
@@ -133,7 +133,7 @@ test('only tracked subject to frozen player may initialize or write', () => {
     assert.equal(turn(null, '1', [], { initialization: { ...seed.initialization, targetId: 'npc' } }).state, null);
 });
 
-test('restoring a misattributed row, discontinuity, out-of-range value, or malformed budget marker cannot change the pair', () => {
+test('restoring a misattributed row, discontinuity, out-of-range value, or malformed budget marker cannot change the pair（R-REL-01、R-REL-09）', () => {
     const a = turn(null, 'a', [event('a')]);
     for (const patch of [{ targetId: 'npc' }, { characterId: 'speaker' }, { before: 20 }, { after: Infinity }, { field: 'stage' }]) {
         const damaged = { ...a.state, entries: [{ ...a.state.entries[0], ...patch }] };
@@ -143,7 +143,7 @@ test('restoring a misattributed row, discontinuity, out-of-range value, or malfo
     assert.equal(turn({ ...a.state, budgetGaps: [null] }, 'b').state, null);
 });
 
-test('grade descent requires proven reaction/explicit shift; independent matter and scene/source for major', () => {
+test('grade descent requires proven reaction/explicit shift; independent matter and scene/source for major（R-REL-03）', () => {
     const result = (id, effect) => turn(null, id, [effect]).changes[0];
     const m = stronger('a', 'major');
     assert.equal(result('a', m).grade, 'major');
@@ -167,7 +167,7 @@ test('grade descent requires proven reaction/explicit shift; independent matter 
     assert.equal(result('b', { ...m, corroboration: [{ ...m.corroboration[0], direction: -1 }] }).grade, 'meaningful');
 });
 
-test('major and decisive independent ceilings charge nonzero only, no downgrade when the window is exhausted', () => {
+test('major and decisive independent ceilings charge nonzero only, no downgrade when the window is exhausted（R-REL-03）', () => {
     const a = turn(null, 'a', [stronger('a', 'major'), stronger('b', 'major'), stronger('c', 'major')], { storyMinute: 0 });
     approx(a.changes[0].delta + a.changes[1].delta, 8);
     assert.equal(a.changes[2].grade, 'major');
@@ -181,7 +181,7 @@ test('major and decisive independent ceilings charge nonzero only, no downgrade 
     assert.equal(turn(c.state, 'd', [stronger('g', 'decisive')], { storyMinute: 43201 }).changes[0].grade, 'decisive');
 });
 
-test('source order independent of model list order; crossing evidence available only for actual event crossing', () => {
+test('source order independent of model list order; crossing evidence available only for actual event crossing（R-REL-13、R-X-05）', () => {
     const near = { initialization: { ...seed.initialization, position: 0.97 } };
     const a = event('z', 'meaningful', { messageOrder: 0, position: 8, lineage: ['origin'] });
     const b = event('a', 'meaningful', { messageOrder: 1, position: 0 });
@@ -198,7 +198,7 @@ test('source order independent of model list order; crossing evidence available 
     assert.deepEqual(turn(epoch.state, 'later', [], { spanTier: 'epoch', deltaMinutes: 14400 }).changes, []);
 });
 
-test('7.5 charged to major, third independently calculated +2 clips to +0.5, inherited child budget isolated', () => {
+test('7.5 charged to major, third independently calculated +2 clips to +0.5, inherited child budget isolated（R-REL-03、R-STOR-07）', () => {
     const start = 100 - 2 / -Math.expm1(-0.2) + 7.5;
     const a = turn(null, 'a', [stronger('a', 'major', { direction: -1, strength: 10 }),
         stronger('b', 'major', { direction: -1, strength: 10 })], {

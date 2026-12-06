@@ -32,7 +32,8 @@ function readCondition(row, context, material) {
 /** A material reference belongs only to the named role in the frozen request. */
 export function readPersonalityAnchors(records, characterId, context) {
     if (records === undefined) return [];
-    if (context.initializePersonality !== true || !Array.isArray(records)) {
+    if (context.initializePersonality !== true || (context.personalityInitIds && !context.personalityInitIds.includes(characterId))
+        || !Array.isArray(records)) {
         context.report('invalid-personality-anchors');
         return [];
     }
@@ -40,6 +41,19 @@ export function readPersonalityAnchors(records, characterId, context) {
     const materials = (Array.isArray(role?.materials) ? role.materials : [role?.materials]).filter(nonempty);
     const anchors = [];
     for (const row of records) {
+        if (row?.source === 'story') {
+            const matches = context.allowStoryInitialization === true && Array.isArray(context.storyMaterials)
+                ? context.storyMaterials.filter(item => item.characterId === characterId && item.messageIndex === row.messageIndex) : [];
+            const [material] = matches;
+            if (matches.length !== 1 || !nonempty(material?.messageRef) || !nonempty(row.quote)
+                || !material.text?.includes(row.quote) || typeof row.code !== 'string' || !Object.hasOwn(PERSONALITY_LABELS, row.code)
+                || !Number.isInteger(row.level) || Math.abs(row.level) > 5 || !stabilities.has(row.stability)
+                || (row.scope !== undefined && row.scope !== 'shared')) { context.report('invalid-personality-anchor'); continue; }
+            anchors.push({ code: row.code, level: row.level, stability: row.stability, scope: 'shared', baselineSource: 'story',
+                messageRef: material.messageRef, quote: row.quote,
+                evidenceId: sha256(JSON.stringify(['story', characterId, material.messageRef, row.quote])) });
+            continue;
+        }
         const material = Number.isSafeInteger(row?.materialIndex) ? materials[row.materialIndex] : null;
         if (!isRecord(row) || typeof row.code !== 'string' || !Object.hasOwn(PERSONALITY_LABELS, row.code)
             || !Number.isInteger(row.level) || Math.abs(row.level) > 5 || !stabilities.has(row.stability)
@@ -70,6 +84,9 @@ export function reconcilePersonalityAnchors(characters, report) {
             const key = keyOf(row, anchor);
             const previous = claimed.get(key);
             if (!previous) claimed.set(key, anchor);
+            else if (previous.baselineSource !== anchor.baselineSource) {
+                if (anchor.baselineSource === 'card') { claimed.set(key, anchor); conflicts.delete(key); }
+            }
             else if (previous.level !== anchor.level || previous.stability !== anchor.stability
                 || previous.scope !== anchor.scope) conflicts.add(key);
         }

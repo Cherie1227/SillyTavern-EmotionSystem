@@ -143,6 +143,7 @@ function settleEvidence(facet, storyMinute, characterId) {
  */
 export function reducePersonalityTurn(previous, {
     characterId, turnId, storyMinute, deltaMinutes, anchors = [], observations = [], consumedKeys = [],
+    reviewedEvidence = [],
 }) {
     const diagnostics = [];
     const hasSelector = anchor => anchor?.scope === 'conditional' && (isText(anchor.targetId) || isText(anchor.contextId));
@@ -175,16 +176,27 @@ export function reducePersonalityTurn(previous, {
 
     const touched = new Set();
     if (hasTurn) {
-        for (const row of currentObservations(observations, characterId, diagnostics)) {
-            const key = JSON.stringify([characterId, 'personality-fact', row.evidenceId]);
+        const direct = currentObservations(observations, characterId, diagnostics);
+        const reviewed = newSegment ? [] : reviewedEvidence.filter(row => row.characterId === characterId
+            && row.turnId !== turnId && isText(row.turnId) && isText(row.candidateRef) && isText(row.contextId)
+            && isText(row.quote) && isText(row.messageRef) && isText(row.evidenceId)
+            && Object.hasOwn(volatility, row.code) && !descriptive.has(row.code) && [-1, 1].includes(row.direction)
+            && !row.lineage?.some(item => item?.characterId === characterId && (item.code ?? item.dimension) === row.code));
+        for (const row of [...direct, ...reviewed]) {
+            const factKey = [characterId, 'personality-fact', row.evidenceId];
+            if (row.candidateRef && consumed.has(JSON.stringify(factKey))) continue;
+            const key = JSON.stringify(row.kind === 'emotion' ? [...factKey, row.code] : factKey);
             if (consumed.has(key)) continue;
             consumed.add(key);
             const facet = facets[row.code];
             facet.pendingEvidence.push({
-                turnId, direction: row.direction, contextId: row.contextId, sourceType: row.sourceType,
+                turnId: row.candidateRef ? row.turnId : turnId, direction: row.direction, contextId: row.contextId,
+                sourceType: row.candidateRef ? 'candidate' : row.sourceType,
                 ...(row.sourceTag === 'user' || row.sourceTag === 'nonUser' ? { sourceTag: row.sourceTag } : {}),
                 evidenceId: row.evidenceId, messageRef: row.messageRef, quote: row.quote,
-                absMinutes: Number.isFinite(storyMinute) ? storyMinute : null,
+                absMinutes: row.candidateRef ? (Number.isFinite(row.absMinutes) ? row.absMinutes : null)
+                    : Number.isFinite(storyMinute) ? storyMinute : null,
+                ...(row.candidateRef && { candidateRef: row.candidateRef }),
                 ...(Array.isArray(row.lineage) ? { lineage: [...row.lineage] } : {}),
             });
             touched.add(row.code);
