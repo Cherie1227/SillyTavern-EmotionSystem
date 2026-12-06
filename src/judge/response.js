@@ -325,7 +325,9 @@ function normalizeState(character, context) {
 function normalizeRelationship(character, context) {
     const { characterId, targetId } = character;
     if (!nonempty(targetId) || targetId === '__user__' || characterId === '__user__'
-        || targetId !== context.currentUserId || characterId === targetId) return context.report('wrong-relationship-target');
+        || targetId !== context.currentUserId || characterId === targetId) {
+        return context.report('wrong-relationship-target', { characterId, index: context.rowIndex, fields: ['targetId'] });
+    }
     const initialization = readRelationshipInitialization(character.initialization, characterId, targetId, context);
     const effects = collect(character.effects, effect => {
         if (!verifyRelationshipEffect(effect, targetId, context)) return null;
@@ -426,7 +428,7 @@ function normalizeSection(key, raw, context) {
     if (key === 'external') {
         return { ledgerReadings: raw.ledgerReadings.map(reading => normalizeLedger(reading, context)).filter(Boolean) };
     }
-    const misplaced = new Set();
+    const failedActors = new Set();
     let unknownActor = false;
     const characters = raw.characters.map((character, index) => {
         const characterId = character?.characterId;
@@ -436,20 +438,21 @@ function normalizeSection(key, raw, context) {
                 : !nonempty(characterId) ? 'missing-character-id' : 'unauthorized-character';
             return context.report(code, { index, fields: ['characterId'] });
         }
-        const normalized = normalizeCharacter[key](character, { ...context, characterId });
+        const normalized = normalizeCharacter[key](character, { ...context, characterId, rowIndex: index });
         const foreign = Object.keys(character).filter(field => characterPayloadFields.has(field) && !characterFields[key].includes(field));
         if (foreign.length && !characterFields[key].some(field => containsObservation(normalized, field))) {
-            misplaced.add(characterId);
+            failedActors.add(characterId);
             return context.report('misplaced-character-payload', { characterId, index, fields: foreign });
         }
         if (foreign.length) context.report('ignored-foreign-character-fields', { characterId, index, fields: foreign });
+        if (!normalized) failedActors.add(characterId);
         return normalized ? { characterId, ...normalized } : null;
     }).filter(Boolean);
-    if ((misplaced.size || unknownActor) && !characters.length) return null;
+    if ((failedActors.size || unknownActor) && !characters.length) return null;
     if (unknownActor) {
-        for (const [characterId, modules] of context.authorized) if (modules.has(key)) misplaced.add(characterId);
+        for (const [characterId, modules] of context.authorized) if (modules.has(key)) failedActors.add(characterId);
     }
-    for (const characterId of misplaced) {
+    for (const characterId of failedActors) {
         if (!characters.some(row => row.characterId === characterId)) context.failedCharacterSections.push({ characterId, section: key });
     }
     if (key === 'relationship') reconcileRelationshipInitializations(characters, context.report);

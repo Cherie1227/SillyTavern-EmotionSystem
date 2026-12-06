@@ -55,6 +55,33 @@ test('手动重判中一名角色的错分区不能覆盖已有读数，同区�
     assert.deepEqual((await archive.open({ currentUserId: player })).storedInput.sections.state.characters, []);
 });
 
+test('手动重判缺目标或指向第三人保留原关系，正确 user 的显式空观察可替换（R-REL-01、R-X-20）', async () => {
+    const { runtime, ctx, archive, setPayload } = setup();
+    const id = roster[0];
+    const quote = '许秋与林澄是熟人。';
+    ctx.chat[1].mes = quote + body;
+    await runtime.initialize('fromNow', [id]);
+    const options = { currentUserId: player };
+    const { turnId: messageRef } = await archive.open(options);
+    const judge = async row => {
+        setPayload({ relationship: { characters: [row] } });
+        return runtime.run({ trigger: 'manual', selectedIds: new Set([id]) });
+    };
+    await judge({ characterId: id, targetId: player, initialization: { source: 'current', stage: 2,
+        position: 0.5, quote, messageRef }, effects: [] });
+    const old = (await archive.open(options)).storedInput.sections.relationship;
+    assert.equal(old.characters[0].initialization.stage, 2);
+    for (const target of [{}, { targetId: 'other-npc' }]) {
+        const attempt = await judge({ characterId: id, ...target, effects: [] });
+        assert.deepEqual(attempt.diagnostics.find(row => row.code === 'wrong-relationship-target'),
+            { code: 'wrong-relationship-target', section: 'relationship', characterId: id, index: 0, fields: ['targetId'] });
+        assert.deepEqual((await archive.open(options)).storedInput.sections.relationship, old);
+    }
+    await judge({ characterId: id, targetId: player, effects: [] });
+    assert.deepEqual((await archive.open(options)).storedInput.sections.relationship.characters,
+        [{ characterId: id, targetId: player, effects: [] }]);
+});
+
 test('T-DES-11 live desire injection survives head/checkpoint JSON restore without persisting impulse（R-DES-06）', async () => {
     const id = 'xu.png';
     const { runtime, ctx, archive, setPayload, injections } = setup({}, { hotLimit: 1 });
