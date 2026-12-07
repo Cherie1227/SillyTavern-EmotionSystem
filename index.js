@@ -27,8 +27,10 @@ import { buildDashboardSnapshot } from './src/panel/dashboard-snapshot.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
 import { bindInjectionSettings } from './src/panel/injection-settings.js';
 import { bindJudgePrompt } from './src/panel/judge-prompt.js';
+import { bindExtensionUpdate } from './src/panel/extension-update.js';
 import { bindDiagnosticCopy, chatDiagnostics } from './src/panel/diagnostics.js';
 import { createChatArchive } from './src/platform/chat-archive.js';
+import { createExtensionUpdater } from './src/platform/extension-update.js';
 import { makeGuard } from './src/platform/context.js';
 import { createTurnRuntime } from './src/platform/turn-runtime.js';
 import { publishTurnInjection } from './src/platform/injection.js';
@@ -83,6 +85,7 @@ let liveRuntime = null;
 
 /** 模型搜索词。不落盘——它只是当下的过滤器，下次进来重新开始 */
 let modelQuery = '';
+let activeModelFetch = null;
 
 /* ————————————————— 日志 ————————————————— */
 
@@ -124,15 +127,18 @@ function paintApiBadge() {
 
 function persist(patch) {
     let next = patch;
-    // 端点一换，旧模型表就没意义了——不同家的模型名不通用。
-    // 放在这里而不是 apiUrl 的输入回调里，是因为「切方案」也会换端点。
-    const cache = { ...cfg, ...patch }.modelCache;
-    const base = normalizeBase({ ...cfg, ...patch }.apiUrl);
-    if (cache?.endpoint && cache.endpoint !== base) {
+    const merged = { ...cfg, ...patch };
+    const base = normalizeBase(merged.apiUrl);
+    const accessChanged = base !== normalizeBase(cfg.apiUrl) || merged.apiKey !== cfg.apiKey;
+    if (accessChanged || (merged.modelCache?.endpoint && merged.modelCache.endpoint !== base)) {
         next = { ...patch, modelCache: { endpoint: '', fetchedAt: 0, ids: [] } };
     }
     writeSettings(extension_settings, next);
     cfg = readSettings(extension_settings);
+    if (activeModelFetch && (accessChanged || merged.apiMode !== activeModelFetch.apiMode)) {
+        activeModelFetch = null;
+        showModelFetchBusy(false);
+    }
     saveSettingsDebounced();
     paint();
     if (liveRuntime && Object.keys(patch).some(key => !['modelCache', 'modelProfiles', 'settingProfiles', 'debugLog'].includes(key))) {
@@ -210,16 +216,24 @@ function redrawModelPicker() {
     if (status) status.textContent = describeModelCache(cfg.modelCache, modelQuery);
 }
 
-async function fetchModelList(now = Date.now) {
+function showModelFetchBusy(busy) {
     const button = document.getElementById('emov2_model_fetch');
+    if (!button) return;
     const label = button?.querySelector('span');
-    const original = label?.textContent ?? '拉取';
-    if (label) label.textContent = '拉取中…';
-    button?.classList.add('emov2-busy');
+    if (label) label.textContent = busy ? '拉取中…' : '拉取';
+    button.disabled = busy;
+    button.classList.toggle('emov2-busy', busy);
+}
 
+async function fetchModelList(now = Date.now) {
+    if (activeModelFetch) return;
+    const request = cfg;
+    activeModelFetch = request;
+    showModelFetchBusy(true);
     log('info', `拉取模型表：${normalizeBase(cfg.apiUrl) || '(未填地址)'}`);
     try {
-        const result = await fetchModels(cfg);
+        const result = await fetchModels(request);
+        if (activeModelFetch !== request) return;
         persist({ modelCache: { endpoint: result.base, fetchedAt: now(), ids: result.ids } });
         log('ok', `拉到 ${result.ids.length} 个模型 · ${result.source === 'st' ? '酒馆转发' : '直连'} · ${result.latencyMs}ms`);
         // 名字还空着就顺手填第一个，省掉手机上多点一次
@@ -231,11 +245,14 @@ async function fetchModelList(now = Date.now) {
             }
         }
     } catch (error) {
+        if (activeModelFetch !== request) return;
         const kind = error instanceof ApiError ? error.kind : 'unknown';
         log('err', `[${kind}] ${error?.message ?? error}`);
     } finally {
-        if (label) label.textContent = original;
-        button?.classList.remove('emov2-busy');
+        if (activeModelFetch === request) {
+            activeModelFetch = null;
+            showModelFetchBusy(false);
+        }
     }
 }
 
@@ -373,7 +390,7 @@ async function mount() {
 
     let html;
     try {
-        const response = await fetch(new URL('settings.html', MODULE_DIR));
+        const response = await fetch(new URL('settings.html', MODULE_DIR), { cache: 'no-cache' });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         html = await response.text();
     } catch (error) {
@@ -391,15 +408,21 @@ async function mount() {
     wrapper.id = 'emov2_panel';
     wrapper.innerHTML = html;
     const views = bindPanelViews(wrapper);
-    const version = fetch(new URL('manifest.json', MODULE_DIR)).then(r => r.ok ? r.json() : null)
-        .then(manifest => manifest?.version).catch(() => undefined);
+    const version = fetch(new URL('manifest.json', MODULE_DIR), { cache: 'no-store' })
+        .then(response => response.ok ? response.json() : null)
+        .then(manifest => typeof manifest?.version === 'string' ? manifest.version.trim() : undefined)
+        .catch(() => undefined);
+    bindExtensionUpdate(wrapper, {
+        version,
+        updater: createExtensionUpdater({ moduleDir: MODULE_DIR, getRequestHeaders }),
+        reload: () => window.location.reload(),
+    });
 
     cfg = readSettings(extension_settings);
     writeSettings(extension_settings, {});
     cfg = readSettings(extension_settings);
     saveSettingsDebounced();
 
-    bindInputs();
     const inputPanel = bindInputPanel(wrapper, {
         getConfig: () => cfg,
         getContext,
@@ -449,6 +472,7 @@ async function mount() {
     });
     const dashboard = mountPanelSurface(wrapper, host, {
         moduleDir: MODULE_DIR,
+        version,
         async getSnapshot() {
             const currentUserId = await getCurrentUserId();
             const context = getContext();
@@ -459,6 +483,8 @@ async function mount() {
         onJudge: characterId => judgementPanel.runLatest(characterId),
         onCancel: () => liveRuntime?.cancel(),
     });
+    // The settings dialog and the separate master toggle are now in the document.
+    bindInputs();
     const rolePanel = bindWorldbookRolePanel(wrapper, {
         importer: createWorldbookRoleImporter({
             async getAssociatedBooks(context) {

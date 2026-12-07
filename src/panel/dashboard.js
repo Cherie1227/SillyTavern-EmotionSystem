@@ -1,7 +1,7 @@
 const CHANNEL = 'emotion-system-dashboard';
 
 /** The immersive UI is a same-origin, static part of this extension. */
-export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOpenSettings }) {
+export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCancel, onOpenSettings }) {
     const doc = document;
     const dialog = doc.createElement('dialog');
     dialog.className = 'emov2-dashboard-dialog';
@@ -82,6 +82,10 @@ export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOp
             ready = true;
             loading.hidden = true;
             updateVisibility();
+            // Installation metadata is available even when the chat archive cannot be read.
+            void Promise.resolve(version).then(value => {
+                if (!destroyed && typeof value === 'string' && value.trim()) send('version', { version: value.trim() });
+            });
             void refresh();
         } else if (message.type === 'close') dialog.close();
         else if (message.type === 'settings') onOpenSettings?.(message.view);

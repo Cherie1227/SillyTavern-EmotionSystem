@@ -69,6 +69,18 @@
                 </details>
             </section>
             <section id="emov2_view_settings" role="tabpanel" aria-labelledby="emov2_tab_settings">
+            <div class="emov2-row">
+                <strong>扩展更新</strong>
+                <span class="emov2-count" id="emov2_update_version"></span>
+            </div>
+            <div class="emov2-actions emov2-update-actions">
+                <button type="button" class="menu_button" id="emov2_update_check">检测更新</button>
+                <button type="button" class="menu_button" id="emov2_update_install" disabled>手动更新</button>
+                <button type="button" class="menu_button" id="emov2_update_reload" hidden>刷新酒馆</button>
+            </div>
+            <p class="emov2-hint" id="emov2_update_status" role="status"></p>
+            <div class="emov2-sep"></div>
+
             <div class="emov2-subhead">方案</div>
 
             <div class="emov2-row">
@@ -116,11 +128,11 @@
                 </div>
                 <div class="emov2-model-picker">
                     <div class="emov2-row">
-                        <input type="text" id="emov2_model_search" class="text_pole" placeholder="搜索模型…">
-                        <div class="menu_button menu_button_icon" id="emov2_model_fetch">
+                        <input type="text" id="emov2_model_search" class="text_pole" placeholder="搜索模型…" aria-label="搜索模型">
+                        <button type="button" class="menu_button menu_button_icon" id="emov2_model_fetch">
                             <i class="fa-solid fa-cloud-arrow-down"></i>
                             <span>拉取</span>
-                        </div>
+                        </button>
                     </div>
                     <div class="emov2-count" id="emov2_model_status">还没拉取过</div>
                     <div class="emov2-model-list" id="emov2_model_list"></div>

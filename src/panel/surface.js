@@ -11,7 +11,7 @@ function createButton(doc, text, className) {
     return button;
 }
 
-export function mountPanelSurface(content, settingsHost, { moduleDir, getSnapshot, onJudge, onCancel } = {}) {
+export function mountPanelSurface(content, settingsHost, { moduleDir, version, getSnapshot, onJudge, onCancel } = {}) {
     const doc = content.ownerDocument;
     const label = doc.createElement('label');
     label.className = 'checkbox_label';
@@ -41,7 +41,7 @@ export function mountPanelSurface(content, settingsHost, { moduleDir, getSnapsho
     dialog.append(header, body);
     doc.body.appendChild(dialog);
 
-    const dashboard = mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel,
+    const dashboard = mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCancel,
         onOpenSettings(view) {
             const select = { roles: '#emov2_tab_roles', result: '#emov2_tab_result', settings: '#emov2_tab_settings' }[view] ?? '#emov2_tab_settings';
             content.querySelector(select)?.click();

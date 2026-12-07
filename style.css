@@ -377,6 +377,10 @@
     margin-block: 8px;
 }
 
+#emov2_update_reload[hidden] {
+    display: none;
+}
+
 .emov2-sep {
     height: 1px;
     margin-block: 10px;
@@ -460,6 +464,12 @@
     .emov2-actions {
         flex-direction: column;
         align-items: stretch;
+    }
+
+    .emov2-update-actions .menu_button {
+        min-height: 44px;
+        width: 100%;
+        box-sizing: border-box;
     }
 }
 

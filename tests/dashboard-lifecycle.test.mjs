@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountDashboard } from '../src/panel/dashboard.js';
 
-function fixture(t, getSnapshot) {
+function fixture(t, getSnapshot, version) {
     const doc = new EventTarget(), win = new EventTarget(), messages = [];
     const elements = new Map();
     function element(tag) {
@@ -25,7 +25,7 @@ function fixture(t, getSnapshot) {
     const oldWindow = globalThis.window, oldDocument = globalThis.document;
     globalThis.window = win;
     globalThis.document = doc;
-    const board = mountDashboard({ moduleDir: new URL('/extension/', win.location.origin), getSnapshot });
+    const board = mountDashboard({ moduleDir: new URL('/extension/', win.location.origin), getSnapshot, version });
     t.after(() => {
         board.destroy();
         if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
@@ -76,6 +76,19 @@ test('hidden boards do not fetch data, late iframe load preserves a live bridge,
     await board.refresh();
     assert.equal(calls, 4);
     assert.deepEqual(messages.filter(m => m.type === 'visibility').map(m => m.visible), [true, false, true, false, true]);
+});
+
+test('the installed version reaches the dashboard even if the chat snapshot fails', async t => {
+    let resolveVersion;
+    const version = new Promise(resolve => { resolveVersion = resolve; });
+    const { board, ready, messages } = fixture(t, async () => { throw new Error('unreadable archive'); }, version);
+    board.open();
+    ready();
+    await board.refresh();
+    assert.ok(messages.some(message => message.type === 'notice'));
+    resolveVersion('1.2.3-test');
+    await Promise.resolve();
+    assert.deepEqual(messages.filter(message => message.type === 'version').map(message => message.version), ['1.2.3-test']);
 });
 
 test('a later chat invalidates a running snapshot, and closing drops a queued stale result', async t => {
