@@ -40,9 +40,10 @@ function endOfValue(source, start) {
 
 // Walk contiguous root members. JSON.parse still checks every captured value.
 // This never fabricates a closing token or searches after the first broken member.
-function readRootMembers(source) {
+function readRootMembers(source, resolveRef) {
     const members = new Map();
     const duplicateKeys = new Set();
+    const revive = resolveRef && ((field, value) => field === 'messageRef' ? resolveRef(value) : value);
     let cursor = skipWhitespace(source, 0);
     if (source[cursor++] !== '{') return { members, duplicateKeys };
     while (cursor < source.length) {
@@ -68,7 +69,7 @@ function readRootMembers(source) {
         // A length boundary immediately after a number could have removed digits.
         if (next === undefined && /^[-\d]/.test(source[valueStart])) break;
         try {
-            members.set(key, JSON.parse(source.slice(valueStart, valueEnd)));
+            members.set(key, JSON.parse(source.slice(valueStart, valueEnd), revive));
         } catch {
             break;
         }
@@ -91,7 +92,7 @@ export function stripJudgeResponseEnvelope(content, { truncated = false } = {}) 
     return { body: source, changed: source !== trimmed || removedBlankLines };
 }
 
-export function readJudgeJson(content, truncated) {
+export function readJudgeJson(content, truncated, resolveRef) {
     if (typeof content !== 'string') return null;
     const { body: source, changed } = stripJudgeResponseEnvelope(content, { truncated });
     let complete = false;
@@ -103,5 +104,5 @@ export function readJudgeJson(content, truncated) {
         if (!truncated) return null;
     }
     if (!source.trimStart().startsWith('{')) return null;
-    return { complete, changed, ...readRootMembers(source) };
+    return { complete, changed, ...readRootMembers(source, resolveRef) };
 }

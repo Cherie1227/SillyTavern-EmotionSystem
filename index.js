@@ -22,6 +22,7 @@ import { listParticipants, renderMatrix } from './src/panel/roster.js';
 import { renderModelList, describeModelCache, fillProfileSelect } from './src/panel/pickers.js';
 import { bindInputPanel } from './src/panel/intake.js';
 import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
+import { importedProfileMaterials } from './src/domain/roles/worldbook.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
 import { buildDashboardSnapshot } from './src/panel/dashboard-snapshot.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
@@ -342,11 +343,10 @@ function redrawMatrix() {
 
 function listJudgementParticipants() {
     const importedRoles = readWorldbookRoles();
-    const byRoleId = new Map(importedRoles.map(role => [role.characterId, role.profile]));
     const cards = new Map((getContext().characters ?? []).filter(Boolean).map(card => [card.avatar, card]));
     return listParticipants({ importedRoles }).map(person => {
         const card = cards.get(person.key);
-        const materials = person.kind === 'npc' ? [byRoleId.get(person.key)]
+        const materials = person.kind === 'npc' ? importedProfileMaterials(person.key, importedRoles)
             : [card?.data?.description ?? card?.description, card?.data?.personality ?? card?.personality];
         const scenario = person.kind === 'char' && (card?.data?.scenario ?? card?.scenario);
         return { ...person, modules: importedRoles.find(role => role.characterId === person.key)?.modules,

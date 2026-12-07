@@ -75,6 +75,18 @@ function desireCharacter(windows) {
         desireProjections: windows.map(([id, window, score]) => ({ id, window, rankScore: score, impulse: window === 'forced' ? 100 : 0 })) };
 }
 
+test('重开旧档不会把未拆清的后续选择变成行动提示，明确的决定类欲望可以照常注入', () => {
+    const old = desireCharacter([['攒够旅费然后决定要不要辞职','forced',100],['向主管递交辞呈','forced',100]]);
+    const state = structuredClone(old);
+    const first = assemble({characters:[state]});
+    assert.doesNotMatch(first.xml,/攒够旅费/u);
+    assert.match(first.xml,/向主管递交辞呈/u);
+    assert.deepEqual(state,old);
+    assert.deepEqual(first.forcedDesires.map(row=>row.desireId),['向主管递交辞呈']);
+    const reopened = assemble({characters:[JSON.parse(JSON.stringify(state))]});
+    assert.deepEqual(reopened,first);
+});
+
 test('only settled personality differences enter the prompt, until they return to baseline（§11.3 人格显著偏离基线的用户裁定）', () => {
     const code = '50';
     let settled;
@@ -235,6 +247,62 @@ test('T-INJ-36/48/49/50 fixed guide structure, sentence dependencies, editable t
     const desireOnly = assemble({ settings: { injectEmotion: false, injectPersonality: false, injectRelationship: false } });
     assert.match(subtree(desireOnly.xml, 'combine'), /几条欲望同时存在/u);
     assert.doesNotMatch(subtree(desireOnly.xml, 'combine'), /先由情绪|性格解释/u);
+});
+
+test('多人私有状态归给实际人物；同场、被提及和看见举止不会分享内情，实际传话后才可知', () => {
+    const quiet = {...role('quiet.png','沈安','npc'),aliases:['沈安.png','公子']};
+    const guest = {...role('guest.png','沈安','npc'),aliases:['avatar:guest','访客']};
+    const privateCause = (id, quote) => ({characterId:id,emotion:{roots:{anxiety:{rootId:'anxiety',value:58,
+        sources:[{evidenceId:'proof',value:58,quote}]}}}});
+    const one = privateCause(quiet.characterId,'他在空屋里烧掉了手稿。');
+    Object.assign(one, desireCharacter([['请对方赴约','forced',90]]), {characterId:quiet.characterId});
+    one.desire.desires[0].target = guest.characterId;
+    const two = privateCause(guest.characterId,'他收好自己的车票。');
+    const xml = assemble({roles:[quiet,guest],characters:[one,two],settings:{readingGuide:{brief:'',decision_guide:''}}}).xml;
+    const blocks = [...xml.matchAll(/<character name="([^"]+)" role="npc">(.*?)<\/character>/gsu)];
+    assert.deepEqual(blocks.map(match => match[1]),['沈安（公子）','沈安（访客）']);
+    assert.match(blocks[0][2],/烧掉了手稿/u);
+    assert.match(blocks[0][2],/<target>沈安（访客）<\/target>/u);
+    assert.doesNotMatch(blocks[0][2],/车票/u);
+    assert.match(blocks[1][2],/车票/u);
+    assert.doesNotMatch(blocks[1][2],/手稿|赴约/u);
+    assert.doesNotMatch(xml,/quiet\.png|avatar:guest|沈安\.png/u);
+    for (const clue of ['私有信息','同处一室','不能读出动机','从收到时起','特殊感知或共享记忆须有明确卡设','在剧情中已生效','该渠道实际传达的内容']) assert.ok(xml.includes(clue));
+    assert.match(assemble().xml,/逐人分清知情范围/u);
+    assert.equal(assemble({settings:{injectEnabled:false}}).xml,'');
+});
+
+test('同名旧档无别名时标识按持有人稳定分配，额度减少后仍保留正确称呼与知情规则', () => {
+    const roles = [role('b.png','秋','npc'), role('a.png','秋','npc')];
+    const characters = roles.map(({characterId}) => ({...character,characterId}));
+    const run = (list,limit) => assemble({roles:list,characters,current:[{speakerId:'b.png',text:'秋走进屋里。'}],
+        settings:{injectionRoleLimit:limit,readingGuide:{brief:''}}}).xml;
+    const getNames = xml => [...xml.matchAll(/<character name="([^"]+)"/gu)].map(match => match[1]);
+    const both = getNames(run(roles,2));
+    assert.equal(new Set(both).size,2);
+    assert.deepEqual(getNames(run([...roles].reverse(),2)),[...both].reverse());
+    assert.deepEqual(getNames(run(roles,1)),[both[0]]);
+    assert.match(run(roles,1),/逐人分清知情范围/u);
+});
+
+test('多人同名的作者阶段和提示按所属角色绑定，停用角色与无归属值不会混入', () => {
+    const roles = [{...role('a','七'),aliases:['友人']},{...role('b','七'),aliases:['船长']},{...role('c','旁人'),paused:true}];
+    const ledgerState = (id, stageName) => ({characterId:id,authorRelationship:{state:{characterId:id,targetId:user,
+        entries:[{key:'信物',stageName}]},mappedFields:[],fields:{}}});
+    const characters = [ledgerState('a','护航'),ledgerState('b','破盟'),ledgerState('c','沉船'),ledgerState('unlisted','停泊')];
+    const settings = {authorGameInject:true,authorLedgerEnabled:true,authorHintsByCard:{a:'携印',b:'寻灯',c:'未见'}};
+    const run = (extra = {}) => assemble({roles,characters,settings,...extra}).xml;
+    const author = subtree(run(),'author_game');
+    assert.match(author,/<owner name="七（友人）"><ledger key="信物" stage="护航"\/><ledger_hint>携印<\/ledger_hint><\/owner>/u);
+    assert.match(author,/<owner name="七（船长）"><ledger key="信物" stage="破盟"\/><ledger_hint>寻灯<\/ledger_hint><\/owner>/u);
+    assert.doesNotMatch(author,/沉船|停泊|未见/u);
+    assert.match(run(),/逐人分清知情范围/u);
+    assert.doesNotMatch(run({settings:{...settings,characterModuleOverrides:{b:{authorGameInject:false}}}}),/破盟|寻灯/u);
+    assert.doesNotMatch(run({authorLedger:{enabled:true,entries:[{key:'信物',stageName:'匿名'}]}}),/匿名|<author_game>/u);
+    const authored = {enabled:true,characterId:'a',targetId:user,entries:[{key:'信物',stageName:'返航'}]};
+    assert.match(run({authorLedger:authored}),/<owner name="七（友人）"><ledger key="信物" stage="返航"/u);
+    assert.doesNotMatch(run({authorLedger:{...authored,targetId:'另一位玩家'}}),/返航/u);
+    assert.doesNotMatch(run({settings:{...settings,authorGameInject:false}}),/<author_game>/u);
 });
 
 test('host uses single extension key, enums, relative depth and scan=false; disabling clears the same prompt（R-INJ-36）', () => {

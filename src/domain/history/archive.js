@@ -30,6 +30,11 @@ export function alignArchive(stored, { messages, owner, currentUserId, rulesVers
     const branch = Boolean(stored && stored.owner !== owner);
     const diagnostics = [];
     const prefix = prefixKeys(index.entries);
+    let visibilityDigest = '';
+    const visibility = index.entries.map((entry, floor) => {
+        if (entry.hidden) visibilityDigest = sha256(JSON.stringify([visibilityDigest, floor]));
+        return visibilityDigest;
+    });
     let permitted;
     if (branch) {
         let n = 0;
@@ -58,6 +63,7 @@ export function alignArchive(stored, { messages, owner, currentUserId, rulesVers
         }
         const variants = byMessage.get(entry.messageId) ?? [];
         const applicable = variants.filter(row => row.prefix === prefix[position] && row.previousId === previousId
+            && (row.reviewVisibility === undefined || row.reviewVisibility === visibility[position])
             && row.currentUserId === currentUserId && row.rulesVersion === rulesVersion
             && sameTurnVariant(row.variant, entry.variant));
         if (applicable.length === 1) {
@@ -76,7 +82,7 @@ export function alignArchive(stored, { messages, owner, currentUserId, rulesVers
     const nextIndex = persistedIndex(index);
     const indexChanged = !stored || branch || JSON.stringify(nextIndex) !== JSON.stringify(stored.index)
         || rows.length !== stored.records.length;
-    return { index, prefix, active, checked, diagnostics, indexChanged,
+    return { index, prefix, visibility, active, checked, diagnostics, indexChanged,
         archive: { version: ARCHIVE_VERSION, owner, revision: stored?.revision ?? 0,
             index: nextIndex, records: rows, ...(stored?.init && { init: stored.init }),
             ...(stored?.roster && { roster: stored.roster }),
@@ -150,6 +156,7 @@ export async function appendArchive(aligned, { input, summary, state, presentati
         ...(checkpoint && { checkpoint: copy(state) }) };
     const stateDigest = sha256(JSON.stringify(state));
     const row = { id, messageId, variant, prefix, currentUserId, rulesVersion, previousId, checkpoint, payload,
+        ...(input.frame?.bootstrapVersion && { reviewVisibility: aligned.visibility[position] }),
         ...(summary !== undefined && { summaryDigest: sha256(JSON.stringify(summary)) }),
         ...(presentation && { presentationDigest: sha256(JSON.stringify(presentation)) }),
         ...(checkpoint && { checkpointDigest: stateDigest }) };

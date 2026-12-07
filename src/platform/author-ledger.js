@@ -1,15 +1,20 @@
-import { authorStatusPanels } from '../input/author-template.js';
+import { authorStatusPanels, authorValueSlot } from '../input/author-template.js';
 
 const stageHeading = /(?:关系.*(?:阶段|进展|发展|进程)|(?:感情|情感|恋爱).*(?:发展|阶段|进阶)|阶段.*(?:感情|情感|恋爱))/u;
 const stageOrdinal = '[一二三四五六七八九十\\d]+';
-const numberedStage = new RegExp('^\\s*[【\\[]\\s*(?:阶段\\s*(' + stageOrdinal + ')|第\\s*(' + stageOrdinal
-    + ')\\s*阶段)\\s*[：:]\\s*([^】\\]\\n]+)[】\\]]', 'gmu');
+const numberedStage = new RegExp('^[ \\t]*(?:[-*]\\s+)?(?:[【\\[]\\s*)?(?:阶段\\s*(' + stageOrdinal + ')|第\\s*(' + stageOrdinal
+    + ')\\s*阶段)\\s*[：:]\\s*([^】\\]\\r\\n]+?)(?:[】\\]]|[ \\t]*$)', 'gmu');
 const chineseOrdinals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const orderedNames = /^\s*【([^】\n]+(?:期|阶段))】\s*$/gmu;
 const initialStageWords = /(?:起始|初始)(?:关系|感情|情感)?(?:阶段)?(?:设)?(?:为|是|[：:])\s*[「『“"【]?/gu;
 const namedRelationTitle = /(?:对|与|和|跟|面向)\s*[^\n，。；：]+?\s*的\s*(?:关系|态度|感情|情感|恋爱)/u;
-const stageKey = /^(?:当前阶段|(?:关系|感情|情感|恋爱|交往)阶段)$/u;
-const relationNumberKey = /^(?:攻略|好感|试探|亲密|信任|依恋|友情|爱情|羁绊|心动|恋爱)(?:值|度|分|进度)$/u;
+// These words identify relationship context in older untitled boards. Author-declared
+// metrics in an explicitly scoped board or rule can use entirely original names.
+const relationshipContext = /关系|情感|感情|攻略|好感|试探|亲密|信任|依恋|友情|爱情|羁绊|心动|恋爱|relationship|affection/iu;
+// An unscoped board may list several people's meters. An embedded term in a
+// label such as “林安爱情” does not establish that the card owner is 林安.
+const startsWithRelationship = new RegExp('^(?:当前|目前|累计)?(?:' + relationshipContext.source + ')', 'iu');
+const simpleKey = /^[^<>:{}\[\]\r\n\p{Cc}]+$/u;
 const escapeRegex = value => value.replace(/[.*+?^$${}()|[\]\\]/g, '\\$&');
 
 function validEntry(entry) {
@@ -34,6 +39,11 @@ function collectEntries(card, linkedBooks) {
     add(card.avatar, embedded?.entries, true);
     for (const book of Array.isArray(linkedBooks) ? linkedBooks : []) {
         if (typeof book?.name === 'string' && book.name.trim()) add(book.name, book.entries);
+    }
+    for (const key of ['description', 'personality', 'scenario']) {
+        if (typeof data[key] === 'string' && data[key].trim()) {
+            sources.push({ sourceId: JSON.stringify(['card-field', card.avatar, key]), title: '', text: data[key] });
+        }
     }
     return sources;
 }
@@ -75,24 +85,58 @@ function initialsOf(text, stages) {
         const tail = text.slice(match.index + match[0].length);
         const names = stages.filter(name => tail.startsWith(name)
             && /^(?:$|[\s，,。；;、）)】\]」』”"!！?？])/u.test(tail.slice(name.length)));
-        return names.length === 1 ? names[0] : null;
+        return names.length === 1 ? { stage: names[0], quote: match[0] + names[0] } : null;
     }).filter(Boolean);
 }
 
-function fieldsOf(text, stages) {
-    const result = new Map();
-    const conflicts = new Set();
-    const cells = authorStatusPanels(text).flatMap(panel => panel.cells);
-    for (const { key, value: placeholder, structured } of cells) {
-        if (!structured || !/\[[^\]]+\]|\{\{[^}]+\}\}/u.test(placeholder)) continue;
-        let kind;
-        if (stages?.length && stageKey.test(key) && /阶段/u.test(placeholder)) kind = 'stage';
-        if (relationNumberKey.test(key) && /(?:值|数字|数值|[\]］]\s*[%％])/u.test(placeholder)) kind = 'number';
-        if (!kind) continue;
-        if (result.has(key)) conflicts.add(key);
-        else result.set(key, { key, kind });
+function ownershipTest(playerName) {
+    const target = ['\\{\\{\\s*user\\s*\\}\\}', '\\buser\\b', '玩家', '用户'];
+    if (typeof playerName === 'string' && playerName.trim()) target.push(escapeRegex(playerName.trim()));
+    const player = '(?:' + target.join('|') + ')';
+    const playerIsSubject = new RegExp(player + '\\s*(?:对于?|看待)', 'iu');
+    const namesPlayer = new RegExp('(?:对|与|和|跟|面向)\\s*' + player + '\\s*(?:的|之|关系|态度|感情|情感|好感)', 'iu');
+    return title => playerIsSubject.test(title) || (!namesPlayer.test(title)
+        && (namedRelationTitle.test(title) || /(?:^|[\s【(（])(?:对|面向)[^\s，。；：]+的/u.test(title)));
+}
+
+function declaredMetricNames(sources, scopedElsewhere) {
+    const names = new Set();
+    for (const { title, text } of sources) {
+        if (scopedElsewhere(title) || !relationshipContext.test(title)) continue;
+        for (const match of text.matchAll(/^[ \t-]*(?:name|key|字段名|指标名|键名|指标名称)\s*[:：]\s*([^\r\n]+)$/gimu)) {
+            const name = match[1].trim().replace(/^['“"]|['”"]$/gu, '');
+            if (simpleKey.test(name)) names.add(name);
+        }
     }
-    return [...result.values()].filter(item => !conflicts.has(item.key));
+    return names;
+}
+
+function fieldsOf(source, stages, registered, scopedElsewhere) {
+    const unique = new Map(), conflicts = new Set();
+    const panels = authorStatusPanels(source.text);
+    const panelFields = panels.map(panel => {
+        const keys = [];
+        if (scopedElsewhere(source.title) || scopedElsewhere(panel.title)) return keys;
+        const scoped = relationshipContext.test(panel.title) || relationshipContext.test(source.title);
+        for (const cell of panel.cells) {
+            const { key } = cell;
+            const slot = cell.structured && authorValueSlot(cell.value);
+            if (!slot || !simpleKey.test(key) || scopedElsewhere(key)) continue;
+            if (slot.kind === 'stage') {
+                if (!stages?.length) continue;
+            } else if (!(scoped || registered.has(key) || startsWithRelationship.test(key))) continue;
+            if (unique.has(key)) conflicts.add(key);
+            else unique.set(key, { key, kind: slot.kind });
+            keys.push(key);
+        }
+        return keys;
+    });
+    const fields = [...unique.values()].filter(item => !conflicts.has(item.key));
+    const needsPanelScope = panels.some((panel, i) => panel.cells.some(cell =>
+        fields.some(field => field.key === cell.key) && !panelFields[i].includes(cell.key)));
+    // Keep the original registration and archive fingerprint when there is no
+    // same-named cell in a different scope.
+    return { fields, ...(needsPanelScope && { panelFields: panelFields.map(keys => keys.filter(key => !conflicts.has(key))) }) };
 }
 
 /**
@@ -105,7 +149,7 @@ export function collectAuthorLedgerSources(card, { linkedBooks = [], currentUser
     const directedAtPlayer = playerReference(currentUserName);
     const declarations = sources.flatMap(source => {
         const declaration = declarationOf(source, directedAtPlayer);
-        return declaration ? [{ ...declaration, text: source.text }] : [];
+        return declaration ? [{ ...declaration, sourceId: source.sourceId, text: source.text }] : [];
     });
     const stageSets = new Map(declarations.filter(item => item.stages)
         .map(({ stages }) => [JSON.stringify(stages), stages]));
@@ -113,20 +157,26 @@ export function collectAuthorLedgerSources(card, { linkedBooks = [], currentUser
     const stages = stageConflict ? undefined : [...stageSets.values()][0];
     const templates = [];
     const seen = new Set();
-    for (const { sourceId, text } of sources) {
-        if (seen.has(text)) continue;
-        seen.add(text);
-        const fields = fieldsOf(text, stages);
-        if (fields.length) templates.push({ sourceId, text, fields });
+    const scopedElsewhere = ownershipTest(currentUserName);
+    const registered = declaredMetricNames(sources, scopedElsewhere);
+    for (const source of sources) {
+        const { sourceId, text } = source;
+        if (seen.has(text) || !(text.includes('[') || text.includes('{'))) continue;
+        const registration = fieldsOf(source, stages, registered, scopedElsewhere);
+        if (registration.fields.length) {
+            seen.add(text);
+            templates.push({ sourceId, text, ...registration });
+        }
     }
     if (!templates.length && !stages && !stageConflict) return null;
 
     const relevant = stages ? [...declarations, ...templates.filter(template =>
         template.fields.some(field => field.kind === 'stage'))] : [];
-    const initials = new Set(relevant.flatMap(({ text }) => initialsOf(text, stages)));
+    const initialSources = relevant.flatMap(({ text, sourceId }) => initialsOf(text, stages).map(row => ({ ...row, sourceId })));
+    const initials = new Set(initialSources.map(row => row.stage));
     return {
         characterId: card.avatar, templates, ...(stages && { stages }),
         ...(stageConflict && { stageConflict: true }),
-        ...(initials.size === 1 && { initialStage: [...initials][0] }),
+        ...(initials.size === 1 && { initialStage: initialSources[0].stage, initialStageSource: initialSources[0] }),
     };
 }

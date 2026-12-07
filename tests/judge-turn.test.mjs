@@ -36,8 +36,8 @@ test('R-CALL-03｜最近玩家和活动角色滑层组成证据集合，语境�
     assert.equal(result.frame.currentUserId, player);
     assert.equal(result.frame.currentUserName, '行者');
     assert.deepEqual(result.frame.current, [
-        { messageRef: 'host:message-1', speaker: '行者', text: userLine, isUser: true, speakerId: player },
-        { messageRef: 'host:message-2', speaker: '林澄', text: longBody, isUser: false, speakerId: 'actor.png' },
+        { messageRef: 'host:message-1', messageIndex: 1, speaker: '行者', text: userLine, isUser: true, speakerId: player },
+        { messageRef: 'host:message-2', messageIndex: 2, speaker: '林澄', text: longBody, isUser: false, speakerId: 'actor.png' },
     ]);
     assert.deepEqual(result.frame.context, [{ messageIndex: 0, speaker: '林澄', text: '旧的承诺', isUser: false }]);
     assert.equal(Object.hasOwn(result.frame.context[0], 'messageRef'), false);

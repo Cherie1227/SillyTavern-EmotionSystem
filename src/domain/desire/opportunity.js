@@ -68,7 +68,7 @@ export function decisionDeadline(quote, minute) {
 }
 
 export function opportunityClosed(motivation) {
-    return motivation?.lastOutcomeStatus === 'success' || motivation?.decisionRefused === true;
+    return (motivation?.lastOutcomeStatus === 'success' && motivation.lastOutcomeScope !== 'step') || motivation?.decisionRefused === true;
 }
 
 /** Inputs are accepted third-stage evidence. The desire ID and last action are selected by the host. */

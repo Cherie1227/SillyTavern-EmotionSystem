@@ -2,6 +2,28 @@ import { filterJudgeText } from './filter.js';
 
 const panelPattern = /<details\b([^>]*)>\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>([\s\S]*?)<\/details\s*>/giu;
 const cellPattern = /<(span|label|strong|b)\b([^>]*)>([^<>]+)<\/\1\s*>\s*<(span|strong|b|output)\b([^>]*)>([\s\S]*?)<\/\4\s*>/giu;
+const flatBlock = /<([\p{L}][\p{L}\d_.:-]*)(?=[\s>])([^<>]*)>([^<>]*)<\/\1\s*>/giu;
+const keyValueLine = /^\s*(?:[-*•]\s+)?([^\s:：<>][^:：<>\r\n]*?)\s*[:：]\s*(\S.*?)\s*$/u;
+
+/** Read the author's declared value slot, keeping its numeric scale separate from its name. */
+export function authorValueSlot(value) {
+    const match = /^\s*(?:\[([^\[\]]+)\]|\{\{([^{}]+)\}\}|\{([^{}]+)\})\s*(.*)$/u.exec(value);
+    if (!match) return null;
+    const label = (match[1] ?? match[2] ?? match[3]).trim();
+    const tail = match[4].trim();
+    if (/阶段|\bstage\b/iu.test(label) && !/[与和及、／/]|\band\b/iu.test(label)
+        && (!tail || /^[（(].*[)）]$/u.test(tail))) return { kind: 'stage' };
+    const scale = /^(?:([%％])|[/／]\s*(\d+(?:\.\d+)?))?$/u.exec(tail);
+    if (!scale) return null;
+    // A numeric suffix declares a measure even when the author's slot has an original name.
+    if (scale[1]) return { kind: 'number', percent: true };
+    if (scale[2]) {
+        const denominator = Number(scale[2]);
+        return Number.isFinite(denominator) && denominator > 0 ? { kind: 'number', denominator } : null;
+    }
+    return /数值|读数|数字|分数|点数|当前值|百分比|值$|\b(?:number|value|score|points?)\b/iu.test(label)
+        ? { kind: 'number' } : null;
+}
 
 function classes(attributes) {
     const match = /(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^"'\s=<>]+))/iu.exec(attributes);
@@ -9,18 +31,68 @@ function classes(attributes) {
 }
 
 function plain(html) {
+    if (!/[<>&\t\r\n\u00a0]|\{\{| {2}/u.test(html)) return html.trim();
     return filterJudgeText(html).text;
 }
 
-export function authorStatusPanels(markup) {
-    return [...markup.matchAll(panelPattern)].map(([, attributes, summary, body]) => ({
-        title: plain(summary),
-        classes: classes(attributes),
-        cells: [...body.matchAll(cellPattern)].map(([, labelTag, labelAttributes, label, valueTag, valueAttributes, value]) => ({
-            key: plain(label),
+function lineCell(line, includeEvidence) {
+    const pair = keyValueLine.exec(line);
+    if (!pair) return null;
+    return { key: plain(pair[1]), value: plain(pair[2]), structured: true, shape: 'key-value',
+        ...(includeEvidence && { plainText: plain(line.trim().replace(/^[-*•]\s+/u, '')) }) };
+}
+
+function linePanels(content, includeEvidence) {
+    const panels = [];
+    let previous = '', cells = [], heading = '', lines = [];
+    function finish() {
+        if (cells.length) panels.push({ title: heading, classes: 'plain-lines', cells,
+            ...(includeEvidence && { plainText: plain(lines.join('\n')) }) });
+        cells = [];
+        lines = [];
+    }
+    for (const line of content.split(/\r?\n/u)) {
+        const cell = lineCell(line, includeEvidence);
+        if (cell) {
+            if (!cells.length) {
+                const title = /^(?:【(.+)】|\[([^\]]+)\]|#{1,6}\s+(.+)|([^:：]+)[:：])$/u.exec(previous);
+                heading = title?.slice(1).find(Boolean)?.trim() ?? '';
+                if (heading) lines.push(previous);
+            }
+            cells.push(cell);
+            lines.push(line);
+        } else finish();
+        previous = line.trim();
+    }
+    finish();
+    return panels;
+}
+
+export function authorStatusPanels(markup, includeEvidence = false) {
+    const panels = [];
+    const outsideDetails = markup.replace(panelPattern, (block, attributes, summary, body) => {
+        const cells = [...body.matchAll(cellPattern)].map(([cell, labelTag, labelAttributes, label, valueTag, valueAttributes, value]) => ({
+            key: plain(label), value: plain(value),
+            ...(includeEvidence && { plainText: plain(cell) }),
             shape: [labelTag.toLowerCase(), classes(labelAttributes), valueTag.toLowerCase(), classes(valueAttributes)].join('|'),
-            structured: Boolean(classes(labelAttributes) && classes(valueAttributes)),
-            value: plain(value),
-        })),
-    })).filter(panel => panel.classes && panel.title);
+            structured: true,
+        }));
+        if (!cells.length && !/<[^>]+>/u.test(body)) {
+            cells.push(...body.split(/\r?\n/u).map(line => lineCell(line, includeEvidence)).filter(Boolean));
+        }
+        if (cells.length) panels.push({ title: plain(summary), classes: classes(attributes), cells,
+            ...(includeEvidence && { plainText: plain(block) }) });
+        return '\n';
+    });
+    const outsideBlocks = outsideDetails.replace(flatBlock, (block, rawTag, attributes, body) => {
+        const tag = rawTag.toLowerCase();
+        const cells = body.split(/\r?\n/u).map(line => lineCell(line, includeEvidence)).filter(Boolean);
+        if (cells.length && !/^(?:blockquote|q|pre|code|script|style|summary|span|label|strong|b|output)$/u.test(tag)) {
+            panels.push({ title: tag, classes: 'tag:' + tag + '|' + classes(attributes), cells,
+                ...(includeEvidence && { plainText: plain(block) }) });
+        }
+        return '\n';
+    });
+    panels.push(...linePanels(outsideBlocks, includeEvidence));
+    return panels;
 }

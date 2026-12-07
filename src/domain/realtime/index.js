@@ -12,6 +12,15 @@ export const INITIAL_REALTIME_STATE = Object.freeze({
     load: Object.freeze({ stress: 0, fatigue: 0 }),
 });
 
+/** Verified readings at the start of the scene, before any new load is applied. */
+export function restoreRealtimeOpening(readings) {
+    const values = Object.fromEntries(readings.map(({ field, value }) => [field, value]));
+    const initial = INITIAL_REALTIME_STATE;
+    return { pad: Object.fromEntries(PAD_FIELDS.map(key => [key, clamp(values[key] ?? initial.pad[key], -100, 100)])),
+        motion: clamp(values.motion ?? initial.motion, 0, 100),
+        load: Object.fromEntries(LOAD_FIELDS.map(key => [key, clamp(values[key] ?? initial.load[key], 0, 100)])) };
+}
+
 const padLadder = p('P-VITAL-12').map(({ max, band }) => ({ max, halfLife: atStrict(band, 0.5) }));
 
 export function acceptedLoadAmount(delta) {

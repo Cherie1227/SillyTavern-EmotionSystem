@@ -3,6 +3,8 @@ import { MIN_JUDGE_BODY_LENGTH } from '../input/window.js';
 import { buildJudgeRequest } from './request.js';
 import { JUDGE_MODULES, parseJudgeResponse } from './response.js';
 import { readJudgeJson, stripJudgeResponseEnvelope } from './response-json.js';
+import { buildRelationshipRepairRequest, mergeRelationshipRepair, relationshipRepairFrame } from './relationship-repair.js';
+import { createWireMessageRefs } from './wire-message-refs.js';
 
 const SCOUT_MAX_TOKENS = 200;
 const FAILED_FINISH_REASONS = new Set(['content_filter', 'tool_calls', 'function_call']);
@@ -40,10 +42,26 @@ function normalizeRoles(frame) {
             || seen.has(role.characterId) || !Array.isArray(role.modules)) continue;
         seen.add(role.characterId);
         const modules = JUDGE_MODULES.filter(module => role.modules.includes(module)
+            && (frame.cardOnlyInitialization !== true
+                || (module === 'personality' && frame.initializePersonality === true && (!frame.personalityInitIds || frame.personalityInitIds.includes(role.characterId)))
+                || (module === 'relationship' && frame.allowRelationshipInitialization === true && (!frame.relationshipInitIds || frame.relationshipInitIds.includes(role.characterId))))
             && (module !== 'relationship' || Boolean(userId && role.characterId !== userId && role.characterId !== '__user__')));
         if (modules.length) result.push({ ...role, modules });
     }
     return result;
+}
+
+function includeBootstrapFocus(focus, frame) {
+    const firstEvaluation = Array.isArray(frame.bootstrapHistory) || frame.cardOnlyInitialization;
+    if (!firstEvaluation && !frame.openingActors) return focus;
+    return frame.roles.flatMap(({ characterId, modules }) => {
+        const selected = new Set(focus.find(row => row.characterId === characterId)?.modules);
+        for (const module of frame.openingActors?.[characterId] ?? []) selected.add(module);
+        if (firstEvaluation && frame.initializePersonality && (!frame.personalityInitIds || frame.personalityInitIds.includes(characterId))) selected.add('personality');
+        if (firstEvaluation && frame.allowRelationshipInitialization && (!frame.relationshipInitIds || frame.relationshipInitIds.includes(characterId))) selected.add('relationship');
+        const allowed = modules.filter(module => selected.has(module));
+        return allowed.length ? [{ characterId, modules: allowed }] : [];
+    });
 }
 
 function parseScout(content, roles, diagnostics) {
@@ -120,17 +138,19 @@ export async function runJudgement(frame, {
     if (blocked) return result(blocked);
 
     const input = structuredClone(frame ?? {});
-    const snapshot = freezeFrame({ ...input, roles: normalizeRoles(input) });
+    const snapshot = freezeFrame({ ...input, cardOnlyInitialization: input.cardOnlyInitialization === true, roles: normalizeRoles(input) });
     if (!validCurrent(snapshot.current)) return result('skipped', { reason: 'invalid-current' });
     const newest = snapshot.current.at(-1);
-    if (newest.isUser || snapshot.hasMinimumBody === false || [...newest.text].length < MIN_JUDGE_BODY_LENGTH) {
+    if (newest.isUser || (!snapshot.cardOnlyInitialization && (snapshot.hasMinimumBody === false || [...newest.text].length < MIN_JUDGE_BODY_LENGTH))) {
         return result('skipped', { reason: 'ineligible-body' });
     }
     if (!snapshot.roles.length) return result('skipped', { reason: 'empty-roster' });
     if (typeof call !== 'function') throw new TypeError('缺少判定 API');
+    const encode = createWireMessageRefs([...snapshot.current, ...(snapshot.bootstrapHistory ?? [])], [snapshot, promptPrefix]);
 
-    async function send(stage, focus) {
-        const messages = buildJudgeRequest(snapshot, { stage, focus, promptPrefix });
+    async function send(stage, focus, repairScope) {
+        const request = repairScope ? buildRelationshipRepairRequest(repairScope, promptPrefix) : buildJudgeRequest(snapshot, { stage, focus, promptPrefix });
+        const { messages, resolveRef } = encode(request);
         const options = Object.freeze({ stage, signal, timeoutMs, maxTokens: stage === 'scout' ? SCOUT_MAX_TOKENS : maxTokens });
         while (true) {
             const before = availability();
@@ -138,12 +158,12 @@ export async function runJudgement(frame, {
             try {
                 calls++;
                 const response = await call(messages, options);
-                return { blocked: availability(), response };
+                return { blocked: availability(), response, resolveRef };
             } catch (error) {
                 const after = availability();
                 if (after) return { blocked: after };
                 const kind = exceptionKind(error);
-                if (retried || !RETRYABLE_KINDS.has(kind) || error?.detail?.replaySafe === false) return { error: kind };
+                if (repairScope || retried || !RETRYABLE_KINDS.has(kind) || error?.detail?.replaySafe === false) return { error: kind };
                 retried = true;
                 diagnostics.push({ code: 'network-retry', stage, kind });
             }
@@ -161,6 +181,7 @@ export async function runJudgement(frame, {
         }
         focus = parseScout(scout.response?.content, snapshot.roles, diagnostics);
         if (!focus) return result('failed', { reason: 'invalid-scout', stage: 'scout' });
+        focus = includeBootstrapFocus(focus, snapshot);
         if (!focus.length) return result('no-change');
     }
 
@@ -175,10 +196,23 @@ export async function runJudgement(frame, {
         const selected = focus.find(item => item.characterId === role.characterId);
         return selected ? [{ ...role, modules: selected.modules }] : [];
     }) : snapshot.roles;
-    const parsed = await decode(content, freezeFrame({ ...snapshot, roles: scoped, finishReason, replacing }));
+    const detailFrame = freezeFrame({ ...snapshot, roles: scoped, finishReason, replacing });
+    const parsed = await decode(content, detailFrame, detail.resolveRef);
     const afterDecoding = availability();
     if (afterDecoding) return result(afterDecoding);
     diagnostics.push(...(parsed?.diagnostics ?? []));
+    const repairScope = relationshipRepairFrame(detailFrame, parsed);
+    if (repairScope) {
+        const attempt = await send('baseline-repair', undefined, repairScope);
+        if (attempt.blocked) return result(attempt.blocked);
+        let recovered = 0;
+        if (!attempt.error && (!finishReasonOf(attempt.response) || finishReasonOf(attempt.response) === 'stop')) {
+            const repair = parseJudgeResponse(attempt.response?.content, { ...repairScope, finishReason: 'stop', replacing: false }, attempt.resolveRef);
+            recovered = mergeRelationshipRepair(parsed, repair, repairScope);
+        }
+        diagnostics.push({ code: 'relationship-baseline-repair', fields: repairScope.relationshipBaselineFields, recovered,
+            ...(attempt.error && { reason: attempt.error }) });
+    }
     return parsed?.ok ? result('accepted', { parsed, evaluatedRoles: scoped.map(({ characterId, modules }) => ({
         characterId, modules: modules.filter(key => !parsed.failedCharacterSections?.some(row => row.characterId === characterId && row.section === key)),
     })) })

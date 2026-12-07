@@ -12,7 +12,7 @@ const defaults = Object.freeze({
     read_author_game: "**玩法阶段**：作者设定的进度，用来决定这一阶段该怎么表现。",
 });
 const combine = [
-    ["opening",[],"这些状态**合在一起**起作用，构成同一个人此刻的样子。"],
+    ["opening",[],"同一人物块里的状态**合在一起**起作用，构成他此刻的样子。"],
     ["C1",["injectEmotion"],"几种情绪同时存在时，它们叠成一个整体：最强的那条主导，其余渗进语气与细节。"],
     ["C7",["injectEmotion","injectDesire"],"先由情绪决定怎么表现，再由欲望决定动不动、动什么。"],
     ["C2",["injectDesire"],"几条欲望同时存在时，**全部都要进入考虑**。按紧迫程度决定先动哪个，其余的渗进这一轮的动作。"],
@@ -29,7 +29,7 @@ export function defaultGuideText() {
     return { ...defaults, ...Object.fromEntries(combine.map(([key, , sentence]) => [key, sentence])) };
 }
 
-export function buildGuides(settings, hasAuthorGame) {
+export function buildGuides(settings, hasAuthorGame, hasCharacterData = false) {
     const overrides = settings.readingGuide ?? {};
     const allowed = new Set([...Object.keys(defaults), ...combine.map(([key]) => key)]);
     for (const [key, value] of Object.entries(overrides)) {
@@ -44,8 +44,11 @@ export function buildGuides(settings, hasAuthorGame) {
     const activeSentences = combine.filter(([, needs]) => needs.every(key => settings[key] !== false));
     segments.push(['combine', activeSentences.map(([key, , sentence]) => read(key, sentence)).join('\n')]);
     if (hasAuthorGame) segments.push(['read_author_game', read('read_author_game')]);
+    // Scope the data even when the user supplies a shorter style or action guide.
+    const perspective = '逐人分清知情范围。每个人物块和署名的玩法只指导该人物的演绎。内心、意图、私下经历、关系判断及作者读数属于各自的私有信息。角色只知道自己亲历、实际感知或被告知的部分。同处一室、被提及或列在这里，都不等于已经感知。看到举止可以猜测，不能读出动机。后续收到消息或转述，从收到时起按其内容和可信度反应。特殊感知或共享记忆须有明确卡设，并在剧情中已生效，只按该渠道实际传达的内容演绎。身份或所知不明时，保留各自视角。';
+    const decision = [read('decision_guide'), ...(hasCharacterData || hasAuthorGame ? [perspective] : [])].filter(Boolean).join('\n');
     return {
         reading: '<how_to_read>' + segments.map(([tag, value]) => '<' + tag + '>' + xmlText(value) + '</' + tag + '>').join('') + '</how_to_read>',
-        decision: '<decision_guide>' + xmlText(read('decision_guide')) + '</decision_guide>',
+        decision: '<decision_guide>' + xmlText(decision) + '</decision_guide>',
     };
 }

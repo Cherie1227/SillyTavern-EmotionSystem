@@ -6,7 +6,7 @@ import { activeSwipeText } from '../platform/anchor.js';
 export const MIN_JUDGE_BODY_LENGTH = 20;
 
 function readableText(message) {
-    if (!message || message.is_system) return '';
+    if (!message || message.is_system || message.is_hidden) return '';
     const rawText = activeSwipeText(message);
     return rawText.trim() ? rawText : '';
 }
@@ -29,6 +29,7 @@ function formatMessage(source, index, rawText, options) {
             name: String(source.name || (source.is_user ? '用户' : '角色')),
             isUser: Boolean(source.is_user),
             text: filtered.text,
+            ...(filtered.privateSpans && {privateSpans: filtered.privateSpans}),
         },
         report: filtered.report,
         clockBody: filtered.clockBody,

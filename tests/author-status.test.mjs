@@ -9,6 +9,8 @@ import { parseJudgeResponse } from '../src/judge/response.js';
 import { createChatArchive } from '../src/platform/chat-archive.js';
 import { authorEntriesForTurn } from '../src/settings.js';
 import { buildTurnInjection } from '../src/domain/injection/index.js';
+import { bootstrapAuthorStatuses } from '../src/platform/bootstrap-author.js';
+import { reduceAuthorRelationshipTurn } from '../src/domain/author-relationship.js';
 
 const characterId = 'actor';
 const player = 'persona:current';
@@ -32,6 +34,64 @@ const frame = {
 const read = (activeText, overrides = {}, sources = [source]) => readAuthorStatus({
     ...frame, current: [current(filterJudgeText(activeText).text)], ...overrides,
 }, { sources, activeText });
+
+test('建档恢复最后一个可证的作者值，保持历史出处；当前相同或冲突的格子不会重复映射', () => {
+    const reply = { mes: '小叶走向车站，查看电子屏上的到站时间。' };
+    const context = { chat: [{ mes: played.replace('27%', '11%') }, { mes: played }, reply] };
+    const history = context.chat.slice(0, 2).map((row, messageIndex) => ({ ...current(filterJudgeText(row.mes).text),
+        messageRef: 'h' + messageIndex, messageIndex }));
+    const live = html => ({ frame: { ...frame, roles: [{ ...frame.roles[0], modules: ['relationship'] }],
+        current: [{ ...current(filterJudgeText(html).text), messageIndex: 2 }], bootstrapCoverage: { floors: [0,1], cutoff: 2 } }, authorMarkup: html });
+    const opts = { sources: [source], enabled: true, history, resolveMessageId: (_, i) => 'h' + i };
+    const output = (html, config = opts) => bootstrapAuthorStatuses(context, live(html), config).get(characterId);
+    const recovered = output(reply.mes);
+    const prior = recovered.author.readings.find(row => row.key === '攻略值');
+    assert.deepEqual([prior.rawText, prior.origin, prior.messageRef, prior.messageIndex], ['27%', 'history', 'h1', 1]);
+    const wrongPlayer = history.map(row => ({ ...row, relationshipEligible: false }));
+    assert.equal(output(reply.mes, { ...opts, history: wrongPlayer, previousStatuses: [{characterId,...recovered}] }), undefined);
+    const args = { characterId, currentUserId: player, turnId: 't1', current: live(reply.mes).frame.current,
+        bootstrapCoverage: { floors: [0,1], cutoff: 2 }, authorBaseline: recovered.authorBaseline,
+        ledgerEntries: [{ characterId, targetId: player, key: '攻略值', kind: 'number', range: [0,100], mapsTo: 'liking' }] };
+    const seeded = reduceAuthorRelationshipTurn(undefined, args);
+    assert.equal(seeded.state.entries[0].value, 27);
+    assert.equal(seeded.fields.liking, -46);
+    assert.equal(seeded.changes.length, 0);
+    assert.deepEqual(reduceAuthorRelationshipTurn(seeded.state,args).state,seeded.state);
+    assert.equal(reduceAuthorRelationshipTurn(undefined, { ...args, bootstrapCoverage: { floors: [], cutoff: 2 } }).state.entries.length, 0);
+    const forged = recovered.authorBaseline.map(row => row.key === '攻略值' ? { ...row, rawText: '36%' } : row);
+    assert.equal(reduceAuthorRelationshipTurn(undefined, { ...args, authorBaseline: forged }).state.entries.length, 0);
+    const now = output(played.replace('27%', '31%'));
+    assert.equal(now.author.readings.find(row => row.key === '攻略值').rawText, '31%');
+    assert.equal(now.authorBaseline, undefined);
+    const invalid = output(panel('小程的进度', [cell('攻略值','27%'),cell('攻略值','31%')]));
+    assert.ok(!invalid.author.readings.some(row => row.key === '攻略值'));
+    const stale = output(reply.mes, { ...opts, resolveMessageId: () => 'other' });
+    assert.equal(stale, undefined);
+    const excluded = output(reply.mes, { ...opts, preprocessRules: [{ mode: 'exclude', format: 'tag', pattern: 'details' }] });
+    assert.equal(excluded, undefined);
+    context.chat[1].is_hidden = true;
+    assert.equal(output(reply.mes).author.readings.find(row => row.key === '攻略值').rawText, '11%');
+    context.chat[0].is_hidden = true;
+    assert.equal(output(reply.mes), undefined);
+});
+
+test('普通下一楼只继承同一玩家和同一作者规则的上楼快照，不重放历史读数', () => {
+    const owner = { ...frame.roles[0], modules: ['relationship'] };
+    const makeTurn = (activeText, i, overrides = {}) => ({ frame: { ...frame, roles: [owner],
+        current: [{ ...current(filterJudgeText(activeText).text), messageRef: 'm'+i, messageIndex: i }], ...overrides }, authorMarkup: activeText });
+    const options = { sources:[source],enabled:true };
+    const first = bootstrapAuthorStatuses({chat:[]},makeTurn(played,0),options).get(characterId);
+    const previousStatuses = [{characterId,...first}];
+    const second = makeTurn('他在门外等候。',2);
+    const carry = opts => bootstrapAuthorStatuses({chat:[]},second,{...options,previousStatuses,...opts}).get(characterId);
+    assert.equal(carry({}).author.readings.find(row => row.key === '攻略值').rawText,'27%');
+    assert.equal(carry({}).authorBaseline,undefined);
+    assert.equal(carry({enabled:false}),undefined);
+    assert.equal(carry({sources:[{...source,stages:['其他规则']}]}),undefined);
+    assert.equal(carry({preprocessRules:[{mode:'exclude',format:'tag',pattern:'details'}]}),undefined);
+    second.frame.currentUserId = 'other';
+    assert.equal(carry({}),undefined);
+});
 
 test('D8 real turn input carries a verified author cell through settlement without requiring a model to repeat it（R-X-12）', () => {
     const role = { ...createRoleSwitch({ characterId, role: 'char' }).characterSwitch, characterName: '小叶' };

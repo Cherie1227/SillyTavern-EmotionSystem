@@ -17,6 +17,126 @@ const row = (baselines, extra = {}) => ({ characterId: actor, targetId: target, 
 function parse(frame, rows) { return parseJudgeResponse(JSON.stringify({ relationship: { characters: rows } }), frame); }
 const readings = result => result.sections.relationship?.characters.flatMap(row => row.baselines ?? []) ?? [];
 
+test('专属角色卡的人格条目可用独立的 user 写玩家，保留主语和字段归属', () => {
+    const quote = '相处：性格谨慎，对user一向心存戒备。';
+    const f = frame('夜色沉静。');
+    const basis = { source: 'card', materialIndex: 0, quote, field: 'trust', value: -24 };
+    f.roles[0].materials = ['角色资料。\n' + quote];
+    assert.equal(readings(parse(f, [row([basis])]))[0]?.value, -24);
+    for (const other of [quote.replace('user', 'userName'), quote.replace('user', 'enduser'), quote.replace('user', '叶可')]) {
+        f.roles[0].materials = ['角色资料。\n' + other];
+        assert.deepEqual(readings(parse(f, [row([{ ...basis, quote: other }])])), []);
+    }
+});
+
+test('本人确认的背景只能为指定人物对建档，其原文和来源都须核对', () => {
+    const quote = '许秋一向很喜欢林澄。', stage = '许秋和林澄是熟人。';
+    const confirmedBackground = { characterId: actor, targetId: target, originRef: 'confirmed-1', text: stage + quote };
+    const f = frame('晴天。', { confirmedBackground });
+    const src = { source: 'userBackground', originRef: confirmedBackground.originRef };
+    const base = { ...src, field: 'liking', value: 36, quote };
+    const result = parse(f, [row([base], { initialization: { ...src, quote: stage, stage: 2, position: 0.34 } })]);
+    assert.equal(readings(result)[0]?.originRef, src.originRef);
+    assert.equal(result.sections.relationship.characters[0]?.initialization?.stage, 2);
+    assert.deepEqual(JSON.parse(buildJudgeRequest(f).at(-3).content).confirmedBackground, confirmedBackground);
+    for (const profile of [null, { ...confirmedBackground, characterId: 'third' }, { ...confirmedBackground, targetId: 'third' }]) {
+        const other = { ...f, confirmedBackground: profile };
+        assert.deepEqual(readings(parse(other, [row([base])])), []);
+        assert.equal(JSON.parse(buildJudgeRequest(other).at(-3).content).confirmedBackground, undefined);
+    }
+    for (const invalid of [{ quote: '许秋喜欢林澄。' }, { originRef: 'other' }, { messageRef: 'm' }, { source: 'current' }]) {
+        assert.deepEqual(readings(parse(f, [row([{ ...base, ...invalid }])])), []);
+    }
+});
+
+test('只有获准的早期建档出处可为当前玩家建档，普通观察不可借用旧楼', () => {
+    const quote = '许秋一直很喜欢林澄。';
+    const history = { messageIndex: 40, messageRef: 'older', text: quote, speakerId: actor, isUser: false };
+    const f = frame('许秋坐回桌边。', { bootstrapHistory: [history, { ...history, messageIndex: 100, messageRef: 'future' }] });
+    f.current[0].messageIndex = 90;
+    const basis = { ...input('liking', 34, quote), source: 'history', messageRef: 'older' };
+    const effect = { field: 'liking', direction: 1, strength: 30, matter: '已有好感', messageRef: 'older', quote };
+    const result = parse(f, [row([basis], { effects: [effect] })]);
+    assert.equal(readings(result)[0]?.messageIndex, 40);
+    assert.deepEqual(result.sections.relationship.characters[0].effects, []);
+    const payload = JSON.parse(buildJudgeRequest(f).at(-2).content);
+    assert.deepEqual(payload.bootstrapHistory.map(item => item.messageRef), ['older']);
+    for (const replace of [{ source: 'current' }, { messageRef: 'future' }, { messageRef: 'm' }]) {
+        assert.deepEqual(readings(parse(f, [row([{ ...basis, ...replace }])])), []);
+    }
+    assert.deepEqual(readings(parse({ ...f, bootstrapHistory: [] }, [row([basis])])), []);
+    const stripped = { ...f, bootstrapHistory: [{ ...history, excerpts: ['许秋一直', '喜欢林澄。'] }] };
+    assert.deepEqual(readings(parse(stripped, [row([basis])])), []);
+});
+
+test('带作者刻度的同段内心可以引用，其他人物的行动和游戏数不能充当态度出处', () => {
+    const quote = '许秋: 1.接近林澄起初是为了替叶可传话（相处局面复杂，始终藏着爱意，攻略值27%）；';
+    const witness = { actorQuote: '许秋', targetQuote: '林澄', predicateQuote: '始终藏着爱意' };
+    const basis = { ...input('liking', 38, quote), fieldEvidence: witness };
+    assert.equal(readings(parse(frame(quote), [row([basis])]))[0]?.value, 38);
+    assert.deepEqual(readings(parse(frame(quote), [row([{ ...basis, fieldEvidence: { ...witness, predicateQuote: '攻略值27%' } }])])), []);
+});
+
+test('同条人物档中各分号事项独立核对，作者阶段、错人、疑问、假设和事后否认都不支持取值', () => {
+    const first = '许秋: 1.接近林澄初衷是为帮叶可（当前阶段三：拉扯，始终藏着爱意，攻略值27%）；';
+    const other = '2.误以为叶可是林澄的朋友。';
+    const run = (text, predicateQuote) => {
+        const basis = { ...input('liking', 41, text), fieldEvidence: { actorQuote: '许秋', targetQuote: '林澄', predicateQuote } };
+        return readings(parse(frame(text), [row([basis])]))[0];
+    };
+    assert.equal(run(first + other, '当前阶段三：拉扯，始终藏着爱意')?.value, 41);
+    assert.equal(run(first.replace('攻略值27%', '林澄好感度0') + other, '始终藏着爱意')?.value, 41);
+    for (const [sentence, predicate] of [
+        [first + other, '当前阶段三：拉扯'], [first + other, '攻略值27%'],
+        [first + '2.叶可对另一个人始终藏着眷恋。', '始终藏着眷恋'],
+        [first.replace('始终藏着爱意', '假如始终藏着爱意'), '始终藏着爱意'],
+        [first.replace('始终藏着爱意', '始终藏着爱意吗？'), '始终藏着爱意'],
+        ['许秋否认：“许秋对林澄始终藏着爱意”；' + other, '始终藏着爱意'],
+    ]) assert.equal(run(sentence, predicate), undefined, sentence);
+});
+
+test('经确认的 Anima 单句保留库、切片与原楼，跨片段拼接、错楼、错人无效', () => {
+    const quote = '许秋始终喜欢林澄。';
+    const h = { messageIndex: 2, messageRef: 'old', text: quote, excerpts: [quote] };
+    const fact = { characterId: actor, targetId: target, collection: 'book', sliceId: 's1', messageIndex: 2, messageRef: 'old', text: quote };
+    const note = { characterId: actor, targetId: target, originRef: 'seed', text: quote, animaFact: fact };
+    const f = frame('下雨了。', { confirmedBackground: note, bootstrapHistory: [h] });
+    const basis = { source: 'userBackground', quote, field: 'liking', value: 32 };
+    const accepted = readings(parse(f, [row([basis])]))[0];
+    assert.deepEqual([accepted.backgroundSource, accepted.collection, accepted.sliceId, accepted.sourceMessageIndex, accepted.sourceMessageRef],
+        ['anima','book','s1',2,'old']);
+    for (const modified of [
+        { ...f, bootstrapHistory: [{ ...h, excerpts: ['许秋始终', '喜欢林澄。'] }] },
+        { ...f, confirmedBackground: { ...note, animaFact: { ...fact, messageIndex: 3 } } },
+        { ...f, confirmedBackground: { ...note, animaFact: { ...fact, characterId: 'third' } } },
+        { ...f, bootstrapHistory: [] },
+    ]) {
+        assert.deepEqual(readings(parse(modified, [row([basis])])), []);
+        assert.equal(JSON.parse(buildJudgeRequest(modified).at(-3).content).confirmedBackground, undefined);
+    }
+});
+
+test('嫉妒语境中的明确偏爱仍可建档；第三人的受挫或假设中的偏爱无法支持高好感', () => {
+    const parseOne = (quote, actorQuote, targetQuote, predicateQuote) => readings(parse(frame(quote), [row([{
+        ...input('liking', 71, quote), fieldEvidence: { actorQuote, targetQuote, predicateQuote },
+    }])]))[0];
+    const good = '许秋一直都非常喜欢林澄，今天想到旁人和林澄一起去看花，心里有点吃醋。';
+    assert.equal(parseOne(good, '许秋', '林澄', '一直都非常喜欢林澄')?.value, 71);
+    const wrong = '许秋看见叶可因林澄离开而感到挫败。';
+    assert.equal(parseOne(wrong, '叶可', '林澄', '感到挫败'), undefined);
+    const imagined = '如果许秋真的喜欢林澄，他也许就会因为她离开而挫败。';
+    assert.equal(parseOne(imagined, '许秋', '林澄', '真的喜欢林澄'), undefined);
+});
+
+test('综合旧楼与当轮证据时保留核准出处，一段证据被过滤后不能保留依赖它的估计', () => {
+    const old = '许秋总是很喜欢林澄。', quote = '许秋约林澄去看电影。';
+    const f = frame(quote, { bootstrapHistory: [{ messageRef: 'o', messageIndex: 1, speakerId: actor, text: old }] });
+    const basis = { ...input('liking', 36, quote), supportingEvidence: [{ source: 'history', messageRef: 'o', quote: old }] };
+    const [record] = readings(parse(f, [row([basis])]));
+    assert.equal(record.supportingEvidence[0].messageRef, 'o');
+    assert.deepEqual(readings(parse({ ...f, bootstrapHistory: [] }, [row([basis])])), []);
+});
+
 test('六项原有态度逐项归属、保留区间内数值，积怨和英文都可单独取证', () => {
     const facts = [
         input('liking', 34.7, '许秋一直很喜欢林澄。'), input('trust', -42.3, '许秋对林澄一向心存戒备。'),

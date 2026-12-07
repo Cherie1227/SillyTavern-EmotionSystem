@@ -1,0 +1,13 @@
+.relation-author-readouts {
+    display: flex;
+    flex: 0 1 auto;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: .9rem 1.2rem;
+    max-width: 60%;
+    min-width: 0;
+}
+.relation-author-readouts .relation-ledger-value {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}

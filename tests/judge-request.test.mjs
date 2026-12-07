@@ -25,6 +25,72 @@ const detail = (value = {}, finishReason = 'stop') => ({ content: JSON.stringify
 const scout = (...candidates) => detail({ candidates });
 const section = (messages, index) => JSON.parse(messages[index].content);
 
+test('建档只复核一次原本有提名但引据不合的关系字段，保留其余结果', async () => {
+    const f = fixture();
+    Object.assign(f, { allowRelationshipBaselineRepair: true, allowRelationshipInitialization: true,
+        relationshipInitIds: ['actor-1'], relationshipBaselineFields: { 'actor-1': ['liking', 'respect'] } });
+    const like = '简舟一向喜欢林澄。', respect = '简舟一向敬重林澄。';
+    f.roles[0].materials = [like + respect];
+    const item = (field, value, quote) => ({ source: 'card', materialIndex: 0, field, value, quote });
+    const nominations = baselines => detail({ relationship: { characters: [{ characterId: 'actor-1', targetId: 'player-1', baselines }] } });
+    const first = nominations([item('liking', 62, '错误的原句'), item('respect', 46, respect)]);
+    const call = async (messages, { stage }) => {
+        if (stage === 'detail') return first;
+        assert.equal(stage, 'baseline-repair');
+        assert.deepEqual(JSON.parse(messages.at(-3).content).relationshipBaselineFields, { 'actor-1': ['liking'] });
+        assert.ok(messages.every(message => !message.content.includes('错误的原句')));
+        return nominations([item('liking', 35, like), item('respect', 90, respect)]);
+    };
+    const scores = run => Object.fromEntries(run.parsed.sections.relationship.characters[0].baselines.map(b => [b.field, b.value]));
+    const repaired = await runJudgement(f, { call, mode: 'single' });
+    assert.equal(repaired.calls, 2);
+    assert.deepEqual(scores(repaired), { respect: 46, liking: 35 });
+    const failed = await runJudgement(f, { mode: 'single', call: (_, { stage }) => {
+        if (stage === 'detail') return first;
+        throw Object.assign(new Error(), { kind: 'network' });
+    } });
+    assert.equal(failed.calls, 2);
+    assert.deepEqual(scores(failed), { respect: 46 });
+    const ordinary = await runJudgement({ ...f, allowRelationshipBaselineRepair: false }, { call, mode: 'single' });
+    assert.equal(ordinary.calls, 1);
+    assert.deepEqual(scores(ordinary), { respect: 46 });
+    const empty = await runJudgement(f, { mode: 'single', call: () => nominations([]) });
+    assert.equal(empty.calls, 1);
+});
+
+test('短开场仅在明确许可时用卡建档；空侦察不能跳过已授权事项', async () => {
+    const f = fixture();
+    Object.assign(f, { cardOnlyInitialization: true, allowRelationshipInitialization: true, relationshipInitIds: ['actor-1'],
+        initializePersonality: true, personalityInitIds: ['actor-1'] });
+    f.current[1].text = '你好。';
+    f.roles[0].modules.push('personality');
+    const quote = '简舟一直很喜欢林澄。';
+    f.roles[0].materials = [quote];
+    const call = async (messages, { stage }) => {
+        assert.deepEqual(JSON.parse(messages.at(-1).content).current, []);
+        assert.deepEqual(JSON.parse(messages.at(-2).content).context, []);
+        if (stage === 'scout') return scout();
+        assert.deepEqual(JSON.parse(messages.at(-3).content).focus, [{ characterId: 'actor-1', modules: ['relationship', 'personality'] }]);
+        return detail({
+            relationship: { characters: [{ characterId: 'actor-1', targetId: 'player-1', baselines: [
+                { source: 'card', materialIndex: 0, quote, field: 'liking', value: 46 },
+                { source: 'current', messageRef: 'm-reply', quote: '你好。', field: 'trust', value: 77 }],
+                effects: [{ field: 'liking', direction: 1, strength: 20, matter: '会面', messageRef: 'm-reply', quote: '你好。' }] }] },
+            personality: { characters: [{ characterId: 'actor-1', observations: [{ code: '18', direction: 1, quote: '你好。', messageRef: 'm-reply' }] }] },
+            state: { characters: [] }, external: { ledgerReadings: [] },
+        });
+    };
+    const run = await runJudgement(f, { call, mode: 'two-stage' });
+    assert.equal(run.status, 'accepted');
+    const rel = run.parsed.sections.relationship.characters[0];
+    assert.deepEqual(rel.baselines.map(b => b.field), ['liking']);
+    assert.deepEqual(rel.effects, []);
+    assert.deepEqual(run.parsed.sections.personality.characters.flatMap(r => r.observations), []);
+    assert.equal(run.parsed.sections.state, undefined);
+    assert.equal(run.parsed.sections.external, undefined);
+    assert.equal((await runJudgement({ ...f, cardOnlyInitialization: 'true' }, { call })).reason, 'ineligible-body');
+});
+
 test('T-CALL-01/02 固定前三段，角色材料和语境不能提供证据标识或插件状态（R-CALL-01）', () => {
     const first = fixture();
     const next = fixture();

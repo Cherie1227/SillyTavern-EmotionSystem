@@ -29,12 +29,36 @@
             </details>
 
             <div class="emov2-sep"></div>
-            <fieldset id="emov2_chat_init" hidden>
-                <legend>本聊天首次建档</legend>
-                <p>回看最近一个语境窗口，只从有出处的历史原文建立展示用人格基线。</p>
-                <button type="button" class="menu_button" id="emov2_init_now">从本楼开始</button>
-                <button type="button" class="menu_button" id="emov2_init_backfill">回看最近楼层</button>
-            </fieldset>
+            <details id="emov2_chat_init" hidden>
+                <summary id="emov2_init_title">建档范围</summary>
+                <div class="emov2-row">
+                    <label for="emov2_init_mode">历史范围</label>
+                    <select class="text_pole" id="emov2_init_mode">
+                        <option value="quick" selected>快速建档 · 最近楼层</option>
+                        <option value="fromNow">从本楼开始</option>
+                        <option value="full">完整回看 · 当前分支</option>
+                    </select>
+                </div>
+                <div id="emov2_init_sources">
+                    <label class="checkbox_label" id="emov2_init_anima_label">
+                        <input type="checkbox" id="emov2_init_anima">
+                        <span>参考本聊天的 Anima 记忆</span>
+                    </label>
+                    <div id="emov2_init_fact_picker" hidden>
+                        <button type="button" class="menu_button" id="emov2_init_fact_list">查找可核对的关系背景</button>
+                        <label for="emov2_init_fact">选用一条已核对原文的 Anima 记忆</label>
+                        <select class="text_pole" id="emov2_init_fact"><option value="">不选用</option></select>
+                    </div>
+                    <label for="emov2_init_background" id="emov2_init_background_label">自行填写的关系背景（选填）</label>
+                    <textarea id="emov2_init_background" class="text_pole" rows="2" maxlength="2000" placeholder="例如：两人曾经交往，后来分手。"></textarea>
+                </div>
+                <div class="emov2-actions">
+                    <button type="button" class="menu_button" id="emov2_init_apply">保存建档选择</button>
+                      <button type="button" class="menu_button" id="emov2_init_rebuild" hidden>从首次建档楼重建并回放</button>
+                    <button type="button" class="menu_button" id="emov2_init_cancel" hidden>取消</button>
+                </div>
+                <p id="emov2_init_status" class="emov2-hint" role="status"></p>
+            </details>
             <details id="emov2_judge_preview">
                 <summary>判定或重判最新一楼</summary>
                 <fieldset class="emov2-preview-roster">

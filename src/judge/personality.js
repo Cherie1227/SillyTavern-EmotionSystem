@@ -1,17 +1,61 @@
 import { sha256 } from '../domain/history/digest.js';
-import { hasRelationshipContext } from '../domain/relationship/context.js';
+import { hasRelationshipContext, statedPersonalityDomain } from '../domain/relationship/context.js';
 import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
-import { indexCurrentMessages, isRecord, nonempty, ownerNames } from './response-evidence.js';
+import { bootstrapMessages, indexCurrentMessages, isRecord, nonempty, ownerNames, withinEvidenceExcerpt } from './response-evidence.js';
+import { createDesireActorCheck } from './desire-actor.js';
+import { roleProfileMaterials } from '../input/profile-materials.js';
 
 const stabilities = new Set(['core', 'general', 'local']);
+
+function hasForeignTraitSubject(material, quote, peerNames) {
+    const at = material.indexOf(quote);
+    const lead = material.slice(0,at).split(/[。！？.!?；;，,\n]/u).at(-1);
+    return (lead + quote).split(/[。！？.!?；;，,\n]/u).some(part => {
+        const clause = part.trim().replace(/^[-•*]\s*/u,'');
+        return peerNames.some(name => clause.startsWith(name)
+            && /^(?:的(?:性格|脾气|性情|习惯|人设)|(?:一向|向来|从来|平日|通常|性格|为人|天性|常常|总是|极其|格外|非常|特别|很有|毫无|缺乏|缺少|最怕|容易|是个|是一个))/u.test(clause.slice(name.length)));
+    });
+}
 
 // A named selector must be the condition of the card sentence, not merely
 // another name or location mentioned somewhere in the same material.
 function readCondition(row, context, material) {
-    if (row.targetId === undefined && row.contextId === undefined) return {};
-    if (row.scope !== 'conditional' || (row.targetId !== undefined && row.contextId !== undefined)) return null;
+    const sentence = quotedSentence(material, row.quote);
     const at = material.indexOf(row.quote);
-    if (at < 0 || material.indexOf(row.quote, at + 1) >= 0) return null;
+    const repeated = material.indexOf(row.quote, at + 1) >= 0;
+    const domain = statedPersonalityDomain(row.quote);
+    const excerpt = row.quote.trim();
+    const offset = sentence.indexOf(excerpt);
+    const preceding = sentence.slice(0, offset);
+    const following = sentence.slice(offset + excerpt.length).split(/[，,；;]/u)[0];
+    const parts = preceding.split(/[，,；;]/u);
+    // “对……之外的事物，他缺乏耐心” still qualifies the predicate after
+    // the comma. An independent earlier assertion does not.
+    const leading = parts.at(-2) ?? '';
+    const tail = parts.at(-1) + excerpt + following;
+    const fronted = leading && statedPersonalityDomain(leading + '，' + tail);
+    const clause = fronted?.restricted && leading.trim().endsWith(fronted.name) ? leading + '，' + tail : tail;
+    const sourceDomain = statedPersonalityDomain(clause);
+    const verifiedDomain = domain && domain.name === sourceDomain?.name;
+    const nonfactual = /(?:如果|假如|假设|要是|据说|听说|未必|是否)/u.test(preceding) || /[？?]/u.test(clause);
+    const domainSelector = () => {
+        if (!verifiedDomain || nonfactual || repeated) return null;
+        const userNames = nonempty(context.currentUserId) ? [...ownerNames(context.currentUserId, context), '{{user}}'] : [];
+        if (userNames.includes(domain.name)) return row.contextId ? null : { scope: 'conditional', targetId: context.currentUserId };
+        if ([...context.roles, ...context.knownTargets].some(role => ownerNames(role.characterId, context).includes(domain.name))) return null;
+        return { scope: 'conditional', contextId: domain.name };
+    };
+    if (row.targetId === undefined && row.contextId === undefined) {
+        // Never allow a shortened quote or an omitted selector to promote a
+        // qualified trait into the general baseline.
+        if (sourceDomain?.restricted || domain?.restricted) return domainSelector();
+        return {};
+    }
+    if (row.scope !== 'conditional' || (row.targetId !== undefined && row.contextId !== undefined)) return null;
+    if (repeated) return null;
+    if (row.contextId !== undefined && verifiedDomain && row.contextId === domain.name) {
+        return domainSelector();
+    }
     const prefix = material.slice(0, at).split(/[。！？.!?：:\n]/u).at(-1);
     const suffix = material.slice(at + row.quote.length).split(/[。！？.!?\n]/u)[0];
     if (prefix.trim() || (suffix.trim() && !/[。！？.!?]$/u.test(row.quote))) return null;
@@ -39,18 +83,56 @@ export function readPersonalityAnchors(records, characterId, context) {
     }
     const role = context.roles.find(item => item.characterId === characterId);
     const materials = (Array.isArray(role?.materials) ? role.materials : [role?.materials]).filter(nonempty);
+    const people = [...context.roles,...context.knownTargets,{characterId:context.currentUserId,name:context.currentUserName}];
+    const peerNames = people.filter(person => person.characterId && person.characterId !== characterId)
+        .flatMap(person => ownerNames(person.characterId,context));
+    const owned = new Map();
     const anchors = [];
     for (const row of records) {
+        const allowedCodes = row?.source === 'story'
+            ? context.personalityStoryInitCodes ?? context.personalityInitCodes : context.personalityInitCodes;
+        const missingGeneral = !allowedCodes || allowedCodes[characterId]?.includes(row?.code);
+        if (!missingGeneral && (row?.source === 'story' || row?.scope !== 'conditional')) {
+            context.report('ineligible-personality-anchor');
+            continue;
+        }
         if (row?.source === 'story') {
+            if (context.cardOnlyInitialization) {
+                context.report('invalid-personality-anchor');
+                continue;
+            }
             const matches = context.allowStoryInitialization === true && Array.isArray(context.storyMaterials)
                 ? context.storyMaterials.filter(item => item.characterId === characterId && item.messageIndex === row.messageIndex) : [];
-            const [material] = matches;
-            if (matches.length !== 1 || !nonempty(material?.messageRef) || !nonempty(row.quote)
-                || !material.text?.includes(row.quote) || typeof row.code !== 'string' || !Object.hasOwn(PERSONALITY_LABELS, row.code)
+            let [material] = matches;
+            if (!matches.length && context.allowStoryInitialization === true && context.bootstrapByRef) {
+                const eligible = [...context.bootstrapByRef.values()].filter(item => item?.messageIndex === row.messageIndex
+                    && !item.isUser && item.speakerId === characterId);
+                if (eligible.length === 1) material = eligible[0];
+            }
+            if (matches.length > 1 || !nonempty(material?.messageRef) || !nonempty(row.quote)
+                || !material.text?.includes(row.quote) || material.text.indexOf(row.quote) !== material.text.lastIndexOf(row.quote)
+                || !withinEvidenceExcerpt(material, row.quote) || typeof row.code !== 'string' || !Object.hasOwn(PERSONALITY_LABELS, row.code)
                 || !Number.isInteger(row.level) || Math.abs(row.level) > 5 || !stabilities.has(row.stability)
                 || (row.scope !== undefined && row.scope !== 'shared')) { context.report('invalid-personality-anchor'); continue; }
+            const materialContext = { ...context, current: indexCurrentMessages([material]) };
+            if (hasForeignTraitSubject(material.text,row.quote,peerNames)) {
+                context.report('unverified-personality-story-actor');
+                continue;
+            }
+            const at = material.text.indexOf(row.quote);
+            if (context.canUsePrivateEvidence && !context.canUsePrivateEvidence(characterId,material,at,at + row.quote.length)) {
+                context.report('private-evidence-other-observer');
+                continue;
+            }
+            const otherIds = [...context.roles, ...context.knownTargets].map(item => item.characterId).concat(context.currentUserId);
+            const mentions = id => ownerNames(id, materialContext).some(name => row.quote.includes(name));
+            if ((!mentions(characterId) && otherIds.some(id => id && id !== characterId && mentions(id)))
+                || !createDesireActorCheck(materialContext)(characterId, { messageRef: material.messageRef, quote: row.quote })) {
+                context.report('unverified-personality-story-actor');
+                continue;
+            }
             anchors.push({ code: row.code, level: row.level, stability: row.stability, scope: 'shared', baselineSource: 'story',
-                messageRef: material.messageRef, quote: row.quote,
+                messageRef: material.messageRef, messageIndex: material.messageIndex, quote: row.quote,
                 evidenceId: sha256(JSON.stringify(['story', characterId, material.messageRef, row.quote])) });
             continue;
         }
@@ -63,8 +145,17 @@ export function readPersonalityAnchors(records, characterId, context) {
             continue;
         }
         const condition = readCondition(row, context, material);
+        if (!owned.has(material)) owned.set(material,roleProfileMaterials([material],role,people));
+        if (!owned.get(material).some(passage => passage.includes(row.quote)) || hasForeignTraitSubject(material,row.quote,peerNames)) {
+            context.report('foreign-personality-material');
+            continue;
+        }
         if (!condition) {
             context.report('invalid-personality-condition');
+            continue;
+        }
+        if (!missingGeneral && !condition.contextId && !condition.targetId) {
+            context.report('ineligible-personality-anchor');
             continue;
         }
         const { code, level, stability, materialIndex, quote } = row;
@@ -90,20 +181,40 @@ function quotedSentence(text, quote) {
     return (prefix + quote + suffix).trim();
 }
 
-/** Only card baselines survive an omission on a successful same-turn replacement. */
-export function retainPersonalityCardAnchors(previous, current, previousFrame, frame, selected) {
+/** Restore omitted baseline evidence only when its source is still permitted and unchanged. */
+export function retainPersonalityAnchors(previous, current, previousFrame, frame, selected) {
     const rows = current.map(row => ({ ...row, anchors: [...(row.anchors ?? [])] }));
-    const renewed = new Set(rows.flatMap(row => row.anchors.filter(a => a.baselineSource === 'card')
+    const cardKeys = new Set(rows.flatMap(row => row.anchors.filter(a => a.baselineSource === 'card')
         .map(a => anchorKey(row.characterId, a))));
+    const renewed = new Set(rows.flatMap(row => row.anchors.map(a => anchorKey(row.characterId, a))));
     const context = { ...frame, current: indexCurrentMessages(frame.current ?? []), knownTargets: frame.knownTargets ?? [],
-        report: () => null };
+        bootstrapByRef: indexCurrentMessages(bootstrapMessages(frame)), report: () => null };
+    const historicalSources = input => [
+        ...(input.storyMaterials ?? []), ...bootstrapMessages(input).filter(row => !row.isUser),
+    ];
+    const oldStory = historicalSources(previousFrame);
+    const freshStory = historicalSources(frame);
     for (const { characterId, anchors = [] } of previous) {
         if (!selected.get(characterId)?.includes('personality')) continue;
         const materials = frame.roles.find(role => role.characterId === characterId)?.materials ?? [];
         const oldMaterials = previousFrame.roles.find(role => role.characterId === characterId)?.materials ?? [];
         for (const anchor of anchors) {
             const key = anchorKey(characterId, anchor);
-            if (anchor.baselineSource !== 'card' || renewed.has(key) || !nonempty(anchor.quote)) continue;
+            if (!nonempty(anchor.quote) || cardKeys.has(key)) continue;
+            if (anchor.baselineSource === 'story') {
+                if (renewed.has(key)) continue;
+                const sameSource = item => item.messageRef === anchor.messageRef && (item.characterId ?? item.speakerId) === characterId;
+                const old = oldStory.find(sameSource), next = freshStory.find(sameSource);
+                if (!old || !next || old.text !== next.text) continue;
+                const [verified] = readPersonalityAnchors([{ ...anchor, source: 'story', messageIndex: next.messageIndex }], characterId, context);
+                if (!verified || verified.evidenceId !== anchor.evidenceId) continue;
+                let row = rows.find(item => item.characterId === characterId);
+                if (!row) { row = { characterId, anchors: [] }; rows.push(row); }
+                row.anchors.push(verified);
+                renewed.add(key);
+                continue;
+            }
+            if (anchor.baselineSource !== 'card') continue;
             const original = oldMaterials[anchor.materialIndex];
             const oldSentence = quotedSentence(original, anchor.quote);
             // Older archives only have the digest of the original material and index.
@@ -124,6 +235,7 @@ export function retainPersonalityCardAnchors(previous, current, previousFrame, f
             let row = rows.find(item => item.characterId === characterId);
             if (!row) { row = { characterId, anchors: [] }; rows.push(row); }
             row.anchors.push(verified);
+            cardKeys.add(key);
             renewed.add(key);
         }
     }

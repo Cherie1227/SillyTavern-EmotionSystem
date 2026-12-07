@@ -11,7 +11,7 @@ function observationsFor(section, characterId) {
  * Apply the accepted emotion and realtime observations to a supplied pre-state.
  * Any second run from the same pre-state yields the same result.
  */
-export function reduceEmotionAndRealtime(previous = {}, { participants, sections, timing, currentUserId, separatedActors = [] }) {
+export function reduceEmotionAndRealtime(previous = {}, { participants, sections, timing, currentUserId, separatedActors = [], restored = new Map() }) {
     const clock = resolveStoryClock(previous.clock?.end ?? null, timing.absoluteText, {
         elapsedText: timing.elapsedText,
     });
@@ -30,7 +30,8 @@ export function reduceEmotionAndRealtime(previous = {}, { participants, sections
                 rootId: item.rootId, [item.operation]: [item],
             }));
             const result = reduceEmotionTurn(existing?.emotion, {
-                characterId, observations, storyMinute, deltaMinutes, queuedFeedback, personality: existing?.personality,
+                characterId, observations, storyMinute, deltaMinutes: restored.get(characterId)?.has('emotion') ? 0 : deltaMinutes,
+                queuedFeedback, personality: existing?.personality,
                 ...emotionBaselines(existing, currentUserId, separatedActors.includes(characterId)),
                 consumedKeys: existing?.emotionEvidenceKeys,
             });
@@ -44,7 +45,8 @@ export function reduceEmotionAndRealtime(previous = {}, { participants, sections
                 .filter(row => row.pad || row.motion != null || row.stressDelta || row.fatigueDelta) : [];
             if (observations.length > 1) diagnostics.push({ characterId, code: 'duplicate-realtime-observation' });
             const [observation] = observations.length === 1 ? observations : [];
-            next.realtime = reduceRealtimeTurn(existing?.realtime, { observation, deltaMinutes });
+            next.realtime = reduceRealtimeTurn(existing?.realtime, { observation,
+                deltaMinutes: restored.get(characterId)?.has('state') ? 0 : deltaMinutes });
         }
         if (next.emotion || next.realtime) characters.set(characterId, next);
     }

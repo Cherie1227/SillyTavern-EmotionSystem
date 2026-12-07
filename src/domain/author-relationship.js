@@ -3,11 +3,11 @@ import { p } from './params/index.js';
 import { clamp } from './primitives/index.js';
 import { RELATIONSHIP_FIELDS } from './relationship/values.js';
 import { passageEvidenceId, sha256 } from './history/digest.js';
+import { parseAuthorNumber } from './author-number.js';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const finite = Number.isFinite;
 const band = value => Number.isInteger(value) && value >= 0 && value <= 4;
-const numericReading = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*[%％])?$/u;
 
 /** Resolve a registered key once per source message, using the currently retained variant only. */
 export function mergeAuthorReadings(current, modelReadings, relationshipStatuses, diagnostics) {
@@ -19,8 +19,9 @@ export function mergeAuthorReadings(current, modelReadings, relationshipStatuses
         const identity = reply.turnId ?? reply.variant?.turnId ?? sha256(reply.text);
         for (const reading of row.author.readings ?? []) {
             if (reading.messageRef !== reply.messageRef || !text(reading.sourceId) || !text(reading.quote)) continue;
-            const start = reply.text.indexOf(reading.quote);
-            if (start < 0 || reply.text.indexOf(reading.quote, start + 1) >= 0) continue;
+            const start = reading.passageStart ?? reply.text.indexOf(reading.quote);
+            if (!Number.isSafeInteger(start) || start < 0 || reply.text.slice(start,start + reading.quote.length) !== reading.quote
+                || (reading.passageStart === undefined && reply.text.indexOf(reading.quote,start + 1) >= 0)) continue;
             const end = start + reading.quote.length;
             const verified = reading.passageStart === undefined && reading.passageEnd === undefined
                 ? reading.evidenceId === sha256(JSON.stringify([reply.messageRef, identity, reading.quote]))
@@ -34,9 +35,10 @@ export function mergeAuthorReadings(current, modelReadings, relationshipStatuses
     for (const reading of [...local, ...(modelReadings ?? [])]) {
         if (!text(reading.characterId) || !text(reading.key) || !text(reading.evidenceId)) continue;
         const address = JSON.stringify([reading.characterId, reading.key, reading.messageRef]);
-        const number = text(reading.rawText) && numericReading.exec(reading.rawText);
-        const value = number && finite(Number(number[1])) ? Number(number[1]) : reading.stageName;
-        if (value === undefined) continue;
+        const number = parseAuthorNumber(reading.rawText);
+        // Percent/plain numbers were interchangeable for earlier template slots. A fraction also names its scale.
+        if (!number && !text(reading.stageName)) continue;
+        const value = number ? JSON.stringify(['number', number.value, number.denominator]) : JSON.stringify(['stage', reading.stageName]);
         if (!groups.has(address)) groups.set(address, new Map());
         const values = groups.get(address);
         if (!values.has(value)) values.set(value, reading);
@@ -119,19 +121,27 @@ export function validateAuthorEntries(entries) {
 }
 
 function settle(entry, prior, reading, message, turnId, turnStartValue, diagnostics) {
-    if (prior?.lastEvidenceId === reading.evidenceId || (prior && finite(entry.frozenAt) && prior.value === entry.frozenAt)) return null;
+    if (prior?.lastEvidenceId === reading.evidenceId || (prior && !prior.scaleMismatch && finite(entry.frozenAt) && prior.value === entry.frozenAt)) return null;
     let value = prior?.value;
     let ledgerViolation = prior?.ledgerViolation ?? 0;
     let ledgerOverride = prior?.ledgerOverride ?? 0;
     let matches;
+    let amount;
+    const origin = { lastEvidenceId: reading.evidenceId, lastQuote: reading.quote, messageRef: reading.messageRef, updatedAtTurn: turnId };
     if (text(reading.stageName)) {
         matches = entry.stages.filter(s => s.name === reading.stageName);
         if (matches.length !== 1) return null;
     } else {
         // The parser verifies the whole number token against the attributed source quote before this reducer.
-        const amount = text(reading.rawText) && numericReading.exec(reading.rawText);
-        if (!amount || !finite(Number(amount[1]))) return null;
-        value = Number(amount[1]);
+        amount = parseAuthorNumber(reading.rawText);
+        if (!amount) return null;
+        value = amount.value;
+        if (amount.denominator !== undefined && entry.range && amount.denominator !== entry.range[1]) {
+            diagnostics.push({ code: 'author-reading-scale-mismatch', key: entry.key });
+            return { current: { key: entry.key, field: entry.field, basis: entry.basis, ledgerViolation, ledgerOverride,
+                value, rawText: reading.rawText, denominator: amount.denominator, scaleMismatch: true, band: null, stageName: null,
+                ...origin }, afterBand: null };
+        }
         // Direct override authorizations come from the validated command source, never from the model response.
         if (message.isUser && reading.directOverride === true) ledgerOverride++;
         else if (entry.stepRule && finite(turnStartValue)) {
@@ -156,10 +166,13 @@ function settle(entry, prior, reading, message, turnId, turnStartValue, diagnost
     const current = {
         key: entry.key, field: entry.field, basis: entry.basis, ledgerViolation, ledgerOverride,
         ...(finite(value) && { value }), stageName: stage?.name ?? prior?.stageName ?? null,
+        ...(amount && { rawText: reading.rawText }), ...(amount?.denominator !== undefined && { denominator: amount.denominator }),
+        ...(amount && amount.denominator === undefined && (amount.unit ?? reading.unit) === '%' && { unit: '%' }),
+        ...(text(reading.stageName) && { rawStageName: reading.stageName }),
         ...(text(stage?.behavior) && { behavior: stage.behavior }),
         band: stage ? afterBand : prior?.band ?? null,
         ...(!stage && entry.stages.length > 0 && { stageAmbiguous: true }),
-        lastEvidenceId: reading.evidenceId, lastQuote: reading.quote, updatedAtTurn: turnId,
+        ...origin,
     };
     return { current, afterBand };
 }
@@ -167,6 +180,7 @@ function settle(entry, prior, reading, message, turnId, turnStartValue, diagnost
 /** §9.3.1 / §10.7.5. Input readings have already passed owner, key, value and quotation validation. */
 export function reduceAuthorRelationshipTurn(previous, {
     characterId, currentUserId, turnId, storyMinute, ledgerEntries = [], ledgerReadings = [], current = [],
+    authorBaseline = [], bootstrapCoverage,
 }) {
     const diagnostics = [];
     const changes = [];
@@ -176,13 +190,33 @@ export function reduceAuthorRelationshipTurn(previous, {
         return { state: previous, mappedFields: [], fields, changes, diagnostics: [{ code: 'author-mapping-identity-mismatch' }] };
     }
     const mappings = definitions(ledgerEntries, characterId, currentUserId, diagnostics);
+    const incompatible = new Set();
     const state = { characterId, targetId: currentUserId, entries: [] };
     const applied = previous?.turnId === turnId;
+    const historyFloors = new Set(bootstrapCoverage?.floors ?? []);
     for (const entry of mappings.values()) {
         let row = previous?.entries.find(item => item.key === entry.key && item.basis === entry.basis);
-        let turnStartValue = row?.value;
         // Preserve the actual order of source messages even if the model returns readings in reverse order.
         const readings = applied ? [] : ledgerReadings.filter(r => r?.characterId === characterId && r.key === entry.key);
+        if (!row && !applied && !readings.length) {
+            const earlier = authorBaseline.filter(r => r?.characterId === characterId && r.targetId === currentUserId
+                && r.key === entry.key && r.origin === 'history' && text(r.sourceId) && text(r.quote) && text(r.messageRef)
+                && Number.isSafeInteger(r.messageIndex) && historyFloors.has(r.messageIndex) && r.messageIndex < bootstrapCoverage.cutoff
+                && current.every(msg => msg.messageRef !== r.messageRef) && /^[a-f0-9]{64}$/u.test(r.messageDigest)
+                && r.quote.startsWith(r.key)
+                && (text(r.stageName) ? r.quote.slice(r.key.length).includes(r.stageName)
+                    : text(r.rawText) && r.quote.slice(r.key.length).replace(/^\s*[:：]?\s*/u,'') === r.rawText)
+                && Number.isSafeInteger(r.passageStart) && r.passageStart >= 0 && r.passageEnd === r.passageStart + r.quote.length
+                && passageEvidenceId({ messageRef: r.messageRef, turnId: r.messageDigest }, characterId,
+                    r.passageStart, r.passageEnd) === r.evidenceId);
+            if (earlier.length === 1) {
+                const [reading] = earlier;
+                const seed = settle(entry, null, reading, { isUser: false }, turnId, undefined, diagnostics);
+                if (seed) row = { ...seed.current, origin: 'history', messageIndex: reading.messageIndex,
+                    messageRef: reading.messageRef, sourceId: reading.sourceId };
+            }
+        }
+        let turnStartValue = row?.scaleMismatch ? undefined : row?.value;
         const seen = new Set();
         for (const msg of current) {
             for (const reading of readings.filter(r => r.messageRef === msg.messageRef)) {
@@ -201,12 +235,18 @@ export function reduceAuthorRelationshipTurn(previous, {
                     });
                 }
                 row = result.current;
-                if (!finite(turnStartValue) || (msg.isUser && reading.directOverride === true)) turnStartValue = row.value;
+                if (row.scaleMismatch) turnStartValue = undefined;
+                else if (!finite(turnStartValue) || (msg.isUser && reading.directOverride === true)) turnStartValue = row.value;
             }
         }
         if (!row) continue;
         state.entries.push(row);
         if (!entry.field) continue;
+        if (row.scaleMismatch || (row.denominator !== undefined && !entry.range)) {
+            incompatible.add(entry.field);
+            if (!entry.range) diagnostics.push({ code: 'missing-author-projection-range', key: entry.key });
+            continue;
+        }
         if (!entry.range || entry.range[1] === entry.range[0]) diagnostics.push({ code: 'missing-author-projection-range', key: entry.key });
         else if (finite(row.value)) {
             const [lo, hi] = entry.range;
@@ -216,5 +256,5 @@ export function reduceAuthorRelationshipTurn(previous, {
         }
     }
     state.turnId = turnId;
-    return { state, fields, mappedFields: [...mappings.values()].map(entry => entry.field).filter(Boolean), changes, diagnostics };
+    return { state, fields, mappedFields: [...mappings.values()].map(entry => entry.field).filter(field => field && !incompatible.has(field)), changes, diagnostics };
 }

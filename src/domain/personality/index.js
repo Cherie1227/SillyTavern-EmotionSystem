@@ -18,6 +18,14 @@ export function isDescriptiveFacet(code) {
     return descriptive.has(code);
 }
 
+/** Card evidence may refine a story anchor. An unchanged story cannot replace it on each later turn. */
+export function missingPersonalityAnchorCodes(previous, source = 'card') {
+    return activeCodes.filter(code => {
+        const facet = previous?.facets?.[code];
+        return facet?.baselineSource !== 'card' && (source !== 'story' || facet?.baselineSource !== 'story');
+    });
+}
+
 export function personalityParameters(code, stability, direction) {
     if (!Object.hasOwn(volatility, code) || !tiers.has(stability) || ![-1, 1].includes(direction)) return null;
     const k = code === '13' ? volatility[code][direction > 0 ? 'pos' : 'neg'] : volatility[code];
@@ -105,6 +113,7 @@ function applyAnchor(facet, anchor) {
         ...facet, level, baseline, current, stability, scope: anchor.scope ?? 'shared',
         baselineSource: anchor.level === null ? 'unknown' : anchor.baselineSource,
         anchorEvidence: { evidenceId: anchor.evidenceId, quote: anchor.quote,
+            ...(isText(anchor.messageRef) && { messageRef: anchor.messageRef }),
             ...(Number.isSafeInteger(anchor.materialIndex) ? { materialIndex: anchor.materialIndex } : {}) },
     };
 }
@@ -174,7 +183,10 @@ export function reducePersonalityTurn(previous, {
             || (anchor.characterId !== undefined && anchor.characterId !== characterId)
             || (isText(anchor.targetId) && isText(anchor.contextId))) continue;
         const key = JSON.stringify([anchor.code, anchor.targetId, anchor.contextId]);
-        profiles.set(key, { ...anchor, baseline: 50 + p('P-PER-14') * anchor.level });
+        const saved = profiles.get(key);
+        if (saved && (saved.evidenceId === anchor.evidenceId
+            || (saved.sentenceDigest && saved.sentenceDigest === anchor.sentenceDigest))) continue;
+        profiles.set(key, { ...anchor, baseline: scoreAtLevel(anchor.code, anchor.level) });
     }
     const consumed = new Set(consumedKeys);
     const hasTurn = isText(turnId) && isText(characterId);

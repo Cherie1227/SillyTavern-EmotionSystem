@@ -32,6 +32,38 @@ function setup(runtimeOptions = {}, archiveOptions = {}) {
         setResponse(value) { response = value; } };
 }
 
+test('从原始接入楼扩大范围，保留当时动作，按冻结的后续楼逐个重放且不再调用模型', async () => {
+    const { runtime, ctx, archive, calls, setPayload } = setup();
+    const actor = roster[0], selectedIds = new Set([actor]);
+    ctx.chat.unshift({ name:'许秋',original_avatar:actor,mes:'许秋昨晚赶工，心里一直惦记着未交付的任务。' });
+    await runtime.initialize('fromNow',[actor]);
+    const base = await archive.open({ currentUserId:player });
+    const mark = { quote:body,messageRef:base.turnId };
+    const load = (amount, evidence) => ({ characterId:actor, stressDelta:{ amount, cause:'核对备料清单', ...evidence } });
+    setPayload({state:{characters:[load(5,mark)]}});
+    assert.equal((await runtime.run({trigger:'manual', selectedIds})).status,'accepted');
+    ctx.chat.push({name:'许秋',original_avatar:actor,mes:'许秋又回到工位，按照备料清单逐张核对尚未处理完的订单。'});
+    const second = await archive.open({ currentUserId:player });
+    setPayload({state:{characters:[load(3,{quote:ctx.chat.at(-1).mes,messageRef:second.turnId})]}});
+    assert.equal((await runtime.run({trigger:'manual',selectedIds})).status,'accepted');
+    const head = await archive.open({currentUserId:player});
+    assert.equal(head.state.characters[actor].realtime.load.stress,8);
+    const history = {messageRef:head.resolveMessageId(ctx.chat[0],0),quote:ctx.chat[0].mes};
+    setPayload({state:{characters:[load(20,mark)]},opening:{characters:[{characterId:actor,
+        state:[{field:'stress',value:40,basis:history,still:history}]}]}});
+    const beforeCalls = calls.length;
+    const result = await runtime.run({trigger:'manual',selectedIds,bootstrapOverride:{mode:'full',rebuild:true}});
+    assert.equal(result.status,'rebuilt');
+    assert.equal(result.replayedFloors,1);
+    assert.equal(calls.length,beforeCalls+1);
+    const rebuilt = await archive.open({currentUserId:player});
+    assert.equal(rebuilt.state.characters[actor].realtime.load.stress,48);
+    assert.deepEqual(rebuilt.storedInput.sections,head.storedInput.sections);
+    const restored = await runtime.refresh();
+    assert.deepEqual(restored.state,rebuilt.state);
+    assert.equal(calls.length,beforeCalls+1);
+});
+
 test('手动重判中一名角色的错分区不能覆盖已有读数，同区其他角色照常更新（R-X-20）', async () => {
     const { runtime, archive, setPayload } = setup();
     await runtime.initialize('fromNow', roster);
@@ -328,6 +360,55 @@ test('同楼重判逐维保留仍有卡片依据的人格，替换新判定并�
     assert.equal(edited.facets['17'].current, 66);
 });
 
+test('同楼重判与存档重开保留独立领域的人格分，卡片改变后旧范围失效', async () => {
+    const { runtime, archive, roles, setPayload } = setup();
+    const characterId = roster[0];
+    const contextId = '演出之外的事务';
+    const quote = '对演出之外的事务缺乏耐心';
+    roles[0].materials = ['平时为人耐心。', quote];
+    await runtime.initialize('fromNow', [characterId]);
+    const score = { code:'16', materialIndex:0, quote:roles[0].materials[0], stability:'general', level:2 };
+    const scoped = { ...score, scope:'conditional', level:-3, quote, materialIndex:1, contextId };
+    const judge = async anchors => {
+        setPayload({ personality:{ characters:[{ characterId, anchors }] } });
+        await runtime.run({ trigger:'manual', selectedIds:new Set([characterId]) });
+        return (await archive.open({ currentUserId:player })).state.characters[characterId].personality;
+    };
+    const initial = await judge([score, scoped, scoped]);
+    assert.equal(initial.facets['16'].current,66);
+    assert.deepEqual(initial.relationshipProfiles.map(row => [row.contextId,row.baseline,row.quote]),[[contextId,26,quote]]);
+    assert.deepEqual(await judge([]),initial);
+    roles[0].materials = [roles[0].materials[0], '对演出事务充满热情。'];
+    const edited = await judge([]);
+    assert.equal(edited.facets['16'].current,66);
+    assert.equal(edited.relationshipProfiles,undefined);
+});
+
+test('已有通用人格可补另一条条件原文，后续楼的重复提名不重写同条条件读数', async () => {
+    const { runtime, archive, ctx, roles, setPayload } = setup();
+    const characterId = roster[0];
+    const contextId = '排演之外的工作', quote = '对排演之外的工作缺乏耐心';
+    roles[0].materials = ['平日里待人很有耐心。', quote];
+    await runtime.initialize('fromNow', [characterId]);
+    const generic = { code:'16', materialIndex:0, quote:roles[0].materials[0], level:2, stability:'general' };
+    const local = { ...generic, materialIndex:1, quote, contextId, scope:'conditional', level:-3 };
+    const check = async anchors => {
+        setPayload({ personality:{ characters:[{ characterId, anchors }] } });
+        await runtime.run();
+        return (await archive.open({currentUserId:player})).state.characters[characterId].personality;
+    };
+    const initial = await check([generic]);
+    assert.equal(initial.facets['16'].current,66);
+    const append = text => ctx.chat.push({ name:'许秋', original_avatar:characterId, mes:text });
+    append('他翻开了排练记录。');
+    const after = await check([{...generic,level:0},local]);
+    assert.equal(after.facets['16'].current,66);
+    assert.equal(after.relationshipProfiles[0].baseline,26);
+    append('他把排练记录收起来。');
+    const repeated = await check([{...local,level:-4}]);
+    assert.deepEqual(repeated.relationshipProfiles,after.relationshipProfiles);
+});
+
 test('automatic total failure commits zero observations; failed manual replacement preserves the prior accepted turn（R-X-20）', async () => {
     const { runtime, archive, calls, setResponse } = setup();
     await runtime.initialize('fromNow', roster);
@@ -388,6 +469,29 @@ test('latest-floor manual replacement preserves a different character and create
     assert.deepEqual(reviewed.storedInput.sections.state.characters.map(({ characterId, pad }) => [characterId, pad.p]).sort(),
         [['chen.png', 30], ['xu.png', -10]]);
     assert.equal(ctx.chatMetadata.emotion_system_v2.archive.records.length, 1);
+});
+
+test('正常发布和存档重开沿用该楼的同名人物称呼，其他楼的别名不改写当时的归属', async () => {
+    const {runtime,ctx,archive,roles,injections,setPayload,calls} = setup();
+    roles[0].characterName = roles[1].characterName = '双星';
+    roles[0].aliases = ['许秋'];
+    roles[1].aliases = ['陈澄'];
+    const good = '许秋听到好消息，开心地笑出声。', bad = '陈澄收到了朋友的噩耗，感到十分难过。';
+    ctx.chat[1].mes = good + bad;
+    const view = await runtime.initialize('fromNow',roster);
+    const messageRef = view.resolveMessageId(ctx.chat[1],1);
+    setPayload({state:{characters:[{characterId:roster[0],pad:{p:{value:40,messageRef,quote:good}}},
+        {characterId:roster[1],pad:{p:{value:-40,messageRef,quote:bad}}}]}});
+    assert.equal((await runtime.run()).status,'accepted');
+    const frozen = (await archive.open({currentUserId:player})).storedInput.injectionRoles;
+    assert.deepEqual(frozen.map(role => role.aliases),[['许秋'],['陈澄']]);
+    const sent = injections.at(-1);
+    assert.match(sent,/<character name="双星（许秋）" role="char"><mood p="偏高"/u);
+    assert.match(sent,/<character name="双星（陈澄）" role="char"><mood p="偏低"/u);
+    roles[0].aliases = ['后来改名'];
+    await runtime.refresh();
+    assert.equal(injections.at(-1),sent);
+    assert.equal(calls.length,1);
 });
 
 test('saved per-chat roster and separate module overrides control the model call; empty roster advances only the turn（R-ROLE-03）', async () => {

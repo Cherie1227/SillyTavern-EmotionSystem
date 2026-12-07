@@ -1,5 +1,6 @@
 import { bandOf, padIsInjectable, UNIPOLAR_FIELDS } from '../bands/index.js';
 import { desirePresentation, responded } from '../desire/values.js';
+import { hasDeferredDecisionInLabel } from '../desire/goal.js';
 import { p } from '../params/index.js';
 import { isDescriptiveFacet } from '../personality/index.js';
 import { PERSONALITY_LABELS } from '../personality-labels.js';
@@ -47,8 +48,11 @@ function desireNodes(c, cfg, names, evidenceById, refs) {
     const projected = new Map((c.desireProjections ?? c.desire?.projections ?? []).map(row => [row.id, row]));
     const nodes = [];
     for (const record of c.desire?.desires ?? []) {
+        // Old archives may contain a downstream decision in the display name.
+        // Keep the archived evidence and scores; only a verified goal can be offered for action.
+        if (!record.goalCriterion && hasDeferredDecisionInLabel(record.type)) continue;
         const proj = desirePresentation(record, projected.get(record.id));
-        if (!proj || record.lifecycle !== 'active' || !printable(record.type, p('P-INJ-07'))) continue;
+        if (!proj || record.lifecycle !== 'active' || !printable(record.type, record.goalCriterion ? Infinity : p('P-INJ-07'))) continue;
         const window = responded(record.motivation?.response) && proj.window === 'forced' ? 'waiting' : proj.window;
         if (!Object.hasOwn(windows, window)) continue;
         const forced = window === 'forced';

@@ -2,11 +2,15 @@ import { readRelationshipInitialization, relationshipMaterialsOf } from '../judg
 import { readRelationshipBaseline, reconcileRelationshipBaselines } from '../judge/relationship-baselines.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
 import { normalizeLedger } from '../judge/response.js';
-import { indexCurrentMessages } from '../judge/response-evidence.js';
+import { bootstrapMessages, indexCurrentMessages } from '../judge/response-evidence.js';
 
 function recheck(fact, read, characterId, targetId, prior, context) {
     if (!fact) return null;
-    const verify = candidate => read(candidate, characterId, targetId, { ...context, characterId });
+    const verify = candidate => {
+        const verified = read(candidate, characterId, targetId, { ...context, characterId });
+        return verified && (fact.supportingEvidence ?? []).every(item =>
+            verified.supportingEvidence?.some(row => row.evidenceId === item.evidenceId)) ? verified : null;
+    };
     if (fact.source === 'card') {
         const materials = relationshipMaterialsOf(context.roles.find(role => role.characterId === characterId));
         for (const [materialIndex, material] of materials.entries()) {
@@ -16,8 +20,14 @@ function recheck(fact, read, characterId, targetId, prior, context) {
         }
         return null;
     }
-    const current = context.current.get(fact.messageRef);
-    const unchanged = current && prior.frame.current?.some(message => message.messageRef === fact.messageRef
+    if (fact.source === 'userBackground') {
+        const verified = verify(fact);
+        return verified?.evidenceId === fact.evidenceId ? verified : null;
+    }
+    const history = fact.source === 'history';
+    const current = (history ? context.bootstrapByRef : context.current).get(fact.messageRef);
+    const priorRows = history ? bootstrapMessages(prior.frame) : prior.frame.current;
+    const unchanged = current && priorRows?.some(message => message.messageRef === fact.messageRef
         && message.text === current.text && message.speakerId === current.speakerId && message.speaker === current.speaker
         && message.isUser === current.isUser);
     const verified = unchanged ? verify(fact) : null;
@@ -73,6 +83,7 @@ export function restoreRelationshipFacts(prior, fresh, sections, selected) {
     if (!frame.currentUserId || prior.frame.currentUserId !== frame.currentUserId) return;
     const roles = frame.roles;
     const context = { ...frame, current: indexCurrentMessages(frame.current ?? []), knownTargets: frame.knownTargets ?? [],
+        bootstrapByRef: indexCurrentMessages(bootstrapMessages(frame)),
         authorized: new Set(roles.map(role => role.characterId)), ledgerEntries: frame.ledgerEntries ?? [], report: () => null };
     if (sections.relationship) {
         const rows = [...sections.relationship.characters];

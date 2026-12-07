@@ -6,6 +6,7 @@ import { applyDesireFeedback, describeDesireEmotionFeedback } from './feedback.j
 import { compareDesireEvidencePosition, locateCurrentDesireEvidence, observedDesireFeedback } from './observed-feedback.js';
 import { createDesire, desireId, pairedEmotionEvents, restoreDesire } from './records.js';
 import { rankWeightFor } from './ranking.js';
+import { authorGoalResult, repeatsFulfilledGoal } from './fulfillment.js';
 import { ageDesire, computeImpulse, decideWindow, updateDrive, updateUrgency, urgencyFloor } from './values.js';
 
 function supportRoots(desire, roots) {
@@ -27,7 +28,7 @@ function groupObservations(characterId, rows, records) {
         const id = row.id ?? desireId(characterId, row);
         if (!id) continue;
         if (!records.has(id)) {
-            if (row.id !== undefined) continue;
+            if (row.id !== undefined || [...records.values()].some(record => repeatsFulfilledGoal(record, row))) continue;
             const created = createDesire(characterId, row);
             if (!created) continue;
             records.set(id, created);
@@ -42,7 +43,7 @@ function groupObservations(characterId, rows, records) {
 function addInferences(records, frame) {
     for (const candidate of frame.inferredCandidates) {
         const id = desireId(frame.characterId, candidate);
-        if (!id || records.has(id)) continue;
+        if (!id || records.has(id) || [...records.values()].some(record => repeatsFulfilledGoal(record, candidate))) continue;
         const supporting = currentSupport(candidate, frame.characterId, frame.emotionEvents);
         if (!supporting.some(event => event.rootId === candidate.rootId)) continue;
         const inferredFrom = supportRoots(candidate, frame.emotionRoots)
@@ -90,7 +91,7 @@ function completionKey(characterId, current) {
 }
 
 function updateOneDesire(desire, observations, frame, roots, consumed, isExisting) {
-    if (desire.lifecycle === 'abandoned') return { desire, impulse: 0, feedback: [] };
+    if (desire.lifecycle === 'abandoned' || desire.lifecycle === 'fulfilled') return { desire, impulse: 0, feedback: [] };
     const abandon = observations.find(row => row.id === desire.id && frame.locateEvidence(row.abandon))?.abandon;
     if (isExisting && abandon) {
         return {
@@ -102,6 +103,10 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
         includeQueued: isExisting && desire.lifecycle === 'active',
     });
     const events = observedDesireFeedback(desire, observations, frame);
+    const lastOutcome = events.filter(event => event.kind === 'outcome').at(-1)?.outcome;
+    const narrative = lastOutcome?.status === 'success' && observations.map(row => row.outcome).find(outcome =>
+        outcome?.evidenceId === lastOutcome.evidenceId && outcome.scope === 'goal' && desire.goalCriterion?.quote === outcome.criterionQuote);
+    const fulfilled = narrative ? { ...narrative, source:'current' } : authorGoalResult(desire, frame);
     const { goals, causeKeys } = newInputs(desire, observations, paired, events, consumed, frame.locateEvidence);
     const mentions = observations.flatMap(row => [row, row.readinessEvidence, row.responseEvidence, row.silenceEvidence])
         .filter(evidence => frame.locateEvidence(evidence))
@@ -120,7 +125,7 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
         const sourced = new Set([...next.inferredFrom, ...newlySupported]);
         next.inferredFrom = supportRoots(next, frame.emotionRoots).filter(rootId => sourced.has(rootId));
     }
-    if (relatedEvidence && next.lifecycle === 'dormant') next.lifecycle = 'active';
+    if ((relatedEvidence || fulfilled) && next.lifecycle === 'dormant') next.lifecycle = 'active';
     if (next.lifecycle !== 'active') return { desire: next, impulse: 0, feedback: [] };
 
     if (frame.observationComplete || relatedEvidence) {
@@ -146,23 +151,38 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
     const result = applyDesireFeedback(next, events, { consumedKeys: consumed });
     for (const key of result.consumedKeys) consumed.add(key);
     const settled = result.desire;
-    if (settled.silentTurns >= p('P-ACT-21') && settled.urgency <= urgencyFloor() + EPS) settled.lifecycle = 'dormant';
+    if (fulfilled) {
+        settled.lifecycle = 'fulfilled';
+        settled.drive = 0;
+        settled.urgency = 0;
+        settled.fulfillmentEvidence = fulfilled;
+    } else if (desire.goalCriterion && result.appliedEvents.some(event => event.kind === 'outcome')) {
+        if (settled.motivation.lastOutcomeStatus === 'success') settled.motivation.lastOutcomeScope = 'step';
+        else delete settled.motivation.lastOutcomeScope;
+    }
+    if (settled.lifecycle === 'active' && settled.silentTurns >= p('P-ACT-21') && settled.urgency <= urgencyFloor() + EPS) settled.lifecycle = 'dormant';
     const feedback = describeDesireEmotionFeedback(settled, result.appliedEvents, frame);
     return { desire: settled, impulse, feedback };
 }
 
 /** Settle an accepted D5 frame against a supplied pre-state and emit next-turn effects. */
 export function reduceDesireTurn(previous, {
-    characterId, currentUserId, current = [], desires = [], inferredCandidates = [],
+    characterId, currentUserId, currentUserName, roleMaterials, authorStatus, current = [], desires = [], inferredCandidates = [], goalCorrections = [],
     deltaMinutes, previousMinute, storyMinute, observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
 }) {
     const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, restoreDesire(desire)]));
     const records = new Map(existing);
+    for (const correction of goalCorrections) {
+        const prior = records.get(correction.id);
+        if (prior && !prior.goalCriterion && prior.type === correction.previousName && prior.anchorQuote === correction.anchorQuote) {
+            records.set(correction.id, { ...prior, type: correction.type, goalCriterion: correction.goalCriterion });
+        }
+    }
     const consumed = new Set(consumedKeys);
     const observedTurn = observationComplete ? completionKey(characterId, current) : null;
     const alreadyObserved = observedTurn !== null && consumed.has(observedTurn);
     const frame = {
-        characterId, currentUserId, locateEvidence: locateCurrentDesireEvidence(current),
+        characterId, currentUserId, currentUserName, roleMaterials, authorStatus, locateEvidence: locateCurrentDesireEvidence(current),
         inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes, previousMinute, storyMinute,
         observationComplete: observedTurn !== null && !alreadyObserved, emotionRoots, emotionEvents,
     };
@@ -175,7 +195,7 @@ export function reduceDesireTurn(previous, {
     for (const [id, record] of records) {
         const settled = updateOneDesire(record, grouped.get(id) ?? [], frame, roots, consumed, existing.has(id));
         const { desire, impulse, feedback } = settled;
-        if (desire.lifecycle !== 'abandoned' && desire.inferred && desire.drive <= EPS && !desire.inferredFrom.length) continue;
+        if (['active','dormant'].includes(desire.lifecycle) && desire.inferred && desire.drive <= EPS && !desire.inferredFrom.length) continue;
         state.desires.push(desire);
         const rankScore = Math.max(desire.urgency, impulse, desire.drive)
             * rankWeightFor(previousPersonality, desire.rootCategory);

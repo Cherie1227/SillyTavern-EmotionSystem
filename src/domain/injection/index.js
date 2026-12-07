@@ -10,36 +10,84 @@ const moduleSettings = { emotion: 'injectEmotion', desire: 'injectDesire', state
 const stateKeys = { emotion: 'emotion', desire: 'desire', state: 'realtime', relation: 'relationship', personality: 'personality' };
 const parts = ['emotions', 'desires', 'mood', 'load', 'relationship', 'personality'];
 const groups = new Set(['emotions', 'desires', 'personality']);
+const roleOrdinal = new Intl.NumberFormat('zh-CN-u-nu-hanidec', {useGrouping:false});
 
 function indexCharacters(characters) {
     return Array.isArray(characters) ? new Map(characters.map(row => [row.characterId, row]))
         : new Map(Object.entries(characters ?? {}).map(([id, row]) => [id, { ...row, characterId: id }]));
 }
 
-function authorGame(ledger, settings, diagnostics) {
+function authorGame(ledger, settings, diagnostics, owners, soleOwner, currentUserId) {
     if (!settings.authorGameInject || !ledger) return '';
     if (ledger.enabled !== true) throw new RangeError('开启作者注入前须启用该账本的记账');
+    if (ledger.targetId && ledger.targetId !== currentUserId) return '';
+    const defaultOwner = ledger.characterId ?? soleOwner;
     const clean = (value, limit, label) => {
         if (typeof value !== 'string' || !value.length) return false;
         if (printable(value, limit) && !/\p{Decimal_Number}/u.test(value)) return true;
         diagnostics.push({ code: 'invalid-author-game-text', label });
         return false;
     };
-    const rows = [];
-    for (const entry of (ledger.entries ?? []).slice(0, p('P-LED-01'))) {
+    const byOwner = new Map();
+    const add = (owner, xml) => byOwner.set(owner, (byOwner.get(owner) ?? '') + xml);
+    const ownedEntries = (ledger.entries ?? []).filter(entry => owners.has(entry.characterId ?? defaultOwner)
+        && (!entry.targetId || entry.targetId === currentUserId));
+    for (const entry of ownedEntries.slice(0, p('P-LED-01'))) {
         if (entry.stageAmbiguous || !clean(entry.key, Infinity, 'key') || !clean(entry.stageName, Infinity, 'stage')) continue;
         const stage = entry.stages?.find(s => s.name === entry.stageName);
         const behavior = stage?.behavior ?? entry.behavior;
-        rows.push(node('ledger', { key: entry.key, stage: entry.stageName },
+        add(owners.get(entry.characterId ?? defaultOwner), node('ledger', { key: entry.key, stage: entry.stageName },
             clean(behavior, p('P-LED-02'), 'behavior') ? node('behavior', {}, xmlText(behavior)) : ''));
     }
     const hints = Array.isArray(ledger.hint) ? ledger.hint : [ledger.hint];
-    if (hints.length > 1) diagnostics.push({ code: 'duplicate-author-game-hint' });
-    if (clean(hints[0], p('P-LED-04'), 'hint')) rows.push(node('ledger_hint', {}, xmlText(hints[0])));
-    const xml = rows.length ? node('author_game', {}, rows.join('')) : '';
+    const seenHints = new Set();
+    for (const hint of hints) {
+        const owner = owners.get(hint?.characterId ?? defaultOwner);
+        if (!owner || !hint) continue;
+        if (seenHints.has(owner)) {
+            diagnostics.push({ code: 'duplicate-author-game-hint' });
+            continue;
+        }
+        seenHints.add(owner);
+        const value = typeof hint === 'string' ? hint : hint.text;
+        if (clean(value, p('P-LED-04'), 'hint')) add(owner, node('ledger_hint', {}, xmlText(value)));
+    }
+    const groups = [...byOwner].map(([name, children]) => node('owner', {name}, children));
+    const xml = groups.length ? node('author_game', {}, groups.join('')) : '';
     if (lengthOf(xml) <= p('P-INJ-18')) return xml;
     diagnostics.push({ code: 'author-game-over-budget', budget: p('P-INJ-18'), actual: lengthOf(xml) });
     return '';
+}
+
+// Numeric IDs and avatar paths are for storage; use registered spoken names in the prompt.
+function injectionNames(roles, currentUserId, currentUserName) {
+    const normalized = text => typeof text === 'string' ? text.normalize('NFKC').trim().toLowerCase() : '';
+    const names = new Map(roles.map(role => [role.characterId, role.characterName ?? role.name]));
+    if (currentUserId) names.set(currentUserId, currentUserName);
+    const aliases = new Map(roles.map(role => [role.characterId, (Array.isArray(role.aliases) ? role.aliases : [])
+        .filter(alias => printable(alias) && !names.has(alias) && /^[\p{L}][\p{L}\p{M} ·・'’-]*$/u.test(alias))]));
+    const owners = new Map();
+    for (const [id, name] of names) {
+        for (const word of [name, ...(aliases.get(id) ?? [])]) {
+            const key = normalized(word);
+            if (!owners.has(key)) owners.set(key, new Set());
+            owners.get(key).add(id);
+        }
+    }
+    const used = new Set(owners.keys());
+    for (const [id, name] of [...names].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+        if (!printable(name) || owners.get(normalized(name)).size === 1) continue;
+        const alias = (aliases.get(id) ?? []).find(word => owners.get(normalized(word)).size === 1);
+        let label = alias ? name + '（' + alias + '）' : id === currentUserId ? name + '（玩家）' : null;
+        if (!label || used.has(normalized(label))) {
+            let ordinal = 1;
+            do { label = name + '（同名·' + roleOrdinal.format(ordinal) + '）'; ordinal++; }
+            while (used.has(normalized(label)));
+        }
+        names.set(id, label);
+        used.add(normalized(label));
+    }
+    return names;
 }
 
 function renderBlock(block) {
@@ -84,8 +132,8 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
     if (settings.enabled === false || settings.injectEnabled === false) return { xml: '', diagnostics, forcedDesires: [] };
     const known = indexCharacters(characters);
     const before = indexCharacters(previousCharacters);
-    const names = new Map(roles.map(role => [role.characterId, role.characterName ?? role.name]));
-    if (currentUserId) names.set(currentUserId, currentUserName);
+    const names = injectionNames(roles, currentUserId, currentUserName);
+    const participants = roles.filter(role => !role.paused && role.trackingEnabled !== false);
     const refs = new Set(current.map(msg => msg.messageRef).filter(Boolean));
     const getRelationship = (id, target) => {
         const who = known.get(id);
@@ -99,7 +147,7 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
         return { characterId: id, targetId: target, values };
     };
     const quota = selectRoleQuota({
-        roles, direction: 'inject', limit: settings.injectionRoleLimit ?? p('P-INJ-01'), currentUserId, getRelationship,
+        roles: participants, direction: 'inject', limit: settings.injectionRoleLimit ?? p('P-INJ-01'), currentUserId, getRelationship,
         presentIds: findPresentRoleIds({ roles, currentMessages: current }),
         hasModuleState(id, module) {
             const override = settings.characterModuleOverrides?.[id] ?? (id === currentUserId ? settings.characterModuleOverrides?.__user__ : undefined);
@@ -133,7 +181,7 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
             role = 'npc';
         }
         const items = characterNodes({ character: known.get(characterId), previous: before.get(characterId), modules,
-            settings, names, currentUserId, currentUserName, refs, evidenceById });
+            settings, names, currentUserId, currentUserName: names.get(currentUserId), refs, evidenceById });
         const block = { id: characterId, role, name, items };
         fit([block], p('P-INJ-24'), false, diagnostics);
         if (block.items.length) blocks.push(block);
@@ -142,18 +190,25 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
     // The host may re-render a committed turn with current display switches. Its observed author stages
     // and literal behaviors are already in that turn; rendering never reads today's card as past evidence.
     const committedLedger = { enabled: settings.authorLedgerEnabled === true, entries: [] };
-    for (const [characterId, row] of known) {
-        const state = row.authorRelationship?.state;
-        if (state?.targetId === currentUserId && state.characterId === characterId && characterId !== currentUserId
-            && settings.characterModuleOverrides?.[characterId]?.authorGameInject !== false) {
-            committedLedger.entries.push(...state.entries);
+    const owners = new Map();
+    committedLedger.hint = [];
+    for (const {characterId, role} of participants) {
+        const owner = names.get(characterId);
+        if (characterId === currentUserId || role === 'user' || !printable(owner)
+            || settings.characterModuleOverrides?.[characterId]?.authorGameInject === false) continue;
+        owners.set(characterId, owner);
+        const state = known.get(characterId)?.authorRelationship?.state;
+        if (state?.targetId === currentUserId && state.characterId === characterId) {
+            committedLedger.entries.push(...state.entries.map(entry => ({ ...entry, characterId })));
         }
+        const hint = role === 'char' && settings.authorHintsByCard?.[characterId];
+        if (typeof hint === 'string' && hint) committedLedger.hint.push({characterId, text:hint});
     }
-    committedLedger.hint = roles.filter(role => role.role === 'char' && role.characterId !== currentUserId
-        && settings.characterModuleOverrides?.[role.characterId]?.authorGameInject !== false)
-        .map(role => settings.authorHintsByCard?.[role.characterId]).filter(hint => typeof hint === 'string' && hint);
-    const author = authorGame(authorLedger ?? (committedLedger.entries.length || committedLedger.hint.length ? committedLedger : null), settings, diagnostics);
-    const guides = buildGuides(settings, Boolean(author));
+    const actors = roles.filter(row => row.characterId !== currentUserId && row.role !== 'user');
+    const soleOwner = actors.length === 1 ? actors[0].characterId : undefined;
+    const author = authorGame(authorLedger ?? (committedLedger.entries.length || committedLedger.hint.length ? committedLedger : null),
+        settings, diagnostics, owners, soleOwner, currentUserId);
+    const guides = buildGuides(settings, Boolean(author), blocks.some(block => block.items.length));
     const xml = node('emotion_system', {}, guides.reading + node('current_time', {}, formatTime(storyMinute)) + characterXml + author + guides.decision);
     const forcedDesires = blocks.flatMap(({ id: characterId, items }) => items.filter(item => item.forced)
         .map(item => ({ characterId, desireId: item.id })));

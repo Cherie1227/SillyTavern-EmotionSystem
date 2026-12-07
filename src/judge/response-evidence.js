@@ -1,4 +1,5 @@
 import { passageEvidenceId } from '../domain/history/digest.js';
+import { AUTHOR_NUMBER_TOKEN, parseAuthorNumber } from '../domain/author-number.js';
 
 export const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 export const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -15,10 +16,44 @@ export function indexCurrentMessages(current) {
     return byRef;
 }
 
+// The bootstrap reader grants citation rights only to projected, earlier
+// messages. Never merge this index with the current-turn evidence index.
+export function bootstrapMessages(frame) {
+    const current = Array.isArray(frame.current) ? frame.current : [];
+    const currentRefs = new Set(current.map(row => row.messageRef));
+    const boundary = Math.min(...current.map(row => row.messageIndex).filter(Number.isSafeInteger));
+    return (Array.isArray(frame.bootstrapHistory) ? frame.bootstrapHistory : []).filter(row =>
+        Number.isSafeInteger(row?.messageIndex) && row.messageIndex >= 0 && row.messageIndex < boundary
+        && nonempty(row.messageRef) && !currentRefs.has(row.messageRef) && nonempty(row.text));
+}
+
+export function withinEvidenceExcerpt(message, quote) {
+    return !Array.isArray(message?.excerpts) || message.excerpts.some(excerpt => {
+        const text = typeof excerpt === 'string' ? excerpt : excerpt?.text;
+        return typeof text === 'string' && text.includes(quote);
+    });
+}
+
+/** Optional Anima provenance must identify the same single sentence in one
+ * eligible chat excerpt for this pair, even if the summary was user-confirmed. */
+export function backgroundProvenance(frame, note) {
+    if (!note?.animaFact) return {};
+    const fact = note.animaFact;
+    if (fact.characterId !== note.characterId || fact.targetId !== note.targetId || fact.text !== note.text
+        || !nonempty(fact.collection) || !nonempty(fact.sliceId) || !nonempty(fact.messageRef)
+        || !Number.isSafeInteger(fact.messageIndex) || !nonempty(fact.text)) return null;
+    const eligible = frame.bootstrapByRef ?? indexCurrentMessages(bootstrapMessages(frame));
+    const source = eligible.get(fact.messageRef);
+    if (source?.relationshipEligible === false || source?.messageIndex !== fact.messageIndex || !source.text.includes(fact.text)
+        || !withinEvidenceExcerpt(source, fact.text) || source.text.indexOf(fact.text) !== source.text.lastIndexOf(fact.text)) return null;
+    return { backgroundSource: 'anima', collection: fact.collection, sliceId: fact.sliceId,
+        sourceMessageIndex: fact.messageIndex, sourceMessageRef: fact.messageRef };
+}
+
 export function exactEvidence(record, context) {
     const { messageRef, quote } = record ?? {};
     const message = context.current.get(messageRef);
-    if (message && nonempty(quote) && message.text.includes(quote)) {
+    if (message && nonempty(quote) && message.text.includes(quote) && withinEvidenceExcerpt(message, quote)) {
         const explicit = record.passageStart !== undefined || record.passageEnd !== undefined;
         const start = explicit ? record.passageStart : message.text.indexOf(quote);
         const end = start + quote.length;
@@ -29,6 +64,10 @@ export function exactEvidence(record, context) {
         }
         if (!explicit && message.text.indexOf(quote, start + 1) !== -1) {
             context.report('ambiguous-evidence');
+            return null;
+        }
+        if (context.canUsePrivateEvidence && !context.canUsePrivateEvidence(context.characterId ?? record.characterId, message, start, end)) {
+            context.report('private-evidence-other-observer');
             return null;
         }
         return {
@@ -211,7 +250,37 @@ export function directedEmotionTarget(actorId, targetId, evidence, context) {
     return evidence.quote.split(/[，,。.!?！？；;\n]/u).some(clause => cn.test(clause) || en.test(clause));
 }
 
-const ledgerNumber = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*[%％])?$/u;
+// Manual keys can appear in an unfamiliar panel. A cited, standalone name heading
+// owns its consecutive registered rows until another heading or narrative line starts.
+function namedLedgerBlock(owners, entry, evidence, start, message, context) {
+    if (!owners.length || message.isUser || message.speakerId !== entry.characterId) return false;
+    const prefix = message.text.slice(0, start);
+    const lines = prefix.split('\n');
+    if (lines.length < 2 || lines.at(-1).trim()) return false;
+    const keys = context.ledgerEntries.filter(item => item.characterId === entry.characterId && item.enabled !== false)
+        .map(item => item.key).filter(nonempty);
+    const row = new RegExp('^(?:' + nameAlternatives(keys) + ')[ \\t]*[:：=]', 'u');
+    const owner = '(?:' + nameAlternatives(owners) + ')';
+    const heading = new RegExp('^(?:【' + owner + '】|\\[' + owner + '\\]|#{1,6}[ \\t]+' + owner + '|' + owner + '[:：])$', 'u');
+    let offset = start - lines.at(-1).length;
+    for (let index = lines.length - 2; index >= 0; index--) {
+        const line = lines[index].trim();
+        offset -= lines[index].length + 1;
+        if (heading.test(line)) {
+            if (evidence.passageStart > offset + lines[index].indexOf(line)) return false;
+            const preamble = lines.slice(0,index).join('\n').trimEnd();
+            let fence;
+            for (const match of preamble.matchAll(/^ {0,3}(`{3,}|~{3,})([^\n]*)$/gmu)) {
+                if (!fence) fence = match[1];
+                else if (match[1].startsWith(fence) && !match[2].trim()) fence = undefined;
+            }
+            return !/(?:示例|举例|例如|假设|假如|如果)[^。！？；;\n]*[:：]?$/u.test(preamble)
+                && !fence;
+        }
+        if (!row.test(line)) return false;
+    }
+    return false;
+}
 
 export function verifyLedgerValue(reading, entry, evidence, context) {
     const message = context.current.get(evidence.messageRef);
@@ -220,8 +289,7 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
     if (hasRawText === hasStageName) return null;
     let readingValue;
     if (hasRawText) {
-        const number = nonempty(reading.rawText) && ledgerNumber.exec(reading.rawText);
-        if (entry.kind === 'stage' || !number || !Number.isFinite(Number(number[1]))) return null;
+        if (entry.kind === 'stage' || !parseAuthorNumber(reading.rawText)) return null;
         readingValue = { rawText: reading.rawText };
     } else {
         if (entry.kind !== 'stage' || !nonempty(reading.stageName)
@@ -235,8 +303,7 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
         context.currentUserName].filter(nonempty));
     const owner = '(' + (allNames.size ? nameAlternatives([...allNames]) : '(?!)') + ')[ \\t]*(?:的|[·.:：])?[ \\t]*';
     const connector = '[ \\t]*(设(?:置|定)?为|改为|改成|调整为|[:：=]|现在是|当前为|升至|降至|变为|达到|为|是)?[ \\t]*';
-    const token = entry.kind === 'stage' ? nameAlternatives(entry.stages.map(stage => stage.name))
-        : '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[ \\t]*[%％])?';
+    const token = entry.kind === 'stage' ? nameAlternatives(entry.stages.map(stage => stage.name)) : AUTHOR_NUMBER_TOKEN;
     const field = new RegExp('(?:' + owner + ')?' + key + connector + '(' + token + ')', 'gu');
     const otherNames = [...allNames].filter(name => !owners.includes(name));
     const otherHeading = otherNames.length
@@ -249,7 +316,7 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
     if (start < evidence.passageStart || end > evidence.passageEnd || match[3] !== value) return null;
     // Preserve qualifiers around a short quoted value, including a clipped range or denominator.
     const before = message.text.slice(0, start).split(/[。！？!?；;\n]/u).at(-1);
-    const after = message.text.slice(end).split(/[。！？!?；;\n]/u)[0];
+    const after = message.text.slice(end).split(/[。！？!?；;\n]/u)[0].normalize('NFKC');
     if ((entry.kind === 'stage' && /^[\p{L}\p{N}_]/u.test(after)) || /^[A-Za-z_]/u.test(after)
         || /(?:如果|假如|假设|举例|示例|例如|并非|并不是|不是|尚未|还没|目标是|希望|预计|传闻)[^，,]*$/u.test(before)
         || /^(?:\.\d|[\d%％]|[ \t]*(?:[~～\/／]|至[+-]?\d|[-–—][+-]?\d|仅为示例|只是示例|只是举例|是误报|是假的))/u.test(after)) return null;
@@ -258,9 +325,9 @@ export function verifyLedgerValue(reading, entry, evidence, context) {
     const commandPrefix = /^(?:\s*|\s*(?:我(?:现在|要)?|请)?\s*(?:明确|直接)?\s*(?:指定|设定|设置|将|把)[：:，,\s]*(?:将|把)?\s*)$/u;
     const plainUserField = fromPlayer && commandPrefix.test(before)
         && context.ledgerEntries.filter(row => row.enabled !== false && row.key === entry.key).length === 1;
-    if (!match[1] && !plainUserField
+    if (!match[1] && !plainUserField && !namedLedgerBlock(owners, entry, evidence, start, message, context)
         && context.verifyLedgerAttribution?.({ entry, reading, message }) !== true) return null;
-    if (hasRawText && /^[+-]/u.test(value) && !match[2]) {
+    if (hasRawText && /^[+-]/u.test(value.normalize('NFKC')) && !match[2]) {
         context.report('ledger-delta-needs-value');
         return null;
     }

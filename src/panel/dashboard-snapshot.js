@@ -22,6 +22,28 @@ function relationshipSection(input, characters, currentUserId) {
     return original || rows.length ? { relationship: { ...original, characters: rows } } : undefined;
 }
 
+function relationshipStatuses(input, characters, currentUserId) {
+    const rows = [...(input?.relationshipStatuses ?? [])];
+    for (const [characterId, character] of Object.entries(characters)) {
+        const ledger = character.authorRelationship?.state;
+        if (!currentUserId || ledger?.characterId !== characterId || ledger.targetId !== currentUserId) continue;
+        const index = rows.findIndex(row => row.characterId === characterId);
+        const status = rows[index] ?? { characterId };
+        const current = status.author?.readings ?? [];
+        const saved = (ledger.entries ?? []).filter(row => (row.rawText || row.rawStageName) && row.lastEvidenceId && row.lastQuote
+            && !current.some(reading => reading.key === row.key))
+            .map(row => ({ key: row.key, ...(row.rawText ? { rawText: row.rawText } : { stageName: row.rawStageName }),
+                ...(row.denominator !== undefined && { denominator: row.denominator }),
+                ...(row.unit && { unit: row.unit }), origin: 'snapshot', evidenceId: row.lastEvidenceId,
+                messageRef: row.messageRef, quote: row.lastQuote }));
+        if (!saved.length) continue;
+        const combined = { ...status, author: { characterId, targetId: currentUserId, ...status.author, readings: [...current,...saved] } };
+        if (index < 0) rows.push(combined);
+        else rows[index] = combined;
+    }
+    return rows.length ? rows : input?.relationshipStatuses;
+}
+
 /** Build a read-only view for the current chat. Opening a panel never creates a turn. */
 export function buildDashboardSnapshot({ view, people, currentUserId, currentUserName, busy, version }) {
     const state = currentPlayerRelationships(view?.state, currentUserId) ?? { characters: {} };
@@ -49,6 +71,6 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
         state: { characters }, calculation, busy,
         frame: paired && { currentUserId, currentUserName, ledgerEntries: paired.frame.ledgerEntries },
         sections: relationshipSection(paired, characters, currentUserId),
-        relationshipStatuses: paired?.relationshipStatuses,
+        relationshipStatuses: relationshipStatuses(paired, characters, currentUserId),
     };
 }

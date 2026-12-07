@@ -8,6 +8,24 @@ import { parseJudgeResponse } from '../src/judge/response.js';
 import { JUDGEMENT_SECTION_LABELS, renderJudgementCards } from '../src/panel/judgement-cards.js';
 import { projectTurnCalculation } from '../src/domain/judgement-preview.js';
 
+test('独立条件人格在已保存的判定记录保留范围、读数和原句', () => {
+    const material = '对陶艺之外的课程缺乏耐心';
+    const frame = { roles:[{ characterId:'actor', name:'乔宁', modules:['personality'], materials:[material] }],
+        currentUserId:'player', initializePersonality:true, current:[{ messageRef:'m', text:'他翻开课表。' }] };
+    const anchors = [{ code:'16', stability:'general', scope:'conditional', materialIndex:0, quote:material,
+        level:-3, contextId:'陶艺之外的课程' }];
+    const { sections } = parseJudgeResponse(JSON.stringify({ personality:{ characters:[{ characterId:'actor', anchors }] } }), frame);
+    const { calculation } = calculateJudgementPreview({ frame, timing:{}, sections });
+    for (const observations of [sections, {}]) {
+        const container = testContainer();
+        renderJudgementCards(container, { participants:frame.roles, currentUserId:'player', observations, calculation });
+        const metrics = displayedMetrics(container);
+        assert.equal(metrics['耐心 · 陶艺之外的课程'].value,'26');
+        assert.equal(metrics.耐心.value,'58');
+        assert.ok(textOf(container).includes(material));
+    }
+});
+
 test('已保存的数值在失败或无新观察时仍可回看，失败的原文不会出现', () => {
     const participants = [{ characterId: 'actor', modules: ['emotion', 'relationship', 'personality'] }];
     const state = { currentUserId: 'player', characters: { actor: { relationship: {

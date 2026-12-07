@@ -1,4 +1,5 @@
 import { alignArchive, appendArchive, readArchiveRecord, replayArchive } from '../domain/history/archive.js';
+import { findExpansionOrigin, rebuildActiveInputs } from '../domain/history/rebuild.js';
 import { p } from '../domain/params/index.js';
 import { desirePresentation } from '../domain/desire/values.js';
 import { currentPlayerRelationships } from '../domain/relationship/index.js';
@@ -41,7 +42,7 @@ function messagesOf(chat, effectiveBody) {
             localId: message.extra?.[LOCAL_ID], sentAt: message.send_date ?? null,
             speakerId: (message.is_user ? 'user:' : 'role:') + (message.original_avatar || message.name || ''),
             swipeId: Number.isSafeInteger(message.swipe_id) ? message.swipe_id : Math.max(0, (message.swipes?.length ?? 1) - 1),
-            effectiveBody: effectiveBody(message, index), hidden: Boolean(message.is_system),
+            effectiveBody: effectiveBody(message, index), hidden: Boolean(message.is_system || message.is_hidden),
         };
         const prior = messageDescriptors.get(message);
         if (prior && prior.hostId === next.hostId && prior.localId === next.localId && prior.sentAt === next.sentAt
@@ -230,7 +231,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             if (!fresh(ticket) || (isCurrent && !isCurrent())) throw new Error('archive-stale');
             if (!view.turnId) throw new Error('archive-ambiguous-message');
             const latest = getContext().chat.at(-1);
-            if (!latest || latest.is_user || latest.is_system) throw new Error('archive-no-readable-reply');
+            if (!latest || latest.is_user || latest.is_system || latest.is_hidden) throw new Error('archive-no-readable-reply');
             const frozen = jsonData(input);
             if (frozen.frame && frozen.frame.currentUserId !== ticket.currentUserId) throw new Error('archive-player-mismatch');
             const state = jsonData(await reduce(structuredClone(ticket.beforeState), frozen));
@@ -239,7 +240,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             const reading = typeof summary === 'function' ? summary(structuredClone(state)) : summary;
             const archive = await appendArchive(ticket.aligned, { input: frozen, summary: reading === undefined ? undefined : jsonData(reading),
                 state, presentation, currentUserId: ticket.currentUserId, rulesVersion, hotLimit });
-            archive.init ??= { mode: 'fromNow', at: now() };
+            archive.init ??= { mode: 'quick', at: now() };
             const revision = await persist(ticket, archive, isCurrent);
             return { state: withPresentation(state, presentation), revision, turnId: view.turnId, recordId: archive.head.id };
         });
@@ -253,13 +254,57 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         return open(options);
     }
 
-    async function chooseInit(view, mode, roleIds) {
-        if (!['fromNow', 'backfill'].includes(mode)) throw new Error('archive-invalid-init');
+    async function expansionOrigin(view, { roleIds = [] } = {}) {
+        const ticket = tickets.get(view);
+        if (!ticket || !Array.isArray(roleIds) || !roleIds.every(id => typeof id === 'string' && id.trim())) throw new Error('archive-invalid-view');
+        if (!fresh(ticket)) throw new Error('archive-stale');
+        const origin = await findExpansionOrigin(ticket.aligned, roleIds, reduce);
+        if (!fresh(ticket)) throw new Error('archive-stale');
+        if (origin) (ticket.expansionOrigins ??= new Set()).add(origin.recordId);
+        return origin;
+    }
+
+    async function rebuildFromOrigin(view, { recordId, input, summary, present, isCurrent, init }) {
+        const ticket = tickets.get(view);
+        if (!ticket?.expansionOrigins?.has(recordId)) throw new Error('archive-invalid-origin');
+        const frozen = jsonData(input);
+        const assertCurrent = () => {
+            if (!fresh(ticket) || (isCurrent && !isCurrent())) throw new Error('archive-stale');
+        };
+        return serialize(ticket, async () => {
+            assertCurrent();
+            const built = await rebuildActiveInputs(ticket.aligned, recordId, frozen, {
+                reduce, hotLimit, assertCurrent,
+                async project(state, before, frameInput, old) {
+                    if ((old.summary !== undefined && !summary) || (old.presentation && !present)) throw new Error('archive-replay-projection-required');
+                    const reading = await summary?.(structuredClone(state), frameInput);
+                    const display = await present?.(structuredClone(state), structuredClone(before), frameInput, old.presentation);
+                    return { summary: reading === undefined ? undefined : jsonData(reading),
+                        presentation: display === undefined ? undefined : jsonData(display) };
+                },
+            });
+            if (init !== undefined) built.archive.init = jsonData({ ...built.archive.init, ...init });
+            const revision = await persist(ticket, built.archive, isCurrent);
+            return { revision, recordId: built.archive.head.id, turnId: built.headInput.frame.current.at(-1).messageRef,
+                state: withPresentation(built.state, built.presentation), presentation: built.presentation,
+                input: built.headInput, replayed: built.replayed };
+        });
+    }
+
+    async function chooseInit(view, mode, roleIds, { useAnima = false, backgroundFact, animaFact } = {}) {
+        if (!['fromNow', 'backfill', 'quick', 'full'].includes(mode)) throw new Error('archive-invalid-init');
         if (roleIds !== undefined && (!Array.isArray(roleIds)
             || roleIds.some(id => typeof id !== 'string' || !id.trim()))) throw new Error('archive-invalid-initial-roles');
         const ticket = tickets.get(view);
         if (!ticket || ticket.aligned.archive.records.length || ticket.aligned.archive.init) throw new Error('archive-init-complete');
-        const init = { mode, at: now(), ...(roleIds !== undefined && { roleIds: [...new Set(roleIds)] }) };
+        const memory = mode === 'quick' && useAnima && animaFact?.characterId === roleIds?.[0]
+            && animaFact?.targetId === ticket.currentUserId && typeof animaFact?.text === 'string' ? animaFact : undefined;
+        const note = memory ? memory.text : typeof backgroundFact === 'string' ? backgroundFact.trim() : '';
+        if (note && (roleIds?.length !== 1 || !ticket.currentUserId || !view.turnId)) throw new Error('请为背景事实指定一个角色和当前玩家。');
+        const init = { mode, at: now(), ...(useAnima === true && mode !== 'fromNow' && { useAnima: true }),
+            ...(note && { confirmedBackground: { characterId: roleIds[0], targetId: ticket.currentUserId, originRef: view.turnId, text: note,
+                ...(memory && { animaFact: jsonData(memory) }) } }),
+            ...(roleIds !== undefined && { roleIds: [...new Set(roleIds)] }) };
         await serialize(ticket, () => persist(ticket, { ...ticket.aligned.archive, init }));
         return open({ currentUserId: ticket.currentUserId });
     }
@@ -274,5 +319,5 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         return open({ currentUserId: ticket.currentUserId });
     }
 
-    return { readCurrent, open, commit, sync, chooseInit, setRoster };
+    return { readCurrent, open, commit, sync, chooseInit, setRoster, expansionOrigin, rebuildFromOrigin };
 }

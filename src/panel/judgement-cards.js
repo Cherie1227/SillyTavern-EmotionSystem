@@ -2,6 +2,7 @@ import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
 import { isDescriptiveFacet } from '../domain/personality/index.js';
 import { acceptedLoadAmount, projectCharacterVitals, reduceRealtimeTurn } from '../domain/realtime/index.js';
 import { motionReadingLabel, padReadingLabel } from '../domain/realtime/scales.js';
+import { relationshipStateLabel } from './relationship-state-label.js';
 
 export const JUDGEMENT_SECTION_LABELS = Object.freeze({
     emotion: '情绪',
@@ -190,13 +191,13 @@ function desireData(rows, computation, targetName) {
     const lines = computed.map(desire => [
         desire.type,
         desire.target && `对象 ${targetName(desire.target)}`,
-        RESPONSE_LABELS[desire.motivation.response],
+        desire.lifecycle === 'fulfilled' ? '已达成' : RESPONSE_LABELS[desire.motivation.response],
         `执着度 ${number(desire.drive)}`, `紧迫度 ${number(desire.urgency)}`,
         `挫败度 ${number(desire.frustration)}`,
     ].filter(Boolean).join(' · '));
     const hasComputedKey = row => computed.some(desire => desire.id === row.id || (
         desire.rootCategory === row.rootCategory && desire.polarity === row.polarity && desire.target === row.target));
-    const evidence = [];
+    const evidence = computed.flatMap(desire => desire.fulfillmentEvidence ? [desire.fulfillmentEvidence] : []);
     for (const { inferredCandidates = [], desires = [] } of rows) {
         for (const candidate of inferredCandidates) {
             if (!hasComputedKey(candidate)) {
@@ -232,8 +233,7 @@ function relationshipData(rows, computation, status, currentUserId, targetName, 
     const metrics = [];
     const { author, assessment } = status ?? {};
     const explicitStates = assessment?.states ?? [];
-    const stateLabels = explicitStates.map(row => row.line === 'acquaintance' ? row.label
-        : [...new Set([row.identity, row.label].filter(Boolean))].join(' · '));
+    const stateLabels = explicitStates.map(relationshipStateLabel);
     let stage;
     if (status?.authorDefinesStage) {
         if (author?.stageName) {
@@ -293,10 +293,12 @@ function relationshipData(rows, computation, status, currentUserId, targetName, 
             : rows.some(row => row.effects?.length) ? '缺少可核验的关系起点，本轮仅展示观察。' : undefined };
 }
 
-function personalityData(rows, computation) {
+function personalityData(rows, computation, targetName, currentUserId) {
     const observations = rows.flatMap(row => row.observations ?? []);
     const anchors = rows.flatMap(row => row.anchors ?? []);
-    const codes = new Set([...observations, ...anchors].map(item => item.code));
+    const profiles = (computation?.relationshipProfiles ?? []).filter(profile => !profile.targetId || profile.targetId === currentUserId);
+    const generalAnchors = anchors.filter(anchor => !anchor.contextId && !anchor.targetId);
+    const codes = new Set([...observations, ...generalAnchors].map(item => item.code));
     const metrics = [...codes].filter(code => !isDescriptiveFacet(code))
         .map(code => metric(PERSONALITY_LABELS[code], computation?.facets?.[code]?.current)).filter(Boolean);
     const lines = observations.map(item => [
@@ -304,12 +306,22 @@ function personalityData(rows, computation) {
         item.direction === 0 ? '情境观察' : item.direction > 0 ? '正向观察' : '负向观察',
         item.contextId,
     ].filter(Boolean).join(' · '));
+    for (const profile of profiles) {
+        const condition = profile.targetId ? `对${targetName(profile.targetId)}` : profile.contextId;
+        const label = PERSONALITY_LABELS[profile.code];
+        if (!condition || !label) continue;
+        if (isDescriptiveFacet(profile.code)) lines.push(`${label} · ${condition}`);
+        else {
+            const value = metric(`${label} · ${condition}`, profile.baseline);
+            if (value) metrics.push(value);
+        }
+    }
     for (const code of codes) {
         if (isDescriptiveFacet(code) && !observations.some(item => item.code === code)) lines.push(PERSONALITY_LABELS[code]);
     }
     const otherMetrics = Object.keys(PERSONALITY_LABELS).sort().filter(code => !codes.has(code) && !isDescriptiveFacet(code))
         .map(code => metric(PERSONALITY_LABELS[code], computation?.facets?.[code]?.current)).filter(Boolean);
-    return { lines, metrics, otherMetrics, evidence: [...anchors, ...observations] };
+    return { lines, metrics, otherMetrics, evidence: [...anchors, ...profiles, ...observations] };
 }
 
 export function renderJudgementCards(container, {
@@ -356,7 +368,7 @@ export function renderJudgementCards(container, {
                 state: () => stateData(rows, character?.realtime, vitals?.[characterId]),
                 relationship: () => relationshipData(rows, acceptedRelationship ? character.relationship : undefined,
                     status, currentUserId, targetName, failed.has(key)),
-                personality: () => personalityData(rows, character?.personality),
+                personality: () => personalityData(rows, character?.personality, targetName, currentUserId),
             }[key]();
             if (failed.has(key)) data.note = '本轮观察未通过校验。';
             card.append(renderSection(doc, label, data));

@@ -1,5 +1,5 @@
 import { sha256 } from '../domain/history/digest.js';
-import { exactEvidence, isRecord, nonempty, ownerNames } from './response-evidence.js';
+import { backgroundProvenance, exactEvidence, isRecord, nonempty, ownerNames } from './response-evidence.js';
 
 const grades = new Set(['light', 'meaningful', 'major', 'decisive']);
 const attitudes = {
@@ -362,6 +362,7 @@ export function relationshipSource(raw, characterId, targetId, context) {
     if (!nonempty(targetId) || targetId !== context.currentUserId || targetId === characterId || targetId === '__user__'
         || context.allowRelationshipInitialization !== true || (context.relationshipInitIds && !context.relationshipInitIds.includes(characterId))
         || !isRecord(raw) || !nonempty(raw.quote)) return null;
+    if (context.cardOnlyInitialization && raw.source !== 'card') return null;
     let evidence, text;
     if (raw.source === 'card' && !Object.hasOwn(raw, 'messageRef')) {
         const role = context.roles.find(item => item.characterId === characterId);
@@ -371,10 +372,25 @@ export function relationshipSource(raw, characterId, targetId, context) {
         evidence = { materialIndex: raw.materialIndex, quote: raw.quote, evidenceId: sha256(JSON.stringify([
             'relationship-material', characterId, targetId, raw.materialIndex, text, raw.quote,
         ])) };
-    } else if (raw.source === 'current' && !Object.hasOwn(raw, 'materialIndex')) {
-        evidence = exactEvidence(raw, { ...context, characterId });
+    } else if (raw.source === 'userBackground' && !Object.hasOwn(raw, 'materialIndex') && !Object.hasOwn(raw, 'messageRef')) {
+        const background = context.confirmedBackground;
+        if (background?.characterId !== characterId || background.targetId !== targetId || !nonempty(background.originRef)
+            || (raw.originRef !== undefined && raw.originRef !== background.originRef) || !nonempty(background.text)) return null;
+        text = background.text;
+        if (!text.includes(raw.quote) || text.indexOf(raw.quote) !== text.lastIndexOf(raw.quote)) return null;
+        const provenance = backgroundProvenance(context, background);
+        if (!provenance) return null;
+        evidence = { originRef: background.originRef, quote: raw.quote, ...provenance, evidenceId: sha256(JSON.stringify([
+            'relationship-user-background', characterId, targetId, background.originRef, text, raw.quote,
+            ...(background.animaFact ? [provenance] : []),
+        ])) };
+    } else if (['current', 'history'].includes(raw.source) && !Object.hasOwn(raw, 'materialIndex')) {
+        const messages = raw.source === 'history' ? context.bootstrapByRef : context.current;
+        if (!messages?.has(raw.messageRef) || (raw.source === 'history' && messages.get(raw.messageRef)?.relationshipEligible === false)) return null;
+        evidence = exactEvidence(raw, { ...context, current: messages, characterId });
         if (!evidence) return null;
-        text = context.current.get(evidence.messageRef).text;
+        text = messages.get(evidence.messageRef).text;
+        if (raw.source === 'history') evidence.messageIndex = messages.get(evidence.messageRef).messageIndex;
     } else return null;
     return { text, evidence };
 }

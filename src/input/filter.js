@@ -334,8 +334,17 @@ export function filterJudgeText(rawText, {
     });
 
     const filtered = normalizePlainText(text);
+    const privateSpans = [];
+    for (const match of text.matchAll(/<(private_inner|inner_thought|inner|内心独白|心声)\s*>([\s\S]*?)<\/\1>/giu)) {
+        const inner = normalizePlainText(match[2]);
+        if (!inner) continue;
+        const end = normalizePlainText(text.slice(0, match.index + match[0].length)).length;
+        const start = end - inner.length;
+        if (filtered.slice(start,end) === inner) privateSpans.push({ start,end });
+    }
     return {
         text: filtered,
+        ...(privateSpans.length && { privateSpans }),
         ...(includeAuthorMarkup ? { authorMarkup: text } : {}),
         ...(includeClockBody ? { clockBody: markers.length ? normalizeClockText(text, markers) : filtered } : {}),
         report: {

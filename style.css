@@ -104,6 +104,24 @@
     display: none;
 }
 
+#emov2_init_sources,
+#emov2_init_fact_picker {
+    display: grid;
+    gap: 0.4em;
+    margin-block: 0.5em;
+}
+
+#emov2_chat_init [hidden] {
+    display: none;
+}
+
+#emov2_init_background,
+#emov2_init_fact {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+}
+
 .emov2-wand-button {
     box-sizing: border-box;
     width: 100%;

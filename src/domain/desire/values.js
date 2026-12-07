@@ -81,7 +81,8 @@ export function responded(response) {
 
 export function decideWindow(desire, impulse) {
     if (desire.lifecycle !== 'active') return 'inactive';
-    if (opportunityClosed(desire.motivation)) return 'waiting';
+    if (opportunityClosed(desire.motivation) || (desire.motivation?.lastOutcomeScope === 'step'
+        && responded(desire.motivation.response))) return 'waiting';
     const urgency = clamp(desire.urgency, 0, 100);
     const immediate = clamp(impulse, 0, 100);
     if (urgency === 100 || immediate === 100) return responded(desire.motivation?.response) ? 'waiting' : 'forced';

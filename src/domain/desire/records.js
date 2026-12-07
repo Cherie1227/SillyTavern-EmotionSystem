@@ -16,11 +16,17 @@ export function restoreDesire(record) {
         motivation: { ...record.motivation, response: record.motivation?.response ?? 'none' } };
 }
 
-export function desireId(characterId, { rootCategory, polarity, target = '' } = {}) {
+export function desireId(characterId, { rootCategory, polarity, target = '', goalOrigin, type } = {}) {
     if (!hasText(characterId) || !roots.has(rootCategory) || typeof target !== 'string') return null;
     if (rootCategory === 'giveTake' ? polarity !== 1 && polarity !== -1 : polarity !== 0) return null;
     const normalizedTarget = target.normalize('NFKC').trim().replace(/\s+/gu, ' ');
-    return `desire:${sha256(JSON.stringify([characterId, rootCategory, polarity, normalizedTarget]))}`;
+    const parts = [characterId, rootCategory, polarity, normalizedTarget];
+    // Old archives keep their original ID. New goals also identify the concrete purpose and its first source.
+    if (goalOrigin !== undefined) {
+        if (!hasText(goalOrigin) || !hasText(type)) return null;
+        parts.push(goalOrigin, type.normalize('NFKC').trim());
+    }
+    return `desire:${sha256(JSON.stringify(parts))}`;
 }
 
 /** Create a record from accepted narrative evidence and any proven inference roots. */
@@ -36,9 +42,12 @@ export function createDesire(characterId, observation, { inferredFrom = [], acti
 
     const defaultType = rootCategory === 'giveTake' ? (polarity === 1 ? '给予' : '索取') : rootCategory;
     const type = observation.type ?? (inferred ? defaultType : undefined);
-    if (!hasText(type) || [...type].length > p('P-INJ-07')) return null;
+    if (!hasText(type) || ([...type].length > p('P-INJ-07') &&
+        (!hasText(observation.goalCriterion?.quote) || !quote.includes(observation.goalCriterion.quote)))) return null;
     return {
         id, type, rootCategory, polarity, target, anchorQuote: quote,
+        ...(observation.goalOrigin && { goalOrigin: observation.goalOrigin }),
+        ...(observation.goalCriterion && { goalCriterion: observation.goalCriterion }),
         drive: inferred ? atStrict(p('P-DES-13'), activation) : 0,
         urgency: urgencyFloor(), frustration: 0, urgencyCue: 'steady',
         lifecycle: 'active', silentTurns: 0, ignoredForcedTurns: 0,

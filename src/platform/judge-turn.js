@@ -5,6 +5,7 @@ import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/value
 import { findPresentRoleIds, selectRoleQuota } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { buildJudgeInput } from '../input/window.js';
+import { roleProfileMaterials } from '../input/profile-materials.js';
 import { activeSwipeText } from './anchor.js';
 
 const SECTION_SWITCHES = {
@@ -20,7 +21,7 @@ function stableUserId(id) {
 }
 
 function isReadable(message) {
-    return Boolean(message && !message.is_system && activeSwipeText(message).trim());
+    return Boolean(message && !message.is_system && !message.is_hidden && activeSwipeText(message).trim());
 }
 
 /** Rejudgement is allowed only while the active role reply is the last floor. */
@@ -76,16 +77,18 @@ function currentMessage(body, source, roles, userId, resolveSpeakerId, resolveMe
     // inside this request. It never produces a persisted message identity.
     return Object.freeze({
         messageRef: stableId ?? `m_preview_${messageIndex}_${variant.bodyDigest}`,
+        messageIndex,
         speaker: name,
         text,
         isUser,
+        ...(body.privateSpans && { privateSpans:body.privateSpans }),
         ...(speakerId ? { speakerId } : {}),
     });
 }
 
 function sourceDigest(chat, first, target, resolveMessageId) {
     return sha256(JSON.stringify(chat.slice(first, target + 1).map((message, index) => [
-        Boolean(message?.is_system), Boolean(message?.is_user), message?.name,
+        Boolean(message?.is_system || message?.is_hidden), Boolean(message?.is_user), message?.name,
         message?.original_avatar, message?.avatar, message?.send_date,
         message ? swipeIdOf(message) : null, activeSwipeText(message),
         message ? resolveMessageId?.(message, first + index) : null,
@@ -114,6 +117,7 @@ export function buildJudgeTurn({
     excludeVariableUpdates,
     includeAuthorMarkup = false,
     allowEmptyRoster = false,
+    allowCardOnly = false,
     getRelationship,
     resolveSpeakerId,
     resolveMessageId,
@@ -132,17 +136,16 @@ export function buildJudgeTurn({
     const options = { preprocessRules, expandReadMacro, excludeVariableUpdates };
     const input = buildJudgeInput({ chat, targetMessageIndex, contextWindow: floorCount, ...options, includeAuthorMarkup });
     const { filterReport } = input;
-    if (!input.hasMinimumBody) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
+    const cardOnlyInitialization = !input.hasMinimumBody && allowCardOnly === true;
+    if (!input.hasMinimumBody && !cardOnlyInitialization) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
 
     const userId = stableUserId(suppliedUserId);
     const known = indexRoles(roles);
     const userIndex = previousUserIndex(chat, targetMessageIndex);
     const userSource = chat[userIndex];
     const userBody = input.contextMessages.find(message => message.messageIndex === userIndex)
-        ?? (userSource && {
-            messageIndex: userIndex, name: String(userSource.name || '用户'), isUser: true,
-            text: filterJudgeText(activeSwipeText(userSource), options).text,
-        });
+        ?? (userSource && { messageIndex:userIndex, name:String(userSource.name || '用户'), isUser:true,
+            ...filterJudgeText(activeSwipeText(userSource), options) });
     const current = [];
     if (userBody?.text) current.push(currentMessage(userBody, userSource, known, userId, resolveSpeakerId, resolveMessageId));
     current.push(currentMessage(input.targetMessage, chat[targetMessageIndex], known, userId, resolveSpeakerId, resolveMessageId));
@@ -172,13 +175,13 @@ export function buildJudgeTurn({
     const diagnostics = { ...quota, relationshipSkips: skips };
     if (!quota.selected.length && !allowEmptyRoster) return { ok: false, reason: 'noEligibleRoles', targetMessageIndex, filterReport, diagnostics };
 
-    const participants = quota.selected.map(({ characterId, modules }) => {
+    const profileOwners = [...known.values(), { characterId:userId, characterName: currentUserName }];
+    let participants = quota.selected.map(({ characterId, modules }) => {
         const { characterName, aliases, materials, relationshipMaterials, unresolvedDesires } = known.get(characterId);
         const sections = Object.keys(SECTION_SWITCHES).filter(section => modules.includes(SECTION_SWITCHES[section]));
-        const sources = (Array.isArray(materials) ? materials : [materials])
-            .filter(material => typeof material === 'string' && material.trim());
+        const sources = roleProfileMaterials(materials, known.get(characterId), profileOwners);
         const relationshipSources = sections.includes('relationship') && Array.isArray(relationshipMaterials)
-            ? relationshipMaterials.filter(material => typeof material === 'string' && material.trim()) : [];
+            ? roleProfileMaterials(relationshipMaterials, known.get(characterId), profileOwners) : [];
         const desires = (Array.isArray(unresolvedDesires) ? unresolvedDesires : []).flatMap(desire =>
             typeof desire?.id === 'string' && typeof desire.description === 'string'
                 ? [Object.freeze({ id: desire.id, description: desire.description })] : []);
@@ -189,6 +192,12 @@ export function buildJudgeTurn({
             ...(desires.length ? { unresolvedDesires: Object.freeze(desires) } : {}),
         });
     });
+    if (cardOnlyInitialization) {
+        participants = participants.map(role => ({ ...role, modules: role.modules.filter(key =>
+            (key === 'relationship' && (role.materials?.length || role.relationshipMaterials?.length))
+            || (key === 'personality' && role.materials?.length)) })).filter(role => role.modules.length);
+        if (!participants.length) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
+    }
     const historical = input.contextMessages.filter(message => message.messageIndex !== userIndex)
         .map(({ messageIndex, name, text, isUser }) => Object.freeze({ messageIndex, speaker: name, text, isUser }));
     const firstContextFloor = Math.max(0, targetMessageIndex - floorCount);
@@ -196,6 +205,7 @@ export function buildJudgeTurn({
     return {
         ok: true,
         targetMessageIndex,
+        currentMessageIndices: current.map(row => row.messageIndex),
         ...(includeAuthorMarkup ? { authorMarkup: input.authorMarkup } : {}),
         timing: Object.freeze({
             absoluteText: input.storyTimeInput,
@@ -208,6 +218,7 @@ export function buildJudgeTurn({
             digest: sourceDigest(chat, first, targetMessageIndex, resolveMessageId),
         }),
         frame: Object.freeze({
+            ...(cardOnlyInitialization && { cardOnlyInitialization: true }),
             relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION,
             roles: Object.freeze(participants),
             knownTargets: Object.freeze([...known.values()].map(role => Object.freeze({

@@ -13,6 +13,37 @@ const frame = (text, materials = []) => ({
 });
 const valueOf = result => result?.states.map(({ identity, label }) => [identity, label]);
 
+test('两人关系小节只读取角色自己的视角；引文保留标题和对象，玩家的看法不能反向采纳', () => {
+    const head = '人物关系：许秋与林澄的关系。\n';
+    const own = '→ 许秋眼中仍很在意的一位前任；';
+    const reverse = '林澄眼中是偶尔在船坞碰面的熟人。';
+    const status = readRelationshipStatus(frame(head + own + reverse), actor);
+    assert.deepEqual(valueOf(status), [['前任', '角色视角']]);
+    assert.equal(status.states[0].quote, head + own);
+    for (const text of [head + '林澄眼中很在意的前任。', head.replace('林澄','罗宁') + own, own + reverse,
+        '假设' + head + own, head + '许秋眼中是朋友的前任。', head + '许秋眼中也许是前任。']) {
+        assert.equal(readRelationshipStatus(frame(text), actor), null, text);
+    }
+});
+
+test('过去的身份加上有归属的结束事实显示旧关系，保留完整原句', () => {
+    const past = '在会馆门外，许秋和昔日的好友{{user}}再次相见。';
+    const ending = '争执以后双方已经决裂。';
+    const result = readRelationshipStatus(frame('街上安静了。', [past + ending]), actor);
+    assert.deepEqual(valueOf(result), [['昔日好友', '已决裂']]);
+    assert.equal(result.states[0].quote, past + ending);
+    for (const after of ['', '双方也许已经决裂。', '许秋和罗宁、两人已经决裂。', '如果双方已经决裂就麻烦了。']) {
+        assert.equal(readRelationshipStatus(frame('街上安静了。', [past + after]), actor), null, after);
+    }
+    const story = '许秋和林澄曾经是恋人。两人已分手。';
+    const first = readRelationshipStatus(frame(story), actor);
+    assert.deepEqual(valueOf(first), [['前任', '已分手']]);
+    assert.deepEqual(valueOf(readRelationshipStatus(frame('下雨了。', ['与{{user}}的关系：恋人。']), actor, first)), [['前任', '已分手']]);
+    const next = readRelationshipStatus(frame('许秋和林澄恢复了恋爱关系。'), actor, first);
+    assert.deepEqual(valueOf(next), [['恋人', '交往已确立']]);
+    assert.equal(readRelationshipStatus(frame('下雨了。'), actor, { ...first, targetId: 'other-player' }), null);
+});
+
 test('current status is attributable and retains the original line; card status survives an argument（R-REL-01）', () => {
     const material = '与{{user}}的关系：恋人。';
     const result = readRelationshipStatus(frame('许秋和林澄吵了一架。', [material]), actor);

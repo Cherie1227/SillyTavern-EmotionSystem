@@ -140,7 +140,9 @@ function validBaseline(row, state) {
     return row && validRelationshipValue(row.field, row.value) && text(row.evidenceId) && text(row.quote)
         && (row.characterId === undefined || row.characterId === state.characterId)
         && (row.targetId === undefined || row.targetId === state.targetId)
-        && ((row.source === 'current' && text(row.messageRef)) || (row.source === 'card' && Number.isSafeInteger(row.materialIndex) && row.materialIndex >= 0));
+        && ((['current', 'history'].includes(row.source) && text(row.messageRef))
+            || (row.source === 'card' && Number.isSafeInteger(row.materialIndex) && row.materialIndex >= 0)
+            || (row.source === 'userBackground' && text(row.originRef)));
 }
 
 function actualGrade(effect, requested, proof, sources, lastDecisive) {

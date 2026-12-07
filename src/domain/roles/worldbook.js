@@ -1,4 +1,5 @@
 import { ROLE_MODULES, createRoleSwitch, suggestRoleImport } from './index.js';
+import { sha256 } from '../history/digest.js';
 
 const dateDigits = '[0-9〇零一二三四五六七八九十两]';
 const declaredDate = new RegExp(
@@ -174,6 +175,40 @@ function verbatimExcerpt(content, excerpt) {
     return content.slice(sourceStart, sourceEnd);
 }
 
+/** A legacy import may contain the full entry selected for the first person.
+ * Later, individually confirmed passages in that entry belong to their owner.
+ * Only remove uniquely located whole lines; retain the user's stored original. */
+export function importedProfileMaterials(characterId, importedRoles) {
+    const role = importedRoles.find(person => person.characterId === characterId);
+    const text = role?.profile;
+    if (typeof text !== 'string' || !text.trim()) return [];
+    if (!role.sourceEntryId || role.profileSelection === 'excerpt') return [text];
+    const ranges = [];
+    let sourceDigest = role.sourceEntryDigest;
+    for (const peer of importedRoles) {
+        if (peer.characterId === characterId || peer.sourceEntryId !== role.sourceEntryId || peer.profileSelection !== 'excerpt'
+            || typeof peer.profile !== 'string' || !peer.sourceEntryDigest) continue;
+        // If an older record has no selection flag, strict containment alone
+        // cannot tell a complete entry from deliberately overlapping excerpts.
+        sourceDigest ??= sha256(text);
+        if (sourceDigest !== peer.sourceEntryDigest) continue;
+        const part = peer.profile.trim();
+        if (!part || part.length >= text.trim().length) continue;
+        const start = text.indexOf(part), end = start + part.length;
+        if (start < 0 || start !== text.lastIndexOf(part) || !/(?:^|\n)[\t ]*$/u.test(text.slice(0,start))
+            || !/^[\t ]*(?:\r?\n|$)/u.test(text.slice(end))) continue;
+        ranges.push([start,end]);
+    }
+    const passages = [];
+    let start = 0;
+    for (const [left,right] of ranges.sort((a,b)=>a[0]-b[0])) {
+        if (left > start && text.slice(start,left).trim()) passages.push(text.slice(start,left));
+        start = Math.max(start,right);
+    }
+    if (text.slice(start).trim()) passages.push(text.slice(start));
+    return passages;
+}
+
 export function prepareWorldbookRole(entry, characterName, knownCharacters, importedRoles = [], { profileExcerpt } = {}) {
     if (!entry?.canImport) throw new Error('这个世界书条目已停用或不能收录为角色。');
     const name = normalizeName(characterName);
@@ -207,6 +242,8 @@ export function prepareWorldbookRole(entry, characterName, knownCharacters, impo
         characterName: name,
         characterKind: 'npc',
         profile,
+        profileSelection: explicitExcerpt ? 'excerpt' : 'entry',
+        sourceEntryDigest: sha256(entry.content),
         profileSource: 'world',
         sourceEntryId: entry.entryId,
         trackingEnabled: false,
