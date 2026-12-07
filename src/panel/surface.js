@@ -45,13 +45,20 @@ export function mountPanelSurface(content, settingsHost, { moduleDir, getSnapsho
         onOpenSettings(view) {
             const select = { roles: '#emov2_tab_roles', result: '#emov2_tab_result', settings: '#emov2_tab_settings' }[view] ?? '#emov2_tab_settings';
             content.querySelector(select)?.click();
-            if (!dialog.open) dialog.showModal();
+            if (!dialog.open) {
+                dialog.showModal();
+                dashboard.setCovered(true);
+            }
         } });
     const openButton = createButton(doc, '打开心迹看板', 'menu_button emov2-open-dashboard');
     openButton.setAttribute('aria-haspopup', 'dialog');
     settingsHost.appendChild(openButton);
     close.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => dashboard.focus());
+    dialog.addEventListener('close', () => {
+        if (dialog.open) return;
+        dashboard.setCovered(false);
+        dashboard.focus();
+    });
 
     function installWandEntry() {
         const menu = doc.getElementById('extensionsMenu');
@@ -105,6 +112,10 @@ export function bindPanelViews(content) {
         const scrollArea = content.closest?.('.emov2-dialog-body');
         if (scrollArea) scrollArea.scrollTop = 0;
         if (moveFocus && content.closest?.('.emov2-dialog')?.open) buttons[index].focus({ preventScroll: true });
+        if (index === 1) {
+            // The dashboard selects the tab just before calling showModal in the same task.
+            queueMicrotask(() => views[index].dispatchEvent(new Event('emov2-result-selected')));
+        }
     }
     for (const [index, button] of buttons.entries()) {
         button.addEventListener('click', () => select(index));

@@ -93,6 +93,10 @@ test('T-STOR-05 compressed 120-floor archive restores tenth floor and isolates b
     const child = { ...structuredClone(parent), chatId: 'child' };
     child.chat.length = 10;
     kit.switchTo(child);
+    const display = await kit.api.readCurrent(options);
+    assert.deepEqual(display.state, { xu: 10 });
+    assert.deepEqual(display.activeHeadInput, data(1));
+    assert.equal(JSON.stringify(child.chatMetadata), serialized);
     let view = await kit.api.sync(options);
     assert.deepEqual(view.state, { xu: 10 });
     assert.deepEqual(view.beforeState, { xu: 9 });
@@ -154,7 +158,82 @@ test('D9 persists old-chat initial choice, detects invalid cold bytes, and prese
     assert.deepEqual(kit.ctx().chatMetadata[ROOT_KEY].worldbookRoles, [1]);
     kit.ctx().chatMetadata[ROOT_KEY].archive.records[0].packed.digest = 'broken';
     kit.ctx().chat.pop();
+    await assert.rejects(kit.api.readCurrent(options), /archive-corrupt/);
     await assert.rejects(kit.api.sync(options), /archive-corrupt/);
+});
+
+test('dashboard head read skips prior settlements; returns owned data and replays checked inputs if the saved head is invalid', async () => {
+    const kit = create();
+    let calls = 0;
+    const api = createChatArchive({ getContext: kit.ctx, rulesVersion: 'test-rules', reduce(previous, input) {
+        calls++;
+        return { xu: (previous?.xu ?? 0) + input.observations.xu };
+    } });
+    assert.equal((await api.readCurrent(options)).state, undefined);
+    await kit.api.setRoster(await kit.api.open(options), ['xu'], { xu: { relation: true } });
+    await kit.add('first', 2);
+    await kit.add('second', 3);
+    const full = await api.open(options);
+    assert.equal(calls, 1);
+    calls = 0;
+    const read = await api.readCurrent(options);
+    for (const key of ['state', 'activeHeadInput', 'storedInput', 'roster']) assert.deepEqual(read[key], full[key]);
+    assert.equal(calls, 0);
+    await assert.rejects(api.commit(read, { input: data(6) }), /invalid-view/);
+    read.state.xu = -1;
+    read.roster.roleIds.length = 0;
+    read.activeHeadInput.observations.xu = -1;
+    const owned = await api.readCurrent(options);
+    assert.deepEqual(owned.state, { xu: 5 });
+    assert.deepEqual(owned.roster.roleIds, ['xu']);
+    assert.deepEqual(owned.activeHeadInput, data(3));
+    assert.equal((await api.readCurrent({ currentUserId: 'another' })).state, undefined);
+    const previous = kit.ctx().chatMetadata[ROOT_KEY].archive.head;
+    previous.state.xu = 999;
+    assert.deepEqual((await api.readCurrent(options)).state, { xu: 5 });
+    assert.equal(calls, 2);
+    assert.equal(previous.state.xu, 999);
+    kit.ctx().chat.push({ name: 'user', is_user: true, mes: 'after second' });
+    const unjudged = await api.readCurrent(options);
+    assert.equal(unjudged.storedInput, undefined);
+    assert.deepEqual(unjudged.activeHeadInput, data(3));
+});
+
+test('dashboard read waits for a save and its queued successor; a failed write never leaks provisional state', async () => {
+    const kit = create();
+    await kit.add('first', 2);
+    let resolveStarted, release, fail = true;
+    const started = new Promise(resolve => { resolveStarted = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const api = createChatArchive({ getContext: kit.ctx, rulesVersion: 'test-rules',
+        reduce: (_, input) => ({ xu: input.observations.xu }), async save() {
+            resolveStarted();
+            await gate;
+            if (fail) { fail = false; throw new Error('save failed'); }
+        } });
+    const prior = await api.open(options);
+    const first = api.commit(prior, { input: data(99) });
+    await started;
+    let settled = false;
+    const reading = api.readCurrent(options).then(view => { settled = true; return view; });
+    const second = api.commit(prior, { input: data(7) });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    await assert.rejects(first, /save failed/);
+    await second;
+    const head = await reading;
+    assert.deepEqual(head.state, { xu: 7 });
+    assert.deepEqual(head.activeHeadInput, data(7));
+});
+
+test('switching chats during a dashboard read discards the old result', async () => {
+    const kit = create();
+    await kit.add('original', 4);
+    const pending = kit.api.readCurrent(options);
+    kit.switchTo(chat('different'));
+    await assert.rejects(pending, /archive-stale/);
+    assert.equal((await kit.api.readCurrent(options)).state, undefined);
 });
 
 test('restoring readings checks the hot summary and can read earlier rows without a summary digest (R-STOR-04/05)', async () => {

@@ -10,7 +10,6 @@ export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOp
     const frame = doc.createElement('iframe');
     frame.className = 'emov2-dashboard-frame';
     frame.title = '心迹 · 情绪系统看板';
-    frame.src = new URL('dashboard/index.html?embedded=1&page=relationship', moduleDir).href;
     frame.setAttribute('allow', 'clipboard-write');
 
     const loading = doc.createElement('div');
@@ -24,30 +23,51 @@ export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOp
     loadingClose.textContent = '关闭';
     loadingClose.addEventListener('click', () => dialog.close());
     loading.append(loadingText, loadingClose);
-    dialog.append(frame, loading);
+    dialog.append(loading);
     doc.body.appendChild(dialog);
 
     let ready = false;
     let busy = false;
+    let covered = false;
+    let destroyed = false;
+    let reading;
     let refreshGeneration = 0;
     let focusReturn;
     function send(type, payload = {}) {
         frame.contentWindow?.postMessage({ source: CHANNEL, type, ...payload }, window.location.origin);
     }
-    async function refresh() {
-        const generation = ++refreshGeneration;
-        try {
-            const snapshot = await getSnapshot();
-            if (generation === refreshGeneration) send('snapshot', { snapshot });
-        } catch (error) {
-            if (generation === refreshGeneration) send('notice', { message: `状态暂未读取 · ${error.message}` });
-        }
-        return ready;
+    const visible = () => !destroyed && dialog.open && !doc.hidden;
+    const canRead = () => ready && visible() && !covered;
+    function updateVisibility() {
+        if (ready) send('visibility', { visible: visible() });
+    }
+    function refresh() {
+        ++refreshGeneration;
+        if (!canRead()) return Promise.resolve(ready);
+        // Multiple host events often describe the same finished turn. Read only
+        // the latest state; if it changes during an actual read, take one more.
+        reading ??= Promise.resolve().then(async () => {
+            try {
+                while (canRead()) {
+                    const generation = refreshGeneration;
+                    try {
+                        const snapshot = await getSnapshot();
+                        if (canRead() && generation === refreshGeneration) send('snapshot', { snapshot });
+                    } catch (error) {
+                        if (canRead() && generation === refreshGeneration) send('notice', { message: `状态暂未读取 · ${error.message}` });
+                    }
+                    if (generation === refreshGeneration) break;
+                }
+                return ready;
+            } finally {
+                reading = undefined;
+            }
+        });
+        return reading;
     }
     frame.addEventListener('load', () => {
-        ready = false;
-        loadingText.textContent = '正在读取当前聊天…';
-        // The React bridge sends ready after installing its message listener.
+        // Child effects can post ready before slow media finish loading.
+        if (!ready) loadingText.textContent = '正在读取当前聊天…';
     });
     frame.addEventListener('error', () => {
         loading.hidden = false;
@@ -61,6 +81,7 @@ export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOp
         if (message.type === 'ready') {
             ready = true;
             loading.hidden = true;
+            updateVisibility();
             void refresh();
         } else if (message.type === 'close') dialog.close();
         else if (message.type === 'settings') onOpenSettings?.(message.view);
@@ -84,11 +105,19 @@ export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOp
         }
     }
     window.addEventListener('message', receive);
+    function documentVisibilityChanged() {
+        updateVisibility();
+        void refresh();
+    }
+    doc.addEventListener('visibilitychange', documentVisibilityChanged);
     dialog.addEventListener('cancel', event => {
         event.preventDefault();
         dialog.close();
     });
     dialog.addEventListener('close', () => {
+        if (dialog.open) return;
+        ++refreshGeneration;
+        updateVisibility();
         if (focusReturn?.isConnected) focusReturn.focus();
     });
     return {
@@ -96,13 +125,28 @@ export function mountDashboard({ moduleDir, getSnapshot, onJudge, onCancel, onOp
             if (dialog.open) return;
             focusReturn = opener;
             dialog.showModal();
+            if (!frame.parentNode) {
+                frame.src = new URL('dashboard/index.html?embedded=1&page=relationship', moduleDir).href;
+                dialog.prepend(frame);
+            }
+            updateVisibility();
             void refresh();
         },
         refresh,
+        setCovered(value) {
+            if (value === covered) return;
+            covered = value;
+            void refresh();
+        },
         notify(message) { send('notice', { message }); },
         focus() { if (dialog.open) frame.focus(); },
         isOpen: () => dialog.open,
         get ready() { return ready; },
-        destroy() { window.removeEventListener('message', receive); dialog.remove(); },
+        destroy() {
+            destroyed = true;
+            doc.removeEventListener('visibilitychange', documentVisibilityChanged);
+            window.removeEventListener('message', receive);
+            dialog.remove();
+        },
     };
 }

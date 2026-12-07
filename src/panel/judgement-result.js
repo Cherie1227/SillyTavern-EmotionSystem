@@ -80,12 +80,45 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
     const floor = root.querySelector('#emov2_judge_floor');
     const summary = root.querySelector('#emov2_judge_outcome');
     const attempt = root.querySelector('#emov2_judge_attempt');
+    const view = root.querySelector('#emov2_view_result');
     const cards = root.querySelector('#emov2_judge_cards');
     const diagnostic = root.querySelector('#emov2_judge_diagnostics');
     const diagnosticList = root.querySelector('#emov2_judge_diagnostic_list');
     const raw = root.querySelector('#emov2_judge_raw');
     const rawData = root.querySelector('#emov2_judge_observations');
     let hasAcceptedResult = false;
+    let pendingCards;
+    let pendingRaw;
+
+    function resultVisible() {
+        return !view?.hidden && !root.closest?.('dialog:not([open])');
+    }
+
+    function renderCardsIfVisible() {
+        if (!pendingCards || !resultVisible()) return;
+        renderJudgementCards(cards, pendingCards);
+        pendingCards = undefined;
+    }
+
+    function setCards(payload) {
+        pendingCards = payload;
+        if (payload) renderCardsIfVisible();
+        else cards.replaceChildren();
+    }
+
+    function renderRawIfOpen() {
+        if (!raw.open || !pendingRaw || !resultVisible()) return;
+        rawData.textContent = JSON.stringify(pendingRaw, null, 2);
+        pendingRaw = undefined;
+    }
+
+    function setRaw(payload) {
+        pendingRaw = payload;
+        raw.hidden = !payload;
+        if (!payload) raw.open = false;
+        if (raw.open) renderRawIfOpen();
+        else rawData.textContent = '';
+    }
 
     function showAttempt(message = '') {
         attempt.textContent = message;
@@ -100,13 +133,11 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         floor.textContent = '';
         summary.textContent = NO_RESULT;
         summary.dataset.level = '';
-        cards.replaceChildren();
+        setCards(undefined);
         diagnosticList.replaceChildren();
         diagnostic.open = false;
         diagnostic.hidden = true;
-        rawData.textContent = '';
-        raw.open = false;
-        raw.hidden = true;
+        setRaw(undefined);
     }
 
     function publish(result, turn, { calculation, issues = [], notices = [], relationshipStatuses = [], vitals,
@@ -132,30 +163,25 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         if (accepted) {
             hasAcceptedResult = true;
             const { sections: observations, failedSections, truncated } = result.parsed;
-            renderJudgementCards(cards, {
+            setCards({
                 participants: roles, observations, calculation, currentUserId, currentUserName, failedSections, relationshipStatuses, vitals,
             });
             const note = truncated ? '模型输出被截断，已保留通过校验的分区。' : committed ? '判定已保存。' : '试跑已完成。';
             summary.textContent = [note, ...notices].join(' ');
             summary.dataset.level = diagnostics.length || failedSections.length || notices.length ? 'warn' : 'ok';
-            rawData.textContent = JSON.stringify({ observations, calculation, failedSections, diagnostics,
-                ...(relationshipStatuses.length && { relationshipStatuses }) }, null, 2);
-            raw.hidden = false;
+            setRaw({ observations, calculation, failedSections, diagnostics,
+                ...(relationshipStatuses.length && { relationshipStatuses }) });
         } else {
             const local = relationshipStatuses.length > 0;
-            cards.replaceChildren();
-            rawData.textContent = '';
             raw.open = false;
-            raw.hidden = true;
             if (local) {
                 const available = new Set(relationshipStatuses.map(row => row.characterId));
-                renderJudgementCards(cards, {
+                setCards({
                     participants: roles.filter(row => available.has(row.characterId)).map(role => ({ ...role, modules: ['relationship'] })),
                     currentUserId, currentUserName, relationshipStatuses,
                 });
-                rawData.textContent = JSON.stringify({ relationshipStatuses, diagnostics }, null, 2);
-                raw.hidden = false;
-            }
+            } else setCards(undefined);
+            setRaw(local ? { relationshipStatuses, diagnostics } : undefined);
             summary.textContent = [...(local ? ['已显示本地关系资料。'] : []), failure, ...notices].join(' ');
             summary.dataset.level = local ? 'warn' : 'error';
         }
@@ -169,6 +195,11 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         if (navigate) showResult?.();
     }
 
+    view?.addEventListener('emov2-result-selected', () => {
+        renderCardsIfVisible();
+        renderRawIfOpen();
+    });
+    raw?.addEventListener('toggle', renderRawIfOpen);
     back?.addEventListener('click', () => showRoles?.());
     return { clear, publish, showAttempt };
 }

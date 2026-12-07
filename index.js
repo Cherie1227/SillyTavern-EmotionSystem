@@ -450,9 +450,9 @@ async function mount() {
     const dashboard = mountPanelSurface(wrapper, host, {
         moduleDir: MODULE_DIR,
         async getSnapshot() {
-            const context = getContext();
             const currentUserId = await getCurrentUserId();
-            const view = context.chatId ? await archive.open({ currentUserId }) : null;
+            const context = getContext();
+            const view = context.chatId ? await archive.readCurrent({ currentUserId }) : null;
             return buildDashboardSnapshot({ view, people: listJudgementParticipants(), currentUserId,
                 currentUserName: context.name1, busy: Boolean(liveRuntime?.pending()), version: await version });
         },

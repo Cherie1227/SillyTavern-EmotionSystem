@@ -100,9 +100,15 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             && messagesOf(ctx.chat, effectiveBody).every((item, index) => item === ticket.messages[index]);
     }
 
-    async function open({ currentUserId = null } = {}) {
-        const pending = writes.get(getContext()?.chatMetadata);
-        if (pending) await pending;
+    async function loadHead(currentUserId) {
+        const metadata = getContext()?.chatMetadata;
+        let pending = writes.get(metadata);
+        while (pending) {
+            await pending;
+            const latest = writes.get(metadata);
+            if (latest === pending) break;
+            pending = latest;
+        }
         const ticket = prepare(currentUserId);
         const { aligned } = ticket;
         const last = aligned.index.entries.at(-1);
@@ -110,6 +116,26 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         const known = Boolean(head && last?.variant.turnId === head.variant.turnId);
         const payload = head ? await readArchiveRecord(head) : undefined;
         const state = withPresentation(await replayArchive(aligned.active, reduce, aligned.archive.head), payload?.presentation);
+        return { ticket, last, head, known, payload, state };
+    }
+
+    // A panel reader needs the verified active result, not a rejudgement baseline or a write ticket.
+    async function readCurrent({ currentUserId = null } = {}) {
+        const ctx = getContext();
+        const metadata = ctx?.chatMetadata;
+        const owner = ctx && ownerOf(ctx);
+        const session = currentSession();
+        const { ticket, known, payload, state } = await loadHead(currentUserId);
+        if (ticket.metadata !== metadata || ticket.owner !== owner || ticket.session !== session || !fresh(ticket)) {
+            throw new Error('archive-stale');
+        }
+        return { state, activeHeadInput: payload?.input, storedInput: known ? payload?.input : undefined,
+            roster: structuredClone(ticket.aligned.archive.roster) };
+    }
+
+    async function open({ currentUserId = null } = {}) {
+        const { ticket, last, head, known, payload, state } = await loadHead(currentUserId);
+        const { aligned } = ticket;
         const priorRecords = aligned.active.slice(0, -1);
         const previous = priorRecords.at(-1);
         const activeHeadBeforeState = previous ? withPresentation(await replayArchive(priorRecords, reduce),
@@ -248,5 +274,5 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         return open({ currentUserId: ticket.currentUserId });
     }
 
-    return { open, commit, sync, chooseInit, setRoster };
+    return { readCurrent, open, commit, sync, chooseInit, setRoster };
 }
