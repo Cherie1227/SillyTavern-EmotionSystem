@@ -39,6 +39,17 @@ function setup(existing = false) {
     return { controls, callbacks, choices, runs, pane, context, refresh: () => callbacks.onView(view), cancelled: () => cancellations };
 }
 
+test('看板可调用真实面板的手动判定接口，不用底层 runtime 冒充', async () => {
+    const { pane, runs } = setup(true);
+    const response = await pane.runManual({ roleIds: ['lin'], modules: { lin: { emotion: true } }, includeAuthor: false });
+    assert.equal(response.status, 'accepted');
+    assert.equal(response.message, '已保存到本聊天。');
+    assert.equal(typeof pane.runtime.runManual, 'undefined');
+    assert.deepEqual(runs[0].selectedIds, new Set(['lin']));
+    assert.deepEqual(runs[0].moduleSwitches, { lin: { emotion: true } });
+    assert.equal(runs[0].includeAuthorMarkup, false);
+});
+
 test('首次普通判定直接用快速建档，已有档案的普通重判不强制重新建档', async () => {
     const { controls, pane, choices, runs } = setup();
     assert.equal(controls.init_mode.value, 'quick');

@@ -30,7 +30,7 @@ function judgeSwitches(value) {
 }
 
 export function createDashboardCommands({
-    getConfig, persist, getPeople, getRoleStore, importer, runtime, updater, fetchModelList, testConnection,
+    getConfig, persist, getPeople, getRoleStore, importer, runtime, runManual, updater, fetchModelList, testConnection,
 }) {
     const configResult = message => ({ config: dashboardConfig(getConfig()), message });
     async function handle(type, payload = {}) {
@@ -125,7 +125,9 @@ export function createDashboardCommands({
         if (type === 'role-judge') {
             const ids = roleIds(payload.roster, getPeople());
             if (!ids.length) throw new Error('请至少选择一位角色。');
-            const result = await runtime.runManual({ roleIds: ids, modules: judgeSwitches(payload.moduleSwitches), includeAuthor: payload.includeAuthor === true });
+            if (typeof runManual !== 'function') throw new Error('手动判定面板尚未就绪，请重新打开看板。');
+            const result = await runManual({ roleIds: ids, modules: judgeSwitches(payload.moduleSwitches), includeAuthor: payload.includeAuthor === true });
+            if (!result) throw new Error('已有判定正在进行，请等待完成或先取消。');
             return { result, message: result?.message ?? (result?.status === 'accepted' ? '判定已保存到本聊天。' : '判定流程已结束，请查看结果。') };
         }
         if (type === 'extension-check') return { status: await updater.check() };

@@ -524,7 +524,9 @@ async function mount() {
     }
     const commands = createDashboardCommands({
         getConfig: () => cfg, persist, getPeople: listJudgementParticipants, getRoleStore,
-        importer, runtime: judgementPanel.runtime, updater,
+        // Manual judgement includes the panel's initialization and result flow;
+        // the low-level turn runtime deliberately does not expose runManual.
+        importer, runtime: judgementPanel.runtime, runManual: judgementPanel.runManual, updater,
         fetchModelList: patch => fetchModelList(Date.now, dashboardConfigWithPatch(cfg, patch), true),
         testConnection: async patch => {
             const result = await testApiConnection(dashboardConfigWithPatch(cfg, patch));

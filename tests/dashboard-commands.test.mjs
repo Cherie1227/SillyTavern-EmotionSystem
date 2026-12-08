@@ -31,8 +31,8 @@ function harness(overrides = {}) {
             setRoster: async (...args) => calls.push(['setRoster', ...args]),
             initialize: async (...args) => calls.push(['initialize', ...args]),
             listAnimaBackgrounds: async () => [],
-            runManual: async options => { calls.push(['runManual', options]); return { status: 'accepted', message: '已写入真实判定' }; },
         },
+        runManual: async options => { calls.push(['runManual', options]); return { status: 'accepted', message: '已写入真实判定' }; },
         updater: { check: async () => 'available', update: async () => 'updated' },
         fetchModelList: async () => ({ config: dashboardConfig(config), ids: ['model-a'] }),
         testConnection: async () => ({ latencyMs: 12 }),
@@ -75,7 +75,7 @@ test('世界书逐条收录并如实返回部分成功，失败条目不伪装�
     assert.match(response.message, /已收录 1 条，1 条未收录/);
 });
 
-test('手动判定调用 runtime.runManual，并传递角色、模块和作者玩法范围', async () => {
+test('手动判定调用真实面板 runManual，并传递角色、模块和作者玩法范围', async () => {
     const { commands, calls } = harness();
     const response = await commands.handle('role-judge', {
         roster: ['actor'], moduleSwitches: { actor: { emotion: true, relation: false } }, includeAuthor: true,
@@ -84,6 +84,10 @@ test('手动判定调用 runtime.runManual，并传递角色、模块和作者�
     const call = calls.find(([name]) => name === 'runManual');
     assert.deepEqual(call[1], { roleIds: ['actor'], modules: { actor: { emotion: true, relation: false } }, includeAuthor: true });
     await assert.rejects(commands.handle('role-judge', { roster: ['stranger'] }), /不属于当前聊天/);
+    const missingPanel = harness({ runManual: undefined });
+    await assert.rejects(missingPanel.commands.handle('role-judge', { roster: ['actor'] }), /手动判定面板尚未就绪/);
+    const alreadyRunning = harness({ runManual: async () => undefined });
+    await assert.rejects(alreadyRunning.commands.handle('role-judge', { roster: ['actor'] }), /已有判定正在进行/);
 });
 
 test('真实时间线提供最近记录与情绪历史，快照保留五区、角色和正文摘要', async () => {

@@ -109,11 +109,20 @@ export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCan
         } else if (typeof message.requestId === 'string' && message.requestId && onRequest) {
             const requestId = message.requestId;
             const { type, requestId: ignored, ...payload } = message;
+            const judging = type === 'role-judge';
+            if (judging && busy) {
+                send('config-response', { requestId, ok: false, message: '已有判定正在进行，请等待完成或先取消。' });
+                return;
+            }
+            if (judging) { busy = true; send('judging', { busy: true }); }
             void Promise.resolve(onRequest(type, payload)).then(result => {
                 send('config-response', { ...(result && typeof result === 'object' ? result : {}), requestId, ok: true });
             }).catch(error => {
                 send('config-response', { requestId, ok: false, message: error?.message ?? '操作未完成' });
-            }).finally(() => { void refresh(); });
+            }).finally(() => {
+                if (judging) { busy = false; send('judging', { busy: false }); }
+                void refresh();
+            });
         }
     }
     window.addEventListener('message', receive);

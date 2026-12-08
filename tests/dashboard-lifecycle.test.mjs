@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountDashboard } from '../src/panel/dashboard.js';
 
-function fixture(t, getSnapshot, version) {
+function fixture(t, getSnapshot, version, handlers = {}) {
     const doc = new EventTarget(), win = new EventTarget(), messages = [];
     const elements = new Map();
     function element(tag) {
@@ -25,20 +25,20 @@ function fixture(t, getSnapshot, version) {
     const oldWindow = globalThis.window, oldDocument = globalThis.document;
     globalThis.window = win;
     globalThis.document = doc;
-    const board = mountDashboard({ moduleDir: new URL('/extension/', win.location.origin), getSnapshot, version });
+    const board = mountDashboard({ moduleDir: new URL('/extension/', win.location.origin), getSnapshot, version, ...handlers });
     t.after(() => {
         board.destroy();
         if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
         if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument;
     });
     const frame = elements.get('iframe'), dialog = elements.get('dialog');
-    function ready() {
+    function receive(data) {
         win.dispatchEvent(Object.assign(new Event('message'), {
-            origin: win.location.origin, source: frame.contentWindow,
-            data: { source: 'emotion-system-dashboard', type: 'ready' },
+            origin: win.location.origin, source: frame.contentWindow, data,
         }));
     }
-    return { board, doc, frame, dialog, messages, ready };
+    function ready() { receive({ source: 'emotion-system-dashboard', type: 'ready' }); }
+    return { board, doc, frame, dialog, messages, ready, receive };
 }
 
 test('hidden boards do not fetch data, late iframe load preserves a live bridge, and bursts use one read', async t => {
@@ -109,4 +109,34 @@ test('a later chat invalidates a running snapshot, and closing drops a queued st
     dialog.close();
     await queued;
     assert.equal(calls, 2);
+});
+
+test('manual judge requests expose pending state, reject duplicates, and always release the button', async t => {
+    let finish, calls = 0;
+    const { board, ready, receive, messages } = fixture(t, async () => ({ busy: false }), undefined, {
+        onRequest(type, payload) {
+            calls++;
+            assert.equal(type, 'role-judge');
+            if (payload.roster[0] === 'broken') return Promise.reject(new Error('模型暂时不可用'));
+            return new Promise(resolve => { finish = resolve; });
+        },
+    });
+    board.open();
+    ready();
+    receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: 'manual-1', roster: ['actor'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    assert.equal(messages.filter(message => message.type === 'judging').at(-1)?.busy, true);
+    receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: 'duplicate', roster: ['actor'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    assert.ok(messages.some(message => message.requestId === 'duplicate' && message.ok === false && /已有判定/.test(message.message)));
+    finish({ result: { status: 'accepted' }, message: '已保存到本聊天。' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(messages.some(message => message.requestId === 'manual-1' && message.ok === true && message.result.status === 'accepted'));
+    assert.equal(messages.filter(message => message.type === 'judging').at(-1).busy, false);
+    receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: 'manual-2', roster: ['broken'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(messages.some(message => message.requestId === 'manual-2' && message.ok === false && message.message === '模型暂时不可用'));
+    assert.deepEqual(messages.filter(message => message.type === 'judging').map(message => message.busy), [true, false, true, false]);
 });

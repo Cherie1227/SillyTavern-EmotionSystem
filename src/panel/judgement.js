@@ -466,6 +466,7 @@ export function bindJudgementPanel(root, {
     return {
         refreshRoles,
         runtime,
+        runManual,
         runLatest: characterId => runManual({ characterId }),
         invalidate() { runtime.cancel(); clearResult(); refreshRoles(); },
         resetChat() {
