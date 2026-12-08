@@ -317,7 +317,7 @@ export function bindJudgementPanel(root, {
         },
     });
 
-    async function runManual({ characterId, override = false, rebuild = false } = {}) {
+    async function runManual({ characterId, override = false, rebuild = false, roleIds, modules, includeAuthor } = {}) {
         if (manualRequest) return;
         if (selection === null) refreshRoles();
         const request = {};
@@ -329,14 +329,14 @@ export function bindJudgementPanel(root, {
         cancel.disabled = false;
         status.textContent = rebuild ? '正在重建起点并回放已保存的楼层…' : '正在判定最新一楼…';
         try {
-            const ids = characterId ? [characterId] : formIds();
+            const ids = characterId ? [characterId] : Array.isArray(roleIds) ? [...roleIds] : formIds();
             const options = bootstrapOptions(ids);
             if (needsInit) {
                 await runtime.initialize(options.mode, ids, options);
                 if (manualRequest !== request || request.cancelled) return;
             }
-            const result = await runtime.run({ trigger: 'manual', selectedIds: new Set(ids), moduleSwitches: analysisFlags,
-                includeAuthorMarkup: characterId ? true : readAuthor?.checked === true,
+            const result = await runtime.run({ trigger: 'manual', selectedIds: new Set(ids), moduleSwitches: modules ?? analysisFlags,
+                includeAuthorMarkup: includeAuthor ?? (characterId ? true : readAuthor?.checked === true),
                 ...(override && { bootstrapOverride: rebuild ? { mode: options.mode, useAnima: options.useAnima, rebuild } : options }) });
             if (manualRequest !== request) return;
             if (result.status === 'rebuilt') {

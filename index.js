@@ -24,7 +24,9 @@ import { bindInputPanel } from './src/panel/intake.js';
 import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
 import { importedProfileMaterials } from './src/domain/roles/worldbook.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
-import { buildDashboardSnapshot } from './src/panel/dashboard-snapshot.js';
+import { buildDashboardSnapshot, readDashboardTimeline } from './src/panel/dashboard-snapshot.js';
+import { dashboardConfig, dashboardConfigWithPatch } from './src/panel/dashboard-config.js';
+import { createDashboardCommands } from './src/panel/dashboard-commands.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
 import { bindInjectionLimit, bindInjectionSettings } from './src/panel/injection-settings.js';
 import { bindJudgePrompt } from './src/panel/judge-prompt.js';
@@ -34,6 +36,7 @@ import { createChatArchive } from './src/platform/chat-archive.js';
 import { createExtensionUpdater } from './src/platform/extension-update.js';
 import { makeGuard } from './src/platform/context.js';
 import { createTurnRuntime } from './src/platform/turn-runtime.js';
+import { createVitalProjection } from './src/platform/turn-vitals.js';
 import { publishTurnInjection } from './src/platform/injection.js';
 import { settleTurn } from './src/domain/turn.js';
 import { installEventHooks, turnEventHandlers } from './src/platform/events.js';
@@ -235,9 +238,12 @@ function showModelFetchBusy(busy) {
     button.classList.toggle('emov2-busy', busy);
 }
 
-async function fetchModelList(now = Date.now) {
-    if (activeModelFetch) return;
-    const request = cfg;
+async function fetchModelList(now = Date.now, config = cfg, rethrow = false) {
+    if (activeModelFetch) {
+        if (rethrow) throw new Error('模型列表正在拉取，请稍候。');
+        return;
+    }
+    const request = config;
     activeModelFetch = request;
     showModelFetchBusy(true);
     log('info', `拉取模型表：${normalizeBase(cfg.apiUrl) || '(未填地址)'}`);
@@ -254,10 +260,12 @@ async function fetchModelList(now = Date.now) {
                 log('info', `模型名原本空着，已填入排序第一的 ${first}`);
             }
         }
+        return { ...result, config: dashboardConfig(cfg) };
     } catch (error) {
         if (activeModelFetch !== request) return;
         const kind = error instanceof ApiError ? error.kind : 'unknown';
         log('err', `[${kind}] ${error?.message ?? error}`);
+        if (rethrow) throw error;
     } finally {
         if (activeModelFetch === request) {
             activeModelFetch = null;
@@ -364,6 +372,13 @@ function listJudgementParticipants() {
     });
 }
 
+async function testApiConnection(config) {
+    return callModel(config, [
+        { role: 'system', content: 'You are a terse test endpoint. Reply with exactly: OK' },
+        { role: 'user', content: 'ping' },
+    ], { timeoutMs: 60_000 });
+}
+
 async function testApi() {
     const badge = document.getElementById('emov2_api_badge');
     if (badge) {
@@ -372,10 +387,7 @@ async function testApi() {
     }
     log('info', `测试连接：${cfg.apiMode === 'quiet' ? '酒馆当前连接' : `${cfg.model} @ ${cfg.apiUrl}`}`);
     try {
-        const result = await callModel(cfg, [
-            { role: 'system', content: 'You are a terse test endpoint. Reply with exactly: OK' },
-            { role: 'user', content: 'ping' },
-        ], { timeoutMs: 60_000 });
+        const result = await testApiConnection(cfg);
         log('ok', `连接正常 · ${result.latencyMs}ms · 返回「${result.content.slice(0, 60)}」`);
         if (result.usage) log('info', `用量 ${JSON.stringify(result.usage)}`);
         if (badge) {
@@ -421,9 +433,10 @@ async function mount() {
         .then(response => response.ok ? response.json() : null)
         .then(manifest => typeof manifest?.version === 'string' ? manifest.version.trim() : undefined)
         .catch(() => undefined);
+    const updater = createExtensionUpdater({ moduleDir: MODULE_DIR, getRequestHeaders });
     bindExtensionUpdate(wrapper, {
         version,
-        updater: createExtensionUpdater({ moduleDir: MODULE_DIR, getRequestHeaders }),
+        updater,
         reload: () => window.location.reload(),
     });
 
@@ -479,35 +492,55 @@ async function mount() {
             return liveRuntime;
         },
     });
-    const dashboard = mountPanelSurface(wrapper, host, {
-        moduleDir: MODULE_DIR,
-        version,
-        async getSnapshot() {
-            const currentUserId = await getCurrentUserId();
-            const context = getContext();
-            const view = context.chatId ? await archive.readCurrent({ currentUserId }) : null;
-            return buildDashboardSnapshot({ view, people: listJudgementParticipants(), currentUserId,
-                currentUserName: context.name1, busy: Boolean(liveRuntime?.pending()), version: await version });
+    const vitalProjection = createVitalProjection();
+    const importer = createWorldbookRoleImporter({
+        async getAssociatedBooks(context) {
+            const worldbook = await readWorldbookHost();
+            return associatedWorldbookNames(context, {
+                globalSelect: worldbook?.selected_world_info ?? context.worldInfoSettings?.globalSelect,
+                charLore: worldbook?.world_info?.charLore ?? context.worldInfoSettings?.charLore,
+            });
         },
+        async loadBook(name, context) {
+            if (typeof context.loadWorldInfo === 'function') return context.loadWorldInfo(name);
+            return (await readWorldbookHost())?.loadWorldInfo?.(name);
+        },
+    });
+    async function getSnapshot() {
+        const currentUserId = await getCurrentUserId();
+        const context = getContext();
+        const view = context.chatId ? await archive.open({ currentUserId }) : null;
+        const people = listJudgementParticipants();
+        const [timeline, vitals] = view ? await Promise.all([readDashboardTimeline(view, people), vitalProjection.forView(view)]) : [{}, {}];
+        return buildDashboardSnapshot({ view, people, currentUserId, config: cfg, importedRoles: readWorldbookRoles(),
+            currentUserName: context.name1, busy: Boolean(liveRuntime?.pending()), version: await version, timeline, vitals });
+    }
+    async function getRoleStore() {
+        const currentUserId = await getCurrentUserId();
+        const context = getContext();
+        const view = context.chatId ? await archive.open({ currentUserId }) : null;
+        return buildDashboardSnapshot({ view, people: listJudgementParticipants(), currentUserId, config: cfg,
+            importedRoles: readWorldbookRoles(), currentUserName: context.name1, version: await version }).roleStore;
+    }
+    const commands = createDashboardCommands({
+        getConfig: () => cfg, persist, getPeople: listJudgementParticipants, getRoleStore,
+        importer, runtime: judgementPanel.runtime, updater,
+        fetchModelList: patch => fetchModelList(Date.now, dashboardConfigWithPatch(cfg, patch), true),
+        testConnection: async patch => {
+            const result = await testApiConnection(dashboardConfigWithPatch(cfg, patch));
+            return { latencyMs: result.latencyMs };
+        },
+    });
+    const dashboard = mountPanelSurface(wrapper, host, {
+        moduleDir: MODULE_DIR, version, getSnapshot,
+        onRequest: commands.handle,
         onJudge: characterId => judgementPanel.runLatest(characterId),
         onCancel: () => liveRuntime?.cancel(),
     });
     // The settings dialog and the separate master toggle are now in the document.
     bindInputs();
     const rolePanel = bindWorldbookRolePanel(wrapper, {
-        importer: createWorldbookRoleImporter({
-            async getAssociatedBooks(context) {
-                const worldbook = await readWorldbookHost();
-                return associatedWorldbookNames(context, {
-                    globalSelect: worldbook?.selected_world_info ?? context.worldInfoSettings?.globalSelect,
-                    charLore: worldbook?.world_info?.charLore ?? context.worldInfoSettings?.charLore,
-                });
-            },
-            async loadBook(name, context) {
-                if (typeof context.loadWorldInfo === 'function') return context.loadWorldInfo(name);
-                return (await readWorldbookHost())?.loadWorldInfo?.(name);
-            },
-        }),
+        importer,
         getKnownCharacters: () => listParticipants(),
         onImported() {
             redrawMatrix();

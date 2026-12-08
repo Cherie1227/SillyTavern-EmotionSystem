@@ -1,7 +1,7 @@
 const CHANNEL = 'emotion-system-dashboard';
 
 /** The immersive UI is a same-origin, static part of this extension. */
-export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCancel, onOpenSettings }) {
+export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCancel, onOpenSettings, onRequest }) {
     const doc = document;
     const dialog = doc.createElement('dialog');
     dialog.className = 'emov2-dashboard-dialog';
@@ -106,6 +106,14 @@ export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCan
                     send('judging', { busy: false });
                     void refresh();
                 });
+        } else if (typeof message.requestId === 'string' && message.requestId && onRequest) {
+            const requestId = message.requestId;
+            const { type, requestId: ignored, ...payload } = message;
+            void Promise.resolve(onRequest(type, payload)).then(result => {
+                send('config-response', { ...(result && typeof result === 'object' ? result : {}), requestId, ok: true });
+            }).catch(error => {
+                send('config-response', { requestId, ok: false, message: error?.message ?? '操作未完成' });
+            }).finally(() => { void refresh(); });
         }
     }
     window.addEventListener('message', receive);

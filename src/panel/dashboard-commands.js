@@ -1,0 +1,138 @@
+import { dashboardConfig, dashboardPatch } from './dashboard-config.js';
+import { dashboardWorldbooks } from './dashboard-snapshot.js';
+import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile, findProfile } from '../profiles.js';
+
+const commands = new Set(['config-load', 'config-save', 'config-models', 'config-test', 'config-profile',
+    'roles-load', 'role-save-overrides', 'role-save-roster', 'worldbook-list', 'worldbook-import',
+    'role-init', 'role-anima', 'role-judge', 'extension-check', 'extension-update']);
+const injectionKeys = ['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject'];
+const judgeKeys = ['emotion', 'desire', 'relation', 'personality', 'state'];
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+const string = (value, label, max = 100000) => {
+    if (typeof value !== 'string' || value.length > max) throw new TypeError(`${label}格式无效`);
+    return value;
+};
+function roleIds(value, people) {
+    if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !id.trim())) throw new TypeError('角色名单格式无效');
+    const known = new Set(people.filter(person => person.kind !== 'user').map(person => person.key));
+    if (value.some(id => !known.has(id))) throw new Error('判定名单中有不属于当前聊天的角色，请刷新。');
+    return [...new Set(value)];
+}
+function judgeSwitches(value) {
+    const input = object(value) ?? {};
+    return Object.fromEntries(Object.entries(input).map(([id, flags]) => {
+        if (!object(flags)) throw new TypeError('角色判定模块格式无效');
+        return [id, Object.fromEntries(Object.entries(flags).map(([key, enabled]) => {
+            if (!judgeKeys.includes(key) || typeof enabled !== 'boolean') throw new TypeError('角色判定模块格式无效');
+            return [key, enabled];
+        }))];
+    }));
+}
+
+export function createDashboardCommands({
+    getConfig, persist, getPeople, getRoleStore, importer, runtime, updater, fetchModelList, testConnection,
+}) {
+    const configResult = message => ({ config: dashboardConfig(getConfig()), message });
+    async function handle(type, payload = {}) {
+        if (!commands.has(type)) throw new Error('看板不支持这个操作。');
+        if (!object(payload)) throw new TypeError('操作参数格式无效');
+        if (type === 'config-load') return configResult('已读取插件配置。');
+        if (type === 'config-save') {
+            const patch = dashboardPatch(payload.patch);
+            await persist(patch);
+            return configResult('设置已保存到插件。');
+        }
+        if (type === 'config-models') return fetchModelList(dashboardPatch(payload.patch ?? {}));
+        if (type === 'config-test') return testConnection(dashboardPatch(payload.patch ?? {}));
+        if (type === 'config-profile') {
+            const kind = payload.kind === 'model' ? 'model' : payload.kind === 'setting' ? 'setting' : null;
+            if (!kind || !['save', 'load', 'remove'].includes(payload.action)) throw new TypeError('方案操作无效');
+            const listKey = kind === 'model' ? 'modelProfiles' : 'settingProfiles';
+            const activeKey = kind === 'model' ? 'activeModelProfile' : 'activeSettingProfile';
+            const fields = kind === 'model' ? MODEL_FIELDS : SETTING_FIELDS;
+            const cfg = getConfig();
+            const name = string(payload.name ?? '', '方案名称', 120).trim();
+            if (!name && payload.action !== 'remove') {
+                await persist({ [activeKey]: '' });
+                return configResult('已取消方案关联。');
+            }
+            if (!name) throw new Error('请先选择方案。');
+            if (payload.action === 'save') {
+                const values = pickFields(dashboardPatch(payload.values ?? {}), fields);
+                if (Object.keys(dashboardPatch(payload.values ?? {})).some(key => !fields.includes(key))) throw new TypeError('方案包含其他分组的字段');
+                await persist({ [listKey]: upsertProfile(cfg[listKey], name, values), [activeKey]: name });
+                return configResult(`方案“${name}”已保存到插件。`);
+            }
+            if (payload.action === 'load') {
+                const profile = findProfile(cfg[listKey], name);
+                if (!profile) throw new Error('方案不存在，请刷新后重试。');
+                await persist({ ...pickFields(profile, fields), [activeKey]: name });
+                return configResult(`已载入方案“${name}”。`);
+            }
+            await persist({ [listKey]: removeProfile(cfg[listKey], name), [activeKey]: cfg[activeKey] === name ? '' : cfg[activeKey] });
+            return configResult(`方案“${name}”已删除。`);
+        }
+        if (type === 'roles-load') return { roleStore: await getRoleStore() };
+        if (type === 'role-save-overrides') {
+            const patch = dashboardPatch({ characterModuleOverrides: payload.overrides ?? {} });
+            await persist(patch);
+            return { roleStore: await getRoleStore(), message: '角色模块覆盖已保存到插件。' };
+        }
+        if (type === 'role-save-roster') {
+            const ids = roleIds(payload.roster, getPeople());
+            await runtime.setRoster(ids, judgeSwitches(payload.moduleSwitches));
+            return { roleStore: await getRoleStore(), message: '本聊天的自动判定名单已保存。' };
+        }
+        if (type === 'worldbook-list') return dashboardWorldbooks(await importer.list({ knownCharacters: getPeople() }));
+        if (type === 'worldbook-import') {
+            if (!Array.isArray(payload.requests) || !payload.requests.length || payload.requests.length > 100) throw new TypeError('收录清单格式无效');
+            const results = [];
+            for (const item of payload.requests) {
+                const candidate = object(item?.candidate);
+                if (!candidate) throw new TypeError('世界书条目格式无效');
+                const request = {
+                    book: string(candidate.book, '世界书名称', 500), entryId: string(candidate.entryId, '条目标识', 2000),
+                    characterName: string(item.name, '角色名', 80), expectedContent: string(candidate.content, '条目原文'),
+                    expectedSourceSignature: string(candidate.sourceSignature, '条目版本标识', 100000),
+                    profileExcerpt: string(item.excerpt ?? '', '角色资料', 200000),
+                };
+                try {
+                    const role = await importer.confirm(request, { knownCharacters: getPeople() });
+                    results.push({ id: candidate.id, ok: true, name: role.characterName, characterId: role.characterId });
+                } catch (error) {
+                    results.push({ id: candidate.id, ok: false, name: request.characterName, message: error.message });
+                }
+            }
+            const succeeded = results.filter(result => result.ok).length;
+            return { results, roleStore: await getRoleStore(),
+                message: `已收录 ${succeeded} 条${succeeded < results.length ? `，${results.length - succeeded} 条未收录，请核对失败原因。` : '。'}` };
+        }
+        if (type === 'role-init') {
+            if ((await getRoleStore()).initialization) throw new Error('本聊天已保存首次建档选择，不能在这里静默改写。');
+            const ids = roleIds(payload.roleIds, getPeople());
+            if (!ids.length) throw new Error('首次建档请至少选择一位非玩家角色。');
+            if (!['quick', 'fromNow', 'full'].includes(payload.mode)) throw new TypeError('建档范围无效');
+            const backgroundFact = string(payload.backgroundFact ?? '', '关系背景', 2000).trim();
+            const animaFact = payload.animaFact === undefined ? undefined : object(payload.animaFact);
+            if (payload.animaFact !== undefined && !animaFact) throw new TypeError('记忆背景格式无效');
+            await runtime.initialize(payload.mode, ids, { useAnima: payload.useAnima === true, backgroundFact, ...(animaFact && { animaFact }) });
+            return { roleStore: await getRoleStore(), message: '本聊天的首次建档选择已保存。' };
+        }
+        if (type === 'role-anima') {
+            const [id] = roleIds([payload.characterId], getPeople());
+            return { offers: await runtime.listAnimaBackgrounds(id) };
+        }
+        if (type === 'role-judge') {
+            const ids = roleIds(payload.roster, getPeople());
+            if (!ids.length) throw new Error('请至少选择一位角色。');
+            const result = await runtime.runManual({ roleIds: ids, modules: judgeSwitches(payload.moduleSwitches), includeAuthor: payload.includeAuthor === true });
+            return { result, message: result?.message ?? (result?.status === 'accepted' ? '判定已保存到本聊天。' : '判定流程已结束，请查看结果。') };
+        }
+        if (type === 'extension-check') return { status: await updater.check() };
+        if (type === 'extension-update') return { status: await updater.update() };
+        throw new Error('看板不支持这个操作。');
+    }
+    return { handle };
+}
+
+export { injectionKeys };

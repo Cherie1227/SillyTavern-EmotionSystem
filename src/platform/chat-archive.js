@@ -160,8 +160,11 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
                 const start = afterId ? aligned.active.findIndex(row => row.id === afterId) + 1 : 0;
                 const end = aligned.active.length - Number(beforeHead);
                 for (const row of aligned.active.slice(start, Math.max(0, end))) {
-                    const { summary } = await readArchiveRecord(row);
-                    readings.push({ id: row.id, summary });
+                    const { summary, input } = await readArchiveRecord(row);
+                    const position = aligned.index.entries.findIndex(entry => entry.id === row.id || entry.messageId === row.messageId);
+                    readings.push({ id: row.id, messageId: row.messageId, turnId: row.variant.turnId, position,
+                        sentAt: ticket.messages[position]?.sentAt ?? null, summary,
+                        current: input?.frame?.current ?? [] });
                 }
                 return readings;
             },
@@ -170,6 +173,8 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
                     && row.rulesVersion === rulesVersion).map(async ({ row, position, status }) => {
                     const record = await readArchiveRecord(row);
                     return { messageId: row.messageId, turnId: row.variant.turnId, position, status, summary: record.summary,
+                        ...(record.input?.frame?.current && { current: record.input.frame.current }),
+                        ...(ticket.messages[position]?.sentAt && { sentAt: ticket.messages[position].sentAt }),
                         ...(record.presentation && { presentation: record.presentation }) };
                 }));
             },
