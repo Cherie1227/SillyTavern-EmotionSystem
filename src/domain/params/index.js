@@ -254,14 +254,14 @@ const DEFS = {
     'P-INJ-02': [4, 'decided', '最多情绪数（按 value 降序）'],
     'P-INJ-03': [3, 'decided', '每主体对当前 user 的最多关系字段（按绝对值降序）'],
     // 强制项可超过常规槽数，另有一个满足资格的背景槽（§11.5）
-    'P-INJ-04': [Object.freeze({ value: 2, hardMax: 3 }), 'decided', '最多欲望数'],
+    'P-INJ-04': [Object.freeze({ value: 2 }), 'decided', '每个角色的常规欲望注入条数默认上限'],
     // 只注"显著偏离基线"的
     'P-INJ-05': [3, 'decided', '最多人格维度'],
     // 超出整节点丢弃，不截断（R-INJ-06）
     'P-INJ-06': [40, 'decided', '<cause> 最大字数'],
     'P-INJ-07': [20, 'decided', '<desire type> 最大字数'],
     'P-INJ-08': [30, 'decided', '<last_action> 最大字数'],
-    'P-INJ-09': [1200, 'decided', '注入总字符上限（超出按六层排序键裁剪）'],
+    'P-INJ-09': [1200, 'decided', '所有角色状态的默认字符预算（超出按六层排序键裁剪）'],
     // 情绪侧唯一权威定义，A.3 不重复定义
     'P-INJ-10': [10, 'decided', '情绪注入最小 value（低于此整个 <emotion> 不注入）'],
     'P-INJ-11': [10, 'decided', '欲望注入最小 urgency'],
@@ -275,13 +275,13 @@ const DEFS = {
     // 默认关；inject=true 而 enabled=false 属配置非法
     'P-INJ-17': [false, 'decided', '作者玩法注入开关（ledger.inject）'],
     // 超出整段丢弃。独立于 P-INJ-09。<ledger_hint> 字数计入此项
-    'P-INJ-18': [200, 'decided', '<author_game> 总字数上限'],
-    'P-INJ-19': [1300, 'decided', '读法层正文字数上限，独立于角色树'],
+    'P-INJ-18': [200, 'decided', '<author_game> 默认字符预算'],
+    'P-INJ-19': [1300, 'decided', '读法层正文默认字符预算，独立于角色树'],
     'P-INJ-20': [true, 'decided', '情绪注入默认开关'],
     'P-INJ-21': [true, 'decided', '欲望注入默认开关'],
     'P-INJ-22': [true, 'decided', '关系注入默认开关'],
     'P-INJ-23': [true, 'decided', '人格注入默认开关'],
-    'P-INJ-24': [400, 'decided', '单角色字符预算'],
+    'P-INJ-24': [400, 'decided', '单角色默认字符预算'],
     'P-INJ-26': [true, 'decided', '实时状态注入默认开关'],
 
     // ── A.9 跨模块 ────────────────────────────────────────────

@@ -8,6 +8,20 @@ const guideLabels = { brief: '公共说明', read_emotion: '情绪', read_desire
     C6: '融合 · 人格', C0: '融合 · 结尾', read_author_game: '作者玩法', decision_guide: '决策指南' };
 const defaults = defaultGuideText();
 
+export function bindInjectionLimit(input, getSavedValue, save) {
+    input.addEventListener('change', () => {
+        const value = input.valueAsNumber;
+        if (!Number.isSafeInteger(value) || value < Number(input.min)) {
+            input.setCustomValidity(input.min === '0' ? '请输入非负整数。' : '请输入正整数。');
+            input.reportValidity();
+            input.setCustomValidity('');
+            input.value = getSavedValue();
+            return;
+        }
+        save(value);
+    });
+}
+
 export function bindInjectionSettings(root, { getConfig, patchConfig, getParticipants, getCurrentUserId }) {
     const doc = root.ownerDocument;
     const el = key => root.querySelector('[data-inj="' + key + '"]');
@@ -23,18 +37,15 @@ export function bindInjectionSettings(root, { getConfig, patchConfig, getPartici
     function showGuide() {
         const cfg = getConfig();
         el('guide-text').value = cfg.readingGuide?.[guideKey.value] ?? defaults[guideKey.value];
-        el('role-limit').value = cfg.injectionRoleLimit ?? p('P-INJ-01');
     }
     guideKey.addEventListener('change', showGuide);
     root.querySelector('#emov2_guide_settings').addEventListener('toggle', e => { if (e.target.open) showGuide(); });
     el('save-guide').addEventListener('click', () => {
         try {
-            const limit = el('role-limit').valueAsNumber;
-            if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('角色配额须为正整数');
             const cfg = getConfig();
             const guide = { ...cfg.readingGuide, [guideKey.value]: el('guide-text').value };
             buildGuides({ ...cfg, readingGuide: guide }, true);
-            patchConfig({ readingGuide: guide, injectionRoleLimit: limit });
+            patchConfig({ readingGuide: guide });
             status('guide', '已保存。');
         } catch (error) { status('guide', error.message); }
     });

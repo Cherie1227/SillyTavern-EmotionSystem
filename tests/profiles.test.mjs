@@ -62,6 +62,25 @@ test('按角色的覆盖表不进任何方案：它跟角色走，不跟方案�
     assert.ok(!SETTING_FIELDS.includes('characterModuleOverrides'));
 });
 
+test('切换设定方案恢复各自的注入预算，旧方案沿用原有欲望条数和默认字符预算', () => {
+    const legacy = { name: '旧方案', desireTopN: 1 };
+    const store = { [MODULE_KEY]: { settingProfiles: [legacy] } };
+    const custom = { desireTopN: 7, injectionTotalChars: 2400, injectionRoleChars: 800,
+        injectionGuideChars: 0, injectionAuthorGameChars: 440 };
+    const current = writeSettings(store, custom);
+    const profiles = upsertProfile(current.settingProfiles, '自定义', pickFields(current, SETTING_FIELDS));
+    writeSettings(store, { settingProfiles: profiles });
+    const reloaded = JSON.parse(JSON.stringify(store));
+    const load = name => {
+        const profile = findProfile(readSettings(reloaded).settingProfiles, name);
+        return pickFields(writeSettings(reloaded, pickFields(profile, SETTING_FIELDS)), Object.keys(custom));
+    };
+    assert.deepEqual(load('旧方案'), { desireTopN: 1, injectionTotalChars: 1200, injectionRoleChars: 400,
+        injectionGuideChars: 1300, injectionAuthorGameChars: 200 });
+    assert.deepEqual(load('自定义'), custom);
+    assert.deepEqual(legacy, { name: '旧方案', desireTopN: 1 });
+});
+
 /* ————————————— pickFields ————————————— */
 
 test('pickFields：只取列出的键（配置方案专项，自包含用例 R-TST-05）', () => {

@@ -3,6 +3,7 @@ import { findPresentRoleIds, selectRoleQuota } from '../roles/index.js';
 import { fromAbsMinutes } from '../time/index.js';
 import { characterNodes, compareNodes } from './characters.js';
 import { buildGuides } from './guides.js';
+import { injectionLimit } from './limits.js';
 import { lengthOf, node, printable, xmlText } from './xml.js';
 
 const moduleSettings = { emotion: 'injectEmotion', desire: 'injectDesire', state: 'injectBodyState',
@@ -54,8 +55,10 @@ function authorGame(ledger, settings, diagnostics, owners, soleOwner, currentUse
     }
     const groups = [...byOwner].map(([name, children]) => node('owner', {name}, children));
     const xml = groups.length ? node('author_game', {}, groups.join('')) : '';
-    if (lengthOf(xml) <= p('P-INJ-18')) return xml;
-    diagnostics.push({ code: 'author-game-over-budget', budget: p('P-INJ-18'), actual: lengthOf(xml) });
+    const budget = injectionLimit(settings, 'injectionAuthorGameChars');
+    const actual = lengthOf(xml);
+    if (actual <= budget) return xml;
+    diagnostics.push({ code: 'author-game-over-budget', budget, actual });
     return '';
 }
 
@@ -100,18 +103,34 @@ function renderBlock(block) {
 }
 
 function fit(blocks, limit, wholeTree, diagnostics) {
-    const render = () => {
-        const content = blocks.map(renderBlock).join('');
+    if (limit === 0) {
+        for (const block of blocks) block.items.length = 0;
+        return '';
+    }
+    const render = selected => {
+        const content = selected.map(renderBlock).join('');
+        if (wholeTree && !content && lengthOf('<characters/>') > limit) return '';
         return wholeTree ? node('characters', {}, content) : content;
     };
-    const removals = blocks.flatMap(block => block.items.filter(item => !item.protected)
-        .map(item => ({ block, item }))).sort((a, b) => compareNodes(a.item, b.item));
-    let xml = render();
-    while (lengthOf(xml) > limit && removals.length) {
-        const { block, item } = removals.pop();
-        block.items.splice(block.items.indexOf(item), 1);
-        xml = render();
+    let xml = render(blocks);
+    if (lengthOf(xml) <= limit) return xml;
+    // A longer priority prefix can only add XML. Find the largest fitting prefix
+    // without serializing the entire tree once per discarded item.
+    const ordinary = blocks.flatMap(block => block.items).filter(item => !item.protected).sort(compareNodes);
+    const select = count => {
+        const keep = new Set(ordinary.slice(0, count));
+        return blocks.map(block => ({ ...block, items: block.items.filter(item => item.protected || keep.has(item)) }));
+    };
+    let low = 0;
+    let high = ordinary.length;
+    while (low < high) {
+        const count = Math.ceil((low + high) / 2);
+        if (lengthOf(render(select(count))) <= limit) low = count;
+        else high = count - 1;
     }
+    const selected = select(low);
+    for (const [index, block] of blocks.entries()) block.items = selected[index].items;
+    xml = render(blocks);
     if (lengthOf(xml) > limit) diagnostics.push({ code: wholeTree ? 'forced-characters-over-budget' : 'forced-character-over-budget',
         ...(!wholeTree && { characterId: blocks[0].id }), budget: limit, actual: lengthOf(xml),
         protected: blocks.flatMap(block => block.items).filter(item => item.protected).length,
@@ -168,6 +187,7 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
         for (const characterId of quota[code]) diagnostics.push({ code, characterId });
     }
     const blocks = [];
+    const roleBudget = injectionLimit(settings, 'injectionRoleChars');
     for (const { characterId, modules } of quota.selected) {
         const person = roles.find(r => r.characterId === characterId);
         const name = names.get(characterId);
@@ -183,10 +203,10 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
         const items = characterNodes({ character: known.get(characterId), previous: before.get(characterId), modules,
             settings, names, currentUserId, currentUserName: names.get(currentUserId), refs, evidenceById });
         const block = { id: characterId, role, name, items };
-        fit([block], p('P-INJ-24'), false, diagnostics);
+        fit([block], roleBudget, false, diagnostics);
         if (block.items.length) blocks.push(block);
     }
-    const characterXml = fit(blocks, p('P-INJ-09'), true, diagnostics);
+    const characterXml = fit(blocks, injectionLimit(settings, 'injectionTotalChars'), true, diagnostics);
     // The host may re-render a committed turn with current display switches. Its observed author stages
     // and literal behaviors are already in that turn; rendering never reads today's card as past evidence.
     const committedLedger = { enabled: settings.authorLedgerEnabled === true, entries: [] };
@@ -208,7 +228,7 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
     const soleOwner = actors.length === 1 ? actors[0].characterId : undefined;
     const author = authorGame(authorLedger ?? (committedLedger.entries.length || committedLedger.hint.length ? committedLedger : null),
         settings, diagnostics, owners, soleOwner, currentUserId);
-    const guides = buildGuides(settings, Boolean(author), blocks.some(block => block.items.length));
+    const guides = buildGuides(settings, Boolean(author), blocks.some(block => block.items.length), diagnostics);
     const xml = node('emotion_system', {}, guides.reading + node('current_time', {}, formatTime(storyMinute)) + characterXml + author + guides.decision);
     const forcedDesires = blocks.flatMap(({ id: characterId, items }) => items.filter(item => item.forced)
         .map(item => ({ characterId, desireId: item.id })));

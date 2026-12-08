@@ -243,7 +243,10 @@ test('T-INJ-36/48/49/50 fixed guide structure, sentence dependencies, editable t
     assert.equal(subtree(base.xml, 'characters'), subtree(custom.xml, 'characters'));
     assert.equal(assemble({ settings: { readingGuide: {} } }).xml, base.xml);
     assert.throws(() => assemble({ settings: { readingGuide: { unexpected: 'x' } } }), RangeError);
-    assert.throws(() => assemble({ settings: { readingGuide: { brief: '测'.repeat(1301) } } }), RangeError);
+    const trimmed = assemble({ settings: { readingGuide: { brief: '测'.repeat(1301) } } });
+    assert.doesNotMatch(trimmed.xml, /<brief>/u);
+    assert.match(trimmed.xml, /<read_emotion>/u);
+    assert.deepEqual(subtree(trimmed.xml, 'characters'), subtree(base.xml, 'characters'));
     const desireOnly = assemble({ settings: { injectEmotion: false, injectPersonality: false, injectRelationship: false } });
     assert.match(subtree(desireOnly.xml, 'combine'), /几条欲望同时存在/u);
     assert.doesNotMatch(subtree(desireOnly.xml, 'combine'), /先由情绪|性格解释/u);

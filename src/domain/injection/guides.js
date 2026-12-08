@@ -1,4 +1,4 @@
-import { p } from '../params/index.js';
+import { injectionLimit } from './limits.js';
 import { xmlText, lengthOf, containsNumber } from './xml.js';
 
 // Verbatim default text from B.9 and B.9b. Dependencies follow the canonical sentence order.
@@ -29,26 +29,35 @@ export function defaultGuideText() {
     return { ...defaults, ...Object.fromEntries(combine.map(([key, , sentence]) => [key, sentence])) };
 }
 
-export function buildGuides(settings, hasAuthorGame, hasCharacterData = false) {
+export function buildGuides(settings, hasAuthorGame, hasCharacterData = false, diagnostics = []) {
     const overrides = settings.readingGuide ?? {};
     const allowed = new Set([...Object.keys(defaults), ...combine.map(([key]) => key)]);
     for (const [key, value] of Object.entries(overrides)) {
         if (!allowed.has(key) || typeof value !== 'string' || containsNumber(value)) throw new RangeError('读法文案配置无效');
     }
     const read = (key, fallback = defaults[key]) => overrides[key] ?? fallback;
-    const allReadings = Object.keys(defaults).filter(key => key !== 'decision_guide').map(key => read(key))
-        .concat(combine.map(([key, , sentence]) => read(key, sentence)).join('\n'));
-    if (allReadings.reduce((n, value) => n + lengthOf(value), 0) > p('P-INJ-19')) throw new RangeError('读法正文超出预算');
     const segments = [['brief', read('brief')]];
     for (const [tag, setting] of Object.entries(modules)) if (settings[setting] !== false) segments.push([tag, read(tag)]);
     const activeSentences = combine.filter(([, needs]) => needs.every(key => settings[key] !== false));
     segments.push(['combine', activeSentences.map(([key, , sentence]) => read(key, sentence)).join('\n')]);
     if (hasAuthorGame) segments.push(['read_author_game', read('read_author_game')]);
+    const budget = injectionLimit(settings, 'injectionGuideChars');
+    let remaining = budget;
+    const kept = [];
+    for (const [tag, value] of segments) {
+        const size = lengthOf(value);
+        if (size <= remaining) {
+            kept.push('<' + tag + '>' + xmlText(value) + '</' + tag + '>');
+            remaining -= size;
+        } else {
+            diagnostics.push({ code: 'reading-guide-omitted', tag, budget, remaining, actual: size });
+        }
+    }
     // Scope the data even when the user supplies a shorter style or action guide.
     const perspective = '逐人分清知情范围。每个人物块和署名的玩法只指导该人物的演绎。内心、意图、私下经历、关系判断及作者读数属于各自的私有信息。角色只知道自己亲历、实际感知或被告知的部分。同处一室、被提及或列在这里，都不等于已经感知。看到举止可以猜测，不能读出动机。后续收到消息或转述，从收到时起按其内容和可信度反应。特殊感知或共享记忆须有明确卡设，并在剧情中已生效，只按该渠道实际传达的内容演绎。身份或所知不明时，保留各自视角。';
     const decision = [read('decision_guide'), ...(hasCharacterData || hasAuthorGame ? [perspective] : [])].filter(Boolean).join('\n');
     return {
-        reading: '<how_to_read>' + segments.map(([tag, value]) => '<' + tag + '>' + xmlText(value) + '</' + tag + '>').join('') + '</how_to_read>',
+        reading: '<how_to_read>' + kept.join('') + '</how_to_read>',
         decision: '<decision_guide>' + xmlText(decision) + '</decision_guide>',
     };
 }

@@ -11,6 +11,8 @@
  * 它跟着角色卡走（key 是 avatar 文件名），跟"用哪个模型、开不开注入"无关。
  */
 
+import { INJECTION_LIMIT_DEFAULTS } from './domain/injection/limits.js';
+
 /** 模型方案包含连接、采样参数及返回方式。 */
 export const MODEL_FIELDS = Object.freeze([
     'apiMode', 'apiUrl', 'apiKey', 'model', 'temperature', 'maxTokens', 'stream',
@@ -21,7 +23,7 @@ export const SETTING_FIELDS = Object.freeze([
     'judgeEnabled', 'maxCharactersPerCall', 'contextWindow', 'triggerOnRegenerate',
     'injectEnabled', 'injectionDepth',
     'injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState',
-    'emotionTopN', 'desireTopN', 'injectionRoleLimit', 'readingGuide',
+    'emotionTopN', ...Object.keys(INJECTION_LIMIT_DEFAULTS), 'injectionRoleLimit', 'readingGuide',
     'authorGameInject', 'authorLedgerEnabled',
 ]);
 

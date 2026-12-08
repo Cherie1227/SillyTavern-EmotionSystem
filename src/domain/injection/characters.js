@@ -6,6 +6,7 @@ import { isDescriptiveFacet } from '../personality/index.js';
 import { PERSONALITY_LABELS } from '../personality-labels.js';
 import { RELATIONSHIP_FIELDS } from '../relationship/values.js';
 import { node, printable, xmlText } from './xml.js';
+import { injectionLimit } from './limits.js';
 
 const emotions = { anger: '愤怒', disgust: '厌恶', contempt: '轻蔑', envy: '嫉妒', sadness: '悲伤', disappointment: '失望',
     loneliness: '孤独', resignation: '认命', fear: '恐惧', anxiety: '焦虑', joy: '喜悦', relief: '宽慰',
@@ -75,7 +76,7 @@ function desireNodes(c, cfg, names, evidenceById, refs) {
     }
     nodes.sort(compareNodes);
     const regular = nodes.filter(row => !row.background);
-    const slots = Math.min(cfg.desireTopN ?? p('P-INJ-04').value, p('P-INJ-04').hardMax);
+    const slots = injectionLimit(cfg, 'desireTopN');
     return regular.slice(0, Math.max(slots, regular.filter(row => row.protected).length)).concat(nodes.filter(row => row.background).slice(0, 1));
 }
 

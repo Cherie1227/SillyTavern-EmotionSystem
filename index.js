@@ -26,7 +26,7 @@ import { importedProfileMaterials } from './src/domain/roles/worldbook.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
 import { buildDashboardSnapshot } from './src/panel/dashboard-snapshot.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
-import { bindInjectionSettings } from './src/panel/injection-settings.js';
+import { bindInjectionLimit, bindInjectionSettings } from './src/panel/injection-settings.js';
 import { bindJudgePrompt } from './src/panel/judge-prompt.js';
 import { bindExtensionUpdate } from './src/panel/extension-update.js';
 import { bindDiagnosticCopy, chatDiagnostics } from './src/panel/diagnostics.js';
@@ -77,7 +77,12 @@ const BINDINGS = [
     ['emov2_inject_body', 'injectBodyState', 'bool'],
     ['emov2_inject_author', 'authorGameInject', 'bool'],
     ['emov2_emotion_topn', 'emotionTopN', 'num'],
-    ['emov2_desire_topn', 'desireTopN', 'num'],
+    ['emov2_desire_topn', 'desireTopN', 'limit'],
+    ['emov2_injection_role_limit', 'injectionRoleLimit', 'limit'],
+    ['emov2_injection_total_chars', 'injectionTotalChars', 'limit'],
+    ['emov2_injection_role_chars', 'injectionRoleChars', 'limit'],
+    ['emov2_injection_guide_chars', 'injectionGuideChars', 'limit'],
+    ['emov2_injection_author_chars', 'injectionAuthorGameChars', 'limit'],
     ['emov2_debug_log', 'debugLog', 'bool'],
 ];
 
@@ -155,6 +160,10 @@ function bindInputs() {
     for (const [id, key, kind] of BINDINGS) {
         const el = document.getElementById(id);
         if (!el) continue;
+        if (kind === 'limit') {
+            bindInjectionLimit(el, () => cfg[key], value => persist({ [key]: value }));
+            continue;
+        }
         const eventName = kind === 'bool' || el.tagName === 'SELECT' ? 'change' : 'input';
         el.addEventListener(eventName, () => {
             const raw = kind === 'bool' ? el.checked : kind === 'num' ? Number(el.value) : el.value;

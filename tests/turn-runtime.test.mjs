@@ -172,6 +172,15 @@ test('T-DES-11 live desire injection survives head/checkpoint JSON restore witho
     const restored = await cold.runtime.refresh();
     assert.equal(cold.injections.at(-1), xml);
     assert.doesNotMatch(JSON.stringify(restored.state), /"impulse"\s*:/u);
+    const archivedState = structuredClone(restored.state);
+    cold.cfg.injectionTotalChars = 0;
+    await cold.runtime.refresh({ forGeneration: true });
+    assert.doesNotMatch(cold.injections.at(-1), /<character(?:s)?[\s/>]/u);
+    cold.cfg.injectionTotalChars = 2400;
+    const expanded = await cold.runtime.refresh({ forGeneration: true });
+    assert.match(cold.injections.at(-1), /<desire type="送林澄回家"/u);
+    assert.deepEqual(expanded.state, archivedState);
+    assert.equal(cold.calls.length, 0);
 });
 
 test('display-only vitals follow the accepted reply sequence on refresh, rejudge, cold restore, deletion and swipe（R-STOR-04）', async () => {

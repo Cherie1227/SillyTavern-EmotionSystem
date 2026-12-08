@@ -9,6 +9,7 @@
 import { p } from './domain/params/index.js';
 import { normalizePreprocessRules } from './input/filter.js';
 import { buildGuides, defaultGuideText } from './domain/injection/guides.js';
+import { INJECTION_LIMIT_DEFAULTS, injectionLimit } from './domain/injection/limits.js';
 import { validateAuthorEntries } from './domain/author-relationship.js';
 import { EMOTION_ROOT_IDS } from './domain/emotion/index.js';
 
@@ -48,7 +49,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     injectionRoleLimit: p('P-INJ-01'),
     readingGuide: {},
     emotionTopN: p('P-INJ-02'),
-    desireTopN: 2,                // P-INJ-04
+    ...INJECTION_LIMIT_DEFAULTS,
 
     // ——— 按角色覆盖（全局配置，不进存档、不参与重放哈希）———
     // key = 角色卡 avatar 文件名（稳定）；value = { injectEmotion?, injectDesire?, ... }
@@ -104,11 +105,15 @@ export function withDefaults(raw) {
             ? { ...profile, stream: false } : profile);
     }
     if (Array.isArray(base.settingProfiles)) {
-        base.settingProfiles = base.settingProfiles.map(profile => profile?.authorGameInject === true && profile.authorLedgerEnabled === undefined
-            ? { ...profile, authorLedgerEnabled: true } : profile);
+        base.settingProfiles = base.settingProfiles.map(profile => {
+            if (!profile || typeof profile !== 'object') return profile;
+            // Old profiles used the original budgets, even when switching back from a newer profile.
+            return { ...INJECTION_LIMIT_DEFAULTS, ...profile,
+                ...(profile.authorGameInject === true && profile.authorLedgerEnabled === undefined && { authorLedgerEnabled: true }) };
+        });
     }
     base.emotionTopN = clampInt(base.emotionTopN, 1, EMOTION_ROOT_IDS.length, p('P-INJ-02'));
-    base.desireTopN = clampInt(base.desireTopN, 1, 3, 2);
+    for (const key of Object.keys(INJECTION_LIMIT_DEFAULTS)) base[key] = injectionLimit(base, key);
     base.temperature = clampNum(base.temperature, 0, 2, 0.3);
     base.maxTokens = clampInt(base.maxTokens, 64, 32768, DEFAULT_SETTINGS.maxTokens);
     base.preprocessRules = normalizePreprocessRules(base.preprocessRules);
@@ -163,7 +168,7 @@ export function authorEntriesForTurn(config, characterIds, currentUserId) {
 
 // Explicit allowlist: API credentials, model profiles, connection endpoints and unrelated host settings never leave settings.
 export function turnSettingsSnapshot(config, roles = []) {
-    const keys = ['enabled', 'injectEnabled', 'injectionDepth', 'injectionRoleLimit', 'emotionTopN', 'desireTopN',
+    const keys = ['enabled', 'injectEnabled', 'injectionDepth', 'injectionRoleLimit', 'emotionTopN', ...Object.keys(INJECTION_LIMIT_DEFAULTS),
         'injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject',
         'authorLedgerEnabled'];
     const resolved = withDefaults(config);

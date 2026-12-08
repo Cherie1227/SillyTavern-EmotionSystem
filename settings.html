@@ -275,13 +275,17 @@
             <div class="emov2-row">
                 <label for="emov2_emotion_topn">情绪显示条数</label>
                 <input type="number" id="emov2_emotion_topn" class="text_pole" min="1" step="1">
-                <label for="emov2_desire_topn">欲望显示条数</label>
-                <input type="number" id="emov2_desire_topn" class="text_pole" min="1" max="3" step="1">
             </div>
 
             <details id="emov2_guide_settings" class="emov2-config-form">
                 <summary>注入配额与读法</summary>
-                <label>最多注入角色 <input class="text_pole" type="number" min="1" step="1" data-inj="role-limit"></label>
+                <label>最多注入角色 <input class="text_pole" type="number" inputmode="numeric" min="1" step="1" required id="emov2_injection_role_limit"></label>
+                <label>每位角色的普通欲望上限（条） <input class="text_pole" type="number" inputmode="numeric" min="0" step="1" required id="emov2_desire_topn"></label>
+                <label>所有角色的状态 XML 上限（字符） <input class="text_pole" type="number" inputmode="numeric" min="0" step="1" required id="emov2_injection_total_chars"></label>
+                <label>每位角色的状态 XML 上限（字符） <input class="text_pole" type="number" inputmode="numeric" min="0" step="1" required id="emov2_injection_role_chars"></label>
+                <p class="emov2-hint">满值欲望可超出角色状态预算。任一角色状态预算设为 0 时，关闭角色状态注入。</p>
+                <label>注入读法正文上限（字符） <input class="text_pole" type="number" inputmode="numeric" min="0" step="1" required id="emov2_injection_guide_chars"></label>
+                <label>作者玩法内容上限（字符） <input class="text_pole" type="number" inputmode="numeric" min="0" step="1" required id="emov2_injection_author_chars"></label>
                 <label>文案段落 <select class="text_pole" data-inj="guide-key"></select></label>
                 <textarea class="text_pole" rows="5" data-inj="guide-text" aria-label="读法文案"></textarea>
                 <div class="emov2-actions">
