@@ -2,6 +2,7 @@ import { createTurnVariant } from '../domain/history/index.js';
 import { sha256 } from '../domain/history/digest.js';
 import { p } from '../domain/params/index.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from '../domain/desire/deadline-timing.js';
 import { findPresentRoleIds, selectRoleQuota } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { buildJudgeInput } from '../input/window.js';
@@ -220,6 +221,8 @@ export function buildJudgeTurn({
         frame: Object.freeze({
             ...(cardOnlyInitialization && { cardOnlyInitialization: true }),
             relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION,
+            desireTimingVersion: CURRENT_DESIRE_TIMING_VERSION,
+            desireOpportunityPlanVersion: 1,
             roles: Object.freeze(participants),
             knownTargets: Object.freeze([...known.values()].map(role => Object.freeze({
                 characterId: role.characterId, name: role.characterName, aliases: Object.freeze([...role.aliases]),

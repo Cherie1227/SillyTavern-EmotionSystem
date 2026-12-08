@@ -2,7 +2,9 @@ import { p } from '../params/index.js';
 import { bandOf } from '../bands/index.js';
 import { atStrict, clamp, decay, ratio } from '../primitives/index.js';
 import { spanTierFor } from '../time/index.js';
-import { opportunityClosed } from './opportunity.js';
+import { hasPendingDeadline, opportunityClosed } from './opportunity.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from './deadline-timing.js';
+import { pendingOpportunityPlan } from './opportunity-plan.js';
 
 const baseUrgencyBands = p('P-DES-04');
 const urgencyDecayBands = p('P-DES-07').map(({ max, band }) => ({
@@ -14,10 +16,11 @@ const decidedResponses = new Set(['acted', 'restrained', 'deferred']);
 export function desirePresentation(desire, projection) {
     if (!projection || !Object.hasOwn(projection, 'impulse')) return projection;
     const intensity = Math.max(desire?.urgency, projection.impulse);
-    const { id, window, rankScore } = projection;
-    if (!Number.isFinite(intensity)) return { id, window, rankScore };
+    const { id, window, rankScore, desireTimingVersion } = projection;
+    const presentation = { id, window, rankScore, ...(desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION && { desireTimingVersion }) };
+    if (!Number.isFinite(intensity)) return presentation;
     const qualifying = window === 'background' ? Math.max(desire.drive, intensity) : intensity;
-    return { id, window, rankScore, intensityLabel: intensity === 100 ? '满值' : bandOf('seven', intensity).text,
+    return { ...presentation, intensityLabel: intensity === 100 ? '满值' : bandOf('seven', intensity).text,
         meetsThreshold: qualifying >= p('P-INJ-11') };
 }
 
@@ -79,15 +82,23 @@ export function responded(response) {
     return decidedResponses.has(response);
 }
 
-export function decideWindow(desire, impulse) {
+/** Older snapshots can retain an outcome in response even though a decision was recorded. */
+export function waitingForOpening(motivation) {
+    return responded(motivation?.response) || (motivation?.response === 'unmet'
+        && Boolean(motivation.lastActionEvidence) && Boolean(motivation.lastOutcomeEvidence));
+}
+
+export function decideWindow(desire, impulse, desireTimingVersion) {
     if (desire.lifecycle !== 'active') return 'inactive';
-    if (opportunityClosed(desire.motivation) || (desire.motivation?.lastOutcomeScope === 'step'
-        && responded(desire.motivation.response))) return 'waiting';
+    const timedRules = desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION;
+    const decided = timedRules ? waitingForOpening(desire.motivation) : responded(desire.motivation?.response);
+    if (opportunityClosed(desire.motivation) || (decided && desire.motivation?.lastOutcomeScope === 'step')
+        || (timedRules && (hasPendingDeadline(desire) || pendingOpportunityPlan(desire.motivation)))) return 'waiting';
     const urgency = clamp(desire.urgency, 0, 100);
     const immediate = clamp(impulse, 0, 100);
-    if (urgency === 100 || immediate === 100) return responded(desire.motivation?.response) ? 'waiting' : 'forced';
+    if (urgency === 100 || immediate === 100) return decided ? 'waiting' : 'forced';
     if (desire.drive < p('P-ACT-03')) return 'inactive';
-    if (responded(desire.motivation?.response)) return 'waiting';
+    if (decided) return 'waiting';
     if (immediate > p('P-ACT-02')) return 'impulse';
     if (urgency > p('P-ACT-01a')) return 'now';
     if (urgency > p('P-ACT-01b')) return 'scene';

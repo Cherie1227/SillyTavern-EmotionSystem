@@ -2,6 +2,7 @@ import { reduceEmotionAndRealtime } from './emotion-and-realtime.js';
 import { advanceEmotionCandidates, emotionReviewVotes } from './emotion/candidates.js';
 import { reduceDesireTurn } from './desire/index.js';
 import { desirePresentation } from './desire/values.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from './desire/deadline-timing.js';
 import { opportunityClosed } from './desire/opportunity.js';
 import { reducePersonalityTurn } from './personality/index.js';
 import { currentPlayerRelationships, hasExplicitRelationshipStage, nativeRelationshipSource, reduceRelationshipTurn, unobservedRelationshipFields,
@@ -17,6 +18,11 @@ import { applyOpening } from './bootstrap-conditions.js';
 
 const rows = (sections, module, actor) => (sections[module]?.characters ?? []).filter(row => row.characterId === actor);
 const breakInTime = clock => ['gap', 'epoch'].includes(clock.tier);
+
+export function timingVersionFor(frame, module, characterId) {
+    const overrides = frame[module + 'TimingOverrides'];
+    return Object.hasOwn(overrides ?? {}, characterId) ? overrides[characterId] : frame[module + 'TimingVersion'] ?? 0;
+}
 
 /** Resolve eligible historical facts against this precise prefix before the one judge call. */
 export function prepareTurnFrame(previous, frame, timing) {
@@ -51,8 +57,10 @@ export function prepareTurnFrame(previous, frame, timing) {
         relationshipBaselineFields[characterId] = unobservedRelationshipFields(source).filter(field => !mapped.has(field));
         if (!hasExplicitRelationshipStage(source)) relationshipStageInitIds.push(characterId);
     }
-    return { ...frame, roles, ...(frame.bootstrapVersion && { desireGoalVersion: frame.desireGoalVersion ?? 2 }),
-        relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION, relationshipBaselineFields, relationshipStageInitIds,
+    return { ...frame, roles, desireTimingVersion: frame.desireTimingVersion ?? CURRENT_DESIRE_TIMING_VERSION,
+        ...(frame.bootstrapVersion && { desireGoalVersion: frame.desireGoalVersion ?? 2 }),
+        relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION, relationshipTimingVersion: frame.relationshipTimingVersion ?? 1,
+        relationshipBaselineFields, relationshipStageInitIds,
         personalityCandidates: [...history, ...(allowed ? emotions?.personalityCandidates ?? [] : [])],
         relationshipCandidates: emotions?.relationshipCandidates ?? [], emotionScene: emotions?.scene,
         forcedDesires: samePlayer ? previous.forcedDesires ?? [] : [],
@@ -133,17 +141,21 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
             }
         }
         if (modules.includes('desire') || prior?.desire) {
-            const inputs = enabled('desire') ? rows(sections, 'desire', characterId) : [];
-            const result = reduceDesireTurn(prior?.desire, { characterId, currentUserId, current: frame.current,
-                authorStatus: enabled('desire') && enabled('relationship')
+            const desireEnabled = enabled('desire');
+            const restoredDesire = restored.get(characterId)?.has('desire');
+            const inputs = desireEnabled ? rows(sections, 'desire', characterId) : [];
+            const desireTimingVersion = timingVersionFor(frame, 'desire', characterId);
+            const result = reduceDesireTurn(prior?.desire, { characterId, currentUserId, current: frame.current, desireTimingVersion,
+                authorStatus: desireEnabled && enabled('relationship')
                     ? relationshipStatuses.find(status => status.characterId === characterId)?.author : undefined,
                 currentUserName: frame.currentUserName,
                 roleMaterials: role.materials,
-                previousMinute: enabled('desire') && !restored.get(characterId)?.has('desire') ? previous?.clock?.end : null, storyMinute,
-                deltaMinutes: restored.get(characterId)?.has('desire') ? 0 : delta, observationComplete: evaluated('desire') && Boolean(sections.desire),
+                deadlineClockEnabled: desireEnabled && !restoredDesire,
+                previousMinute: desireEnabled && !restoredDesire ? previous?.clock?.end : null, storyMinute,
+                deltaMinutes: restoredDesire ? 0 : delta, observationComplete: evaluated('desire') && Boolean(sections.desire),
                 desires: inputs.flatMap(row => row.desires ?? []), inferredCandidates: inputs.flatMap(row => row.inferredCandidates ?? []),
                 goalCorrections: inputs.flatMap(row => row.goalCorrections ?? []),
-                emotionRoots: character.emotion?.roots, emotionEvents: enabled('desire') ? next.events : [], previousPersonality: prior?.personality,
+                emotionRoots: character.emotion?.roots, emotionEvents: desireEnabled ? next.events : [], previousPersonality: prior?.personality,
                 consumedKeys: prior?.desireKeys });
             character.desire = result.state;
             character.desireKeys = result.consumedKeys;
@@ -176,7 +188,7 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
             let fields = {};
             if (source || initialization || (relationshipInputVersion === CURRENT_RELATIONSHIP_INPUT_VERSION && modules.includes('relationship'))) {
                 const result = reduceRelationshipTurn(source, { characterId, currentUserId, targetId: currentUserId,
-                    relationshipInputVersion,
+                    relationshipInputVersion, relationshipTimingVersion: timingVersionFor(frame, 'relationship', characterId),
                     legacyInitialization: pair.find(row => row.legacyInitialization)?.legacyInitialization,
                     initialization, baselines: pair.flatMap(row => row.baselines ?? []), effects, facets: frozenPersonality?.facets, conditionalProfiles: profiles,
                     turnId, storyMinute, deltaMinutes: delta, spanTier: tier, mappedFields: mapped.mappedFields });

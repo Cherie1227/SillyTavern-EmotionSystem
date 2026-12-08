@@ -2,8 +2,10 @@ import { EMOTION_ROOT_IDS } from '../emotion/index.js';
 import { p } from '../params/index.js';
 import { atStrict, pulse } from '../primitives/index.js';
 import { desireFamilyFor } from './emotion-links.js';
-import { updateDrive, urgencyFloor } from './values.js';
+import { responded, updateDrive, urgencyFloor } from './values.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from './deadline-timing.js';
 import { decisionDeadline, isExplicitRefusal, opportunityClosed } from './opportunity.js';
+import { conditionChangeKey, recordPlanChange, registerOpportunityPlan } from './opportunity-plan.js';
 
 const actionBands = Object.freeze({
     acted: ['P-ACT-10'],
@@ -11,6 +13,11 @@ const actionBands = Object.freeze({
     deferred: ['P-ACT-13', 'P-ACT-14'],
 });
 const outcomeStatuses = new Set(['success', 'failure', 'partial', 'unknown']);
+// An undetermined result may be recorded in the judged floor. It is not a
+// settled consequence and cannot overwrite an earlier action or confirmed outcome.
+export function settlesDesireOutcome(status, desireTimingVersion) {
+    return outcomeStatuses.has(status) && (status !== 'unknown' || desireTimingVersion !== CURRENT_DESIRE_TIMING_VERSION);
+}
 const emotionRoots = new Set(EMOTION_ROOT_IDS);
 
 // B.15, 列顺序为趋近、权力、对抗、回避、黑暗。
@@ -55,7 +62,7 @@ function replyTriggers(signal) {
         && Math.abs(signal.deltaValue) >= atStrict(p('P-ACT-20'), 0.5);
 }
 
-function applyAction(desire, action) {
+function applyAction(desire, action, timedRules) {
     if (isStrength(action.strength)) {
         const [urgencyBand, frustrationBand] = actionBands[action.response];
         const intensity = action.strength / 100;
@@ -70,20 +77,26 @@ function applyAction(desire, action) {
     delete desire.motivation.decisionRefused;
     if (action.messageRef && action.quote) {
         desire.motivation.lastAction = { messageRef: action.messageRef, quote: action.quote };
-        const due = action.reclassifiedFrom === 'deferred' ? null : decisionDeadline(action.quote, action.storyMinute);
-        if (due !== null) desire.motivation.lastAction.dueMinute = due;
+        if (timedRules && Object.hasOwn(action, 'opportunityPlan')) {
+            registerOpportunityPlan(desire.motivation.lastAction, action.opportunityPlan, action.storyMinute);
+        } else {
+            const due = action.reclassifiedFrom === 'deferred' ? null : decisionDeadline(action.quote, action.storyMinute);
+            if (due !== null) desire.motivation.lastAction.dueMinute = due;
+        }
     } else {
         delete desire.motivation.lastAction;
     }
 }
 
-function applyOutcome(desire, outcome) {
+function applyOutcome(desire, outcome, desireTimingVersion) {
+    const keepDecision = desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION
+        && (Boolean(desire.motivation.lastActionEvidence) || responded(desire.motivation.response));
     const intensity = outcome.strength / 100;
     if (outcome.status === 'success') {
         desire.frustration = 0;
         desire.drive = updateDrive(desire.drive, outcome.strength, -1);
         desire.urgency = urgencyFloor();
-        desire.motivation.response = 'acted';
+        if (!keepDecision) desire.motivation.response = 'acted';
     } else {
         const failed = outcome.status === 'failure';
         const frustrationBand = p(failed ? 'P-ACT-15' : 'P-ACT-17');
@@ -91,20 +104,20 @@ function applyOutcome(desire, outcome) {
         if (failed) {
             desire.urgency = pulse(desire.urgency, atStrict(p('P-ACT-16'), intensity), 1);
         }
-        desire.motivation.response = 'unmet';
+        if (!keepDecision) desire.motivation.response = 'unmet';
     }
     desire.motivation.lastOutcomeEvidence = outcome.evidenceId;
     desire.motivation.lastOutcomeStatus = outcome.status;
     if (isExplicitRefusal(outcome.quote) && outcome.status === 'failure') desire.motivation.decisionRefused = true;
 }
 
-function eligiblePayload(event) {
+function eligiblePayload(event, desireTimingVersion) {
     switch (event?.kind) {
         case 'action':
             if (event.response === 'restrained' && event.reclassifiedFrom === 'deferred' && event.strength === undefined) return event;
             return Object.hasOwn(actionBands, event.response) && isStrength(event.strength) ? event : null;
         case 'outcome':
-            return outcomeStatuses.has(event.outcome?.status) && isStrength(event.outcome.strength) ? event.outcome : null;
+            return settlesDesireOutcome(event.outcome?.status, desireTimingVersion) && isStrength(event.outcome.strength) ? event.outcome : null;
         case 'reply':
             return replyTriggers(event.signal) ? event.signal : null;
         default:
@@ -113,29 +126,42 @@ function eligiblePayload(event) {
 }
 
 /** Apply evidence already tied to this desire, in the chronology established by the caller (§7.5). */
-export function applyDesireFeedback(desire, events, { consumedKeys = [] } = {}) {
+export function applyDesireFeedback(desire, events, { consumedKeys = [], desireTimingVersion } = {}) {
     const next = { ...desire, motivation: { ...desire.motivation } };
     const consumed = new Set(consumedKeys);
     const appliedEvents = [];
+    const timedRules = desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION;
+    let lastActionStartUrgency;
     if (next.lifecycle !== 'active') return { desire: next, consumedKeys: [...consumed], appliedEvents };
 
     for (const event of events) {
-        const payload = eligiblePayload(event);
+        if (timedRules && (event.kind === 'conditionUpdate' || event.kind === 'cancelOpportunity')) {
+            const key = conditionChangeKey(event, next.id);
+            if (!consumed.has(key) && event.evidenceId && event.messageRef && event.quote && recordPlanChange(next.motivation, event)) {
+                consumed.add(key);
+                appliedEvents.push(event);
+            }
+            continue;
+        }
+        const payload = eligiblePayload(event, desireTimingVersion);
         if (typeof payload?.evidenceId !== 'string' || !payload.evidenceId.trim()) continue;
         const key = JSON.stringify([payload.evidenceId, next.id, event.kind]);
         if (consumed.has(key)) continue;
 
         switch (event.kind) {
             case 'action':
-                applyAction(next, payload);
+                lastActionStartUrgency = next.urgency;
+                applyAction(next, payload, timedRules);
                 appliedEvents.push({ ...event });
                 break;
             case 'outcome':
-                applyOutcome(next, payload);
+                applyOutcome(next, payload, desireTimingVersion);
                 appliedEvents.push({ ...event, outcome: { ...payload } });
                 break;
             case 'reply':
                 if (opportunityClosed(next.motivation)) continue;
+                if (timedRules && next.motivation.lastAction && (Object.hasOwn(next.motivation.lastAction, 'plan')
+                    || next.motivation.lastAction.cancelled)) continue;
                 if (payload.actionRef && (payload.actionRef !== next.motivation.lastActionEvidence
                     || next.motivation.response === 'none')) continue;
                 next.motivation.response = 'none';
@@ -145,7 +171,8 @@ export function applyDesireFeedback(desire, events, { consumedKeys = [] } = {}) 
         }
         consumed.add(key);
     }
-    return { desire: next, consumedKeys: [...consumed], appliedEvents };
+    return { desire: next, consumedKeys: [...consumed], appliedEvents,
+        ...(desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION && lastActionStartUrgency !== undefined && { lastActionStartUrgency }) };
 }
 
 function fearOrAnxietyDeclined(emotionEvents, characterId) {

@@ -7,7 +7,10 @@ import { compareDesireEvidencePosition, locateCurrentDesireEvidence, observedDes
 import { createDesire, desireId, pairedEmotionEvents, restoreDesire } from './records.js';
 import { rankWeightFor } from './ranking.js';
 import { authorGoalResult, repeatsFulfilledGoal } from './fulfillment.js';
-import { ageDesire, computeImpulse, decideWindow, updateDrive, updateUrgency, urgencyFloor } from './values.js';
+import { createDeadlineTiming, CURRENT_DESIRE_TIMING_VERSION, deadlineUrgencyAt } from './deadline-timing.js';
+import { decisionDeadline, hasPendingDeadline, isExplicitRefusal } from './opportunity.js';
+import { conditionChangeKey, pendingOpportunityPlan, settleOpportunityPlan } from './opportunity-plan.js';
+import { ageDesire, baseUrgencyFor, computeImpulse, decideWindow, updateDrive, updateUrgency, urgencyFloor, waitingForOpening } from './values.js';
 
 function supportRoots(desire, roots) {
     return Object.values(roots).filter(root =>
@@ -55,7 +58,7 @@ function addInferences(records, frame) {
 }
 
 function newInputs(desire, observations, paired, feedback, consumed, locateEvidence) {
-    const feedbackEvidence = new Set(feedback.filter(event => event.kind !== 'reply')
+    const feedbackEvidence = new Set(feedback.filter(event => event.kind === 'action' || event.kind === 'outcome')
         .map(event => event.outcome?.evidenceId ?? event.evidenceId));
     const driveEvents = observations.flatMap(({ driveDelta }) => {
         const position = locateEvidence(driveDelta);
@@ -67,9 +70,10 @@ function newInputs(desire, observations, paired, feedback, consumed, locateEvide
         const key = JSON.stringify([desire.id, 'goal', event.evidenceId]);
         if (!consumed.has(key) && !goals.has(key)) goals.set(key, event);
     }
-    const causeKeys = [...goals.values(), ...paired].map(event =>
-        JSON.stringify([desire.id, 'urgency', event.evidenceId])).filter(key => !consumed.has(key));
-    return { goals, causeKeys };
+    const urgencyKey = event => JSON.stringify([desire.id, 'urgency', event.evidenceId]);
+    const causeKeys = [...goals.values(), ...paired].map(urgencyKey).filter(key => !consumed.has(key));
+    const independentCause = goals.size > 0 || paired.some(event => event.phase === 'currentObservation' && !consumed.has(urgencyKey(event)));
+    return { goals, causeKeys, independentCause };
 }
 
 function currentReadiness(observations, locateEvidence) {
@@ -90,6 +94,29 @@ function completionKey(characterId, current) {
         message.turnId ?? message.variant?.turnId ?? sha256(message.text)]);
 }
 
+function setDeadlineAnchor(desire, storyMinute, lastActionStartUrgency, changedAim) {
+    if (!hasPendingDeadline(desire)) return;
+    const action = desire.motivation.lastAction;
+    if (lastActionStartUrgency === undefined && action.timing && !changedAim) return;
+    const target = Math.max(lastActionStartUrgency ?? desire.urgency, baseUrgencyFor(desire.drive));
+    const timing = createDeadlineTiming(storyMinute, action.dueMinute, desire.urgency, target);
+    if (timing) desire.motivation.lastAction = { ...action, timing };
+    else if (action.timing && changedAim) {
+        desire.motivation.lastAction = { ...action };
+        delete desire.motivation.lastAction.timing;
+    }
+}
+
+function supersedesAppointment(event, desire, consumed) {
+    if (event.kind === 'cancelOpportunity') return event.actionRef === desire.motivation.lastActionEvidence
+        && !consumed.has(conditionChangeKey(event, desire.id));
+    const evidence = event.outcome ?? event;
+    if (consumed.has(JSON.stringify([evidence.evidenceId, desire.id, event.kind]))) return false;
+    if (event.kind === 'outcome') return evidence.status === 'failure' && isExplicitRefusal(evidence.quote);
+    return event.kind === 'action' && event.reclassifiedFrom !== 'deferred'
+        && (Object.hasOwn(event, 'opportunityPlan') || decisionDeadline(event.quote, event.storyMinute) !== null);
+}
+
 function updateOneDesire(desire, observations, frame, roots, consumed, isExisting) {
     if (desire.lifecycle === 'abandoned' || desire.lifecycle === 'fulfilled') return { desire, impulse: 0, feedback: [] };
     const abandon = observations.find(row => row.id === desire.id && frame.locateEvidence(row.abandon))?.abandon;
@@ -102,30 +129,44 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
     const paired = pairedEmotionEvents(desire, frame.characterId, frame.emotionEvents, {
         includeQueued: isExisting && desire.lifecycle === 'active',
     });
-    const events = observedDesireFeedback(desire, observations, frame);
-    const lastOutcome = events.filter(event => event.kind === 'outcome').at(-1)?.outcome;
+    const observed = observedDesireFeedback(desire, observations, frame);
+    const lastOutcome = observed.filter(event => event.kind === 'outcome').at(-1)?.outcome;
     const narrative = lastOutcome?.status === 'success' && observations.map(row => row.outcome).find(outcome =>
         outcome?.evidenceId === lastOutcome.evidenceId && outcome.scope === 'goal' && desire.goalCriterion?.quote === outcome.criterionQuote);
     const fulfilled = narrative ? { ...narrative, source:'current' } : authorGoalResult(desire, frame);
-    const { goals, causeKeys } = newInputs(desire, observations, paired, events, consumed, frame.locateEvidence);
+    const timedRules = frame.desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION;
+    const scheduled = timedRules && hasPendingDeadline(desire);
+    const replaced = scheduled && Number.isSafeInteger(frame.storyMinute) && frame.storyMinute >= desire.motivation.lastAction.dueMinute
+        && (fulfilled || observed.some(event => supersedesAppointment(event, desire, consumed)));
+    const events = replaced ? observed.filter(event => event.signal?.origin !== 'clock') : observed;
+    const { goals, causeKeys, independentCause } = newInputs(desire, observations, paired, events, consumed, frame.locateEvidence);
     const mentions = observations.flatMap(row => [row, row.readinessEvidence, row.responseEvidence, row.silenceEvidence])
         .filter(evidence => frame.locateEvidence(evidence))
         .map(evidence => JSON.stringify([desire.id, 'mention', evidence.evidenceId]));
-    const relatedEvidence = causeKeys.length > 0 || mentions.some(key => !consumed.has(key))
+    const observedChange = mentions.some(key => !consumed.has(key))
         || events.some(event => {
+            if (event.kind === 'conditionUpdate' || event.kind === 'cancelOpportunity') return !consumed.has(conditionChangeKey(event, desire.id));
             const source = event.outcome ?? event.signal ?? event;
             return !consumed.has(JSON.stringify([source.evidenceId, desire.id, event.kind]));
         });
+    const relatedEvidence = causeKeys.length > 0 || observedChange;
+    const waiting = timedRules && waitingForOpening(desire.motivation);
+    const evaluateDeadline = scheduled && !replaced && frame.deadlineClockEnabled && Number.isSafeInteger(frame.storyMinute);
     for (const key of mentions) consumed.add(key);
     const next = isExisting ? ageDesire(desire, {
-        deltaMinutes: frame.deltaMinutes, observationComplete: frame.observationComplete, relatedEvidence,
+        deltaMinutes: scheduled ? 0 : frame.deltaMinutes, observationComplete: frame.observationComplete,
+        relatedEvidence: waiting ? independentCause || observedChange : relatedEvidence,
     }) : { ...desire };
+    if (evaluateDeadline) {
+        const scheduledUrgency = deadlineUrgencyAt(desire.motivation.lastAction.timing, frame.storyMinute);
+        if (scheduledUrgency !== null) next.urgency = Math.max(next.urgency, scheduledUrgency);
+    }
     if (next.inferred && frame.emotionRoots) {
         const newlySupported = currentSupport(next, frame.characterId, frame.emotionEvents).map(event => event.rootId);
         const sourced = new Set([...next.inferredFrom, ...newlySupported]);
         next.inferredFrom = supportRoots(next, frame.emotionRoots).filter(rootId => sourced.has(rootId));
     }
-    if ((relatedEvidence || fulfilled) && next.lifecycle === 'dormant') next.lifecycle = 'active';
+    if ((relatedEvidence || fulfilled || evaluateDeadline) && next.lifecycle === 'dormant') next.lifecycle = 'active';
     if (next.lifecycle !== 'active') return { desire: next, impulse: 0, feedback: [] };
 
     if (frame.observationComplete || relatedEvidence) {
@@ -144,11 +185,13 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
     const { activation } = next.inferred ? inferredActivationFor(next, frame.emotionRoots, paired)
         : activationFor(next.rootCategory, roots);
     if (causeKeys.length) {
-        next.urgency = updateUrgency(next.urgency, next.drive, activation);
+        // The goal's own emotional feedback has reached this calculation. Waiting
+        // continues from the settled urgency and narrative time until a new external fact.
+        if (!waiting || independentCause) next.urgency = updateUrgency(next.urgency, next.drive, activation);
         for (const key of causeKeys) consumed.add(key);
     }
     const impulse = computeImpulse(activation, currentReadiness(observations, frame.locateEvidence));
-    const result = applyDesireFeedback(next, events, { consumedKeys: consumed });
+    const result = applyDesireFeedback(next, events, { consumedKeys: consumed, desireTimingVersion: frame.desireTimingVersion });
     for (const key of result.consumedKeys) consumed.add(key);
     const settled = result.desire;
     if (fulfilled) {
@@ -160,7 +203,14 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
         if (settled.motivation.lastOutcomeStatus === 'success') settled.motivation.lastOutcomeScope = 'step';
         else delete settled.motivation.lastOutcomeScope;
     }
-    if (settled.lifecycle === 'active' && settled.silentTurns >= p('P-ACT-21') && settled.urgency <= urgencyFloor() + EPS) settled.lifecycle = 'dormant';
+    if (timedRules) {
+        const changedAim = settled.drive !== desire.drive || settled.urgency !== next.urgency;
+        const minute = frame.deadlineClockEnabled || result.lastActionStartUrgency !== undefined ? frame.storyMinute : null;
+        settleOpportunityPlan(settled, minute, consumed);
+        setDeadlineAnchor(settled, minute, result.lastActionStartUrgency, changedAim);
+    }
+    if (settled.lifecycle === 'active' && settled.silentTurns >= p('P-ACT-21') && settled.urgency <= urgencyFloor() + EPS
+        && !(timedRules && (hasPendingDeadline(settled) || (settled.motivation.lastAction?.plan && pendingOpportunityPlan(settled.motivation))))) settled.lifecycle = 'dormant';
     const feedback = describeDesireEmotionFeedback(settled, result.appliedEvents, frame);
     return { desire: settled, impulse, feedback };
 }
@@ -168,7 +218,8 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
 /** Settle an accepted D5 frame against a supplied pre-state and emit next-turn effects. */
 export function reduceDesireTurn(previous, {
     characterId, currentUserId, currentUserName, roleMaterials, authorStatus, current = [], desires = [], inferredCandidates = [], goalCorrections = [],
-    deltaMinutes, previousMinute, storyMinute, observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
+    deltaMinutes, previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled = true,
+    observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
 }) {
     const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, restoreDesire(desire)]));
     const records = new Map(existing);
@@ -183,7 +234,7 @@ export function reduceDesireTurn(previous, {
     const alreadyObserved = observedTurn !== null && consumed.has(observedTurn);
     const frame = {
         characterId, currentUserId, currentUserName, roleMaterials, authorStatus, locateEvidence: locateCurrentDesireEvidence(current),
-        inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes, previousMinute, storyMinute,
+        inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes, previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled,
         observationComplete: observedTurn !== null && !alreadyObserved, emotionRoots, emotionEvents,
     };
     const roots = Object.values(emotionRoots ?? {}).map(root => ({ rootId: root.rootId, strength: root.value }));
@@ -199,7 +250,8 @@ export function reduceDesireTurn(previous, {
         state.desires.push(desire);
         const rankScore = Math.max(desire.urgency, impulse, desire.drive)
             * rankWeightFor(previousPersonality, desire.rootCategory);
-        projections.push({ id, impulse, window: decideWindow(desire, impulse), rankScore });
+        projections.push({ id, impulse, window: decideWindow(desire, impulse, desireTimingVersion), rankScore,
+            ...(desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION && { desireTimingVersion }) });
         queuedFeedback.push(...feedback);
     }
     if (observedTurn !== null && records.size) consumed.add(observedTurn);

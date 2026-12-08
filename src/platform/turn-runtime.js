@@ -1,6 +1,6 @@
 import { callDirect } from '../api.js';
 import { buildTurnInjection } from '../domain/injection/index.js';
-import { prepareTurnFrame } from '../domain/turn.js';
+import { prepareTurnFrame, timingVersionFor } from '../domain/turn.js';
 import { relationshipNeedsInitialization } from '../domain/relationship/index.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
 import { runJudgement } from '../judge/run.js';
@@ -45,10 +45,19 @@ function rebuildOriginInput(prior, updated) {
         }
         sections[module] = { characters: rows };
     }
-    return { ...updated, sections, timing: prior.timing, injectionRoles: prior.injectionRoles,
-        frame: { ...updated.frame, roles: prior.frame.roles.map(old => ({
-            ...old, ...updated.frame.roles.find(row => row.characterId === old.characterId), modules: old.modules,
-        })), current: prior.frame.current, forcedDesires: prior.frame.forcedDesires } };
+    const observedDesire = new Set((prior.evaluatedRoles ?? prior.frame.roles)
+        .filter(role => role.modules.includes('desire') && !prior.failedSections?.includes('desire'))
+        .map(role => role.characterId));
+    const evaluatedRoles = updated.evaluatedRoles.map(role => observedDesire.has(role.characterId) ? role : {
+        ...role, modules: role.modules.filter(module => module !== 'desire'),
+    });
+    const roles = prior.frame.roles.map(old => ({
+        ...old, ...updated.frame.roles.find(row => row.characterId === old.characterId), modules: old.modules,
+    }));
+    return { ...updated, sections, evaluatedRoles, timing: prior.timing, injectionRoles: prior.injectionRoles,
+        frame: { ...updated.frame, roles, current: prior.frame.current, forcedDesires: prior.frame.forcedDesires,
+            desireTimingVersion: prior.frame.desireTimingVersion ?? 0, desireTimingOverrides: prior.frame.desireTimingOverrides ?? {},
+            relationshipTimingVersion: prior.frame.relationshipTimingVersion ?? 0, relationshipTimingOverrides: prior.frame.relationshipTimingOverrides ?? {} } };
 }
 
 function readingSummary(state, roles) {
@@ -60,6 +69,24 @@ function readingSummary(state, roles) {
             personality: Object.fromEntries(Object.entries(personality?.facets ?? {})
                 .filter(([, facet]) => facet.anchorEvidence || facet.pendingEvidence.length || facet.current !== facet.baseline)
                 .map(([code, facet]) => [code, facet.current])) })) };
+}
+
+// Keep the floor's frozen default for unselected and absent actors. Only a successful
+// rejudgement of this module may upgrade the corresponding actor's calculations.
+function mergedTimingRules(module, prior, fresh, selected) {
+    const versionKey = module + 'TimingVersion';
+    const overridesKey = module + 'TimingOverrides';
+    const defaultVersion = prior.frame[versionKey] ?? 0;
+    const overrides = new Map(Object.entries(prior.frame[overridesKey] ?? {}));
+    if (fresh.sections[module] && !fresh.failedSections?.includes(module)) {
+        for (const [characterId, modules] of selected) {
+            if (!modules.includes(module)) continue;
+            const version = timingVersionFor(fresh.frame, module, characterId);
+            if (version === defaultVersion) overrides.delete(characterId);
+            else overrides.set(characterId, version);
+        }
+    }
+    return { [versionKey]: defaultVersion, [overridesKey]: Object.fromEntries(overrides) };
 }
 
 /** A selective rejudgement replaces only successfully decoded actor/module pairs. */
@@ -87,10 +114,11 @@ export function mergeJudgedTurn(prior, fresh) {
     const ledgerEntries = [...(prior.frame.ledgerEntries ?? []).filter(e => !selectedIds.has(e.characterId)),
         ...(fresh.frame.ledgerEntries ?? [])];
     const frame = { ...fresh.frame, roles, ledgerEntries,
+        ...mergedTimingRules('desire', prior, fresh, selected), ...mergedTimingRules('relationship', prior, fresh, selected),
         personalityCandidates: union(prior.frame.personalityCandidates, fresh.frame.personalityCandidates, 'candidateId'),
         relationshipCandidates: union(prior.frame.relationshipCandidates, fresh.frame.relationshipCandidates, 'candidateId') };
     const evaluatedRoles = roles.flatMap(({ characterId }) => {
-        const oldModules = prior.evaluatedRoles?.find(role => role.characterId === characterId)?.modules ?? [];
+        const oldModules = (prior.evaluatedRoles ?? prior.frame.roles).find(role => role.characterId === characterId)?.modules ?? [];
         const nextModules = selected.get(characterId) ?? [];
         const modules = [...new Set([...oldModules, ...nextModules])];
         return modules.length ? [{ characterId, modules }] : [];

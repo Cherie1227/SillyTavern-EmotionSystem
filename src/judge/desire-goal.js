@@ -24,7 +24,7 @@ export function confirmsGoalRetirement(raw, evidence, goal, context) {
         && [goal.description, goal.anchorQuote].some(text => typeof text === 'string' && text.includes(subject));
 }
 
-function ownsDecision(characterId, prefix, message, context) {
+export function ownsDecision(characterId, prefix, message, context) {
     const ids = new Set([characterId, context.currentUserId, ...context.roles.map(r => r.characterId), ...context.knownTargets.map(r => r.characterId)]);
     const people = [...ids].filter(Boolean).flatMap(id => ownerNames(id, context).map(name => ({ name, id })));
     const modifier = /^(?:已经|明确|最后|终于|亲自|自己|本人|真的|彻底|还是|果断|毅然|下定决心|下决心|决定|选择|要|也|已|又|想|\s+|decided to|finally|has|had)*$/iu;

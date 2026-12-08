@@ -42,6 +42,12 @@ test('从原始接入楼扩大范围，保留当时动作，按冻结的后续�
     const load = (amount, evidence) => ({ characterId:actor, stressDelta:{ amount, cause:'核对备料清单', ...evidence } });
     setPayload({state:{characters:[load(5,mark)]}});
     assert.equal((await runtime.run({trigger:'manual', selectedIds})).status,'accepted');
+    const initial = await archive.open({ currentUserId: player });
+    assert.equal(initial.storedInput.frame.desireTimingVersion, 1);
+    const oldInput = structuredClone(initial.storedInput);
+    delete oldInput.frame.desireTimingVersion;
+    oldInput.evaluatedRoles = [{ characterId: actor, modules: ['state'] }];
+    await archive.commit(initial, { input: oldInput });
     ctx.chat.push({name:'许秋',original_avatar:actor,mes:'许秋又回到工位，按照备料清单逐张核对尚未处理完的订单。'});
     const second = await archive.open({ currentUserId:player });
     setPayload({state:{characters:[load(3,{quote:ctx.chat.at(-1).mes,messageRef:second.turnId})]}});
@@ -49,7 +55,7 @@ test('从原始接入楼扩大范围，保留当时动作，按冻结的后续�
     const head = await archive.open({currentUserId:player});
     assert.equal(head.state.characters[actor].realtime.load.stress,8);
     const history = {messageRef:head.resolveMessageId(ctx.chat[0],0),quote:ctx.chat[0].mes};
-    setPayload({state:{characters:[load(20,mark)]},opening:{characters:[{characterId:actor,
+    setPayload({state:{characters:[load(20,mark)]},desire:{characters:[{characterId:actor,desires:[]}]},opening:{characters:[{characterId:actor,
         state:[{field:'stress',value:40,basis:history,still:history}]}]}});
     const beforeCalls = calls.length;
     const result = await runtime.run({trigger:'manual',selectedIds,bootstrapOverride:{mode:'full',rebuild:true}});
@@ -59,6 +65,11 @@ test('从原始接入楼扩大范围，保留当时动作，按冻结的后续�
     const rebuilt = await archive.open({currentUserId:player});
     assert.equal(rebuilt.state.characters[actor].realtime.load.stress,48);
     assert.deepEqual(rebuilt.storedInput.sections,head.storedInput.sections);
+    assert.equal(rebuilt.storedInput.frame.desireTimingVersion, 1);
+    const original = await archive.expansionOrigin(rebuilt, {roleIds: [actor]});
+    assert.equal(original.input.frame.desireTimingVersion, 0);
+    assert.deepEqual(original.input.frame.desireTimingOverrides, {});
+    assert.ok(!original.input.evaluatedRoles[0].modules.includes('desire'));
     const restored = await runtime.refresh();
     assert.deepEqual(restored.state,rebuilt.state);
     assert.equal(calls.length,beforeCalls+1);
@@ -86,6 +97,35 @@ test('手动重判中一名角色的错分区不能覆盖已有读数，同区�
     setPayload({ state: { characters: [] } });
     await manual();
     assert.deepEqual((await archive.open({ currentUserId: player })).storedInput.sections.state.characters, []);
+});
+
+test('多人旧楼手动重判只升级已接纳的欲望，下一楼正常采用新规则', async () => {
+    const { runtime, ctx, archive, setPayload } = setup();
+    const view = () => archive.open({ currentUserId: player });
+    const manual = () => runtime.run({ trigger: 'manual', selectedIds: new Set(roster) });
+    const desires = characterId => ({ characterId, desires: [] });
+    await runtime.initialize('fromNow', roster);
+    setPayload({ desire: { characters: roster.map(desires) } });
+    assert.equal((await manual()).status, 'accepted');
+    const saved = await view();
+    const old = structuredClone(saved.storedInput);
+    delete old.frame.desireTimingVersion;
+    await archive.commit(saved, { input: old });
+
+    setPayload({ desire: { characters: [desires(roster[0]), { characterId: roster[1], motion: 30 }] } });
+    const corrected = await manual();
+    assert.equal(corrected.status, 'accepted');
+    assert.ok(corrected.diagnostics.some(issue => issue.code === 'misplaced-character-payload'));
+    const mixed = (await view()).storedInput.frame;
+    assert.equal(mixed.desireTimingVersion, 0);
+    assert.deepEqual(mixed.desireTimingOverrides, { [roster[0]]: 1 });
+
+    ctx.chat.push({name: '许秋', original_avatar: roster[0], mes: '许秋和陈澄已经走到楼下，两人在长廊里耐心等着开门。'});
+    setPayload({ desire: { characters: roster.map(desires) } });
+    assert.equal((await runtime.run()).status, 'accepted');
+    const next = (await view()).storedInput.frame;
+    assert.equal(next.desireTimingVersion, 1);
+    assert.equal(next.desireTimingOverrides, undefined);
 });
 
 test('自填判定提示只进入正式调用，清空即恢复默认，档案和正文注入不带自填文字（R-CALL-01）', async () => {

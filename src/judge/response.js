@@ -1,5 +1,6 @@
 import { p } from '../domain/params/index.js';
 import { clamp } from '../domain/primitives/index.js';
+import { emotionRootId } from '../domain/emotion/roots.js';
 import { DESIRE_ROOT_CATEGORIES } from '../domain/desire/emotion-links.js';
 import { desireId } from '../domain/desire/records.js';
 import { goalTargetContext, reportedGoal, readGoalCorrection, solelyAfterward } from '../domain/desire/goal.js';
@@ -10,7 +11,9 @@ import { readJudgeJson } from './response-json.js';
 import { createDesireActorCheck } from './desire-actor.js';
 import { createPrivateEvidenceCheck } from '../domain/private-evidence.js';
 import { hasDeferralEvidence, hasRestraintTrace } from './desire-action.js';
+import { normalizeDesireOpportunity } from './desire-opportunity.js';
 import { onlyProposedAction, outcomeEvidenceIssue } from './desire-outcome.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from '../domain/desire/deadline-timing.js';
 import { confirmsGoalRetirement } from './desire-goal.js';
 import { markGoalOutcome } from './desire-fulfillment.js';
 import { readPersonalityAnchors, reconcilePersonalityAnchors } from './personality.js';
@@ -24,10 +27,6 @@ import {
 
 export const JUDGE_MODULES = Object.freeze(['emotion', 'desire', 'state', 'relationship', 'personality']);
 
-const emotionRoots = new Set([
-    'anger', 'disgust', 'contempt', 'envy', 'sadness', 'disappointment', 'loneliness', 'resignation',
-    'fear', 'anxiety', 'joy', 'relief', 'pride', 'hope', 'attraction', 'shame', 'guilt',
-]);
 const desireCategories = new Set(DESIRE_ROOT_CATEGORIES);
 const responses = new Set(['acted', 'restrained', 'deferred', 'none', 'opportunity', 'unmet']);
 const actionResponses = new Set(['acted', 'restrained', 'deferred']);
@@ -93,12 +92,13 @@ function normalizeEmotionalSource(source, context, kind, characterId) {
 
 function normalizeEmotion(character, context) {
     const roots = collect(character.roots, root => {
-        if (!emotionRoots.has(root?.rootId)) return context.report('invalid-emotion-root');
-        const stimulus = root.rootId === 'relief' ? []
+        const rootId = emotionRootId(root?.rootId);
+        if (!rootId) return context.report('invalid-emotion-root');
+        const stimulus = rootId === 'relief' ? []
             : collect(root.stimulus, source => normalizeEmotionalSource(source, context, 'stimulus', character.characterId), context.report);
-        if (root.rootId === 'relief' && boundedList(root.stimulus).length) context.report('independent-relief');
+        if (rootId === 'relief' && boundedList(root.stimulus).length) context.report('independent-relief');
         const repair = collect(root.repair, source => normalizeEmotionalSource(source, context, 'repair', character.characterId), context.report);
-        return stimulus.length || repair.length ? { rootId: root.rootId, stimulus, repair } : null;
+        return stimulus.length || repair.length ? { rootId, stimulus, repair } : null;
     }, context.report);
     const separation = character.separation && witnessedSeparation(character.characterId, character.separation, context);
     if (character.separation && !separation) context.report('unverified-separation');
@@ -117,16 +117,17 @@ function desireIdentity(record, context, kind) {
 }
 
 function normalizeCandidate(record, context) {
-    if (!isRecord(record) || !emotionRoots.has(record.rootId)) return context.report('invalid-desire-candidate');
+    const rootId = emotionRootId(record?.rootId);
+    if (!isRecord(record) || !rootId) return context.report('invalid-desire-candidate');
     const identity = desireIdentity(record, context, 'candidate');
     if (!identity) return null;
     const evidence = exactEvidence(record, context);
     if (!evidence) return null;
-    if (!(context.desireGoalVersion >= 1)) return { ...identity, rootId: record.rootId, ...evidence };
+    if (!(context.desireGoalVersion >= 1)) return { ...identity, rootId, ...evidence };
     const goal = reportedGoal(record, evidence.quote, goalTargetContext(context, identity.target), context.current.get(evidence.messageRef)?.text);
     if (!goal) return context.report('missing-inferred-desire-goal');
     if (registeredGoalWithName(context, identity, goal.type)) return context.report('registered-desire-needs-id');
-    return { ...identity, ...goal, goalOrigin: evidence.messageRef, rootId: record.rootId, ...evidence };
+    return { ...identity, ...goal, goalOrigin: evidence.messageRef, rootId, ...evidence };
 }
 
 function registeredGoalWithName(context, identity, type) {
@@ -147,7 +148,9 @@ function existingGoalIdentity(record, characterId, context) {
         if ((record.target !== undefined && context.resolveDesireTarget(record.target) !== goal.target)
             || (record.polarity !== undefined && record.polarity !== goal.polarity)) return context.report('desire-goal-mismatch');
         const soleSilence = record.silenceKind === 'ignored' && !record.abandon && !record.outcome && !record.driveDelta
-            && !record.replySignal && !record.readinessEvidence && (!record.response || record.response === 'none');
+            && !record.replySignal && !record.readinessEvidence
+            && !(context.desireOpportunityPlanVersion === 1 && (record.conditionUpdates !== undefined || record.cancelOpportunity !== undefined))
+            && (!record.response || record.response === 'none');
         if (!soleSilence && (record.goalMatch?.goal !== goal.description || !exactEvidence(record.goalMatch, context))) {
             return context.report('unverified-desire-goal');
         }
@@ -202,8 +205,9 @@ function normalizeReplySignal(signal, characterId, desire, context) {
         }
         return { kind: signal.kind, before: signal.before, after: signal.after, ...evidence };
     }
-    if (['newRoot', 'rootDelta'].includes(signal.kind) && emotionRoots.has(signal.rootId)) {
-        return { kind: signal.kind, rootId: signal.rootId, ...evidence };
+    const rootId = emotionRootId(signal.rootId);
+    if (['newRoot', 'rootDelta'].includes(signal.kind) && rootId) {
+        return { kind: signal.kind, rootId, ...evidence };
     }
     return context.report('invalid-reply-signal');
 }
@@ -256,16 +260,6 @@ function normalizeDesire(record, characterId, context) {
         const driveDelta = normalizeMeasuredEvent(record.driveDelta, 'drive-delta', context);
         if (driveDelta) result.driveDelta = driveDelta;
     }
-    if (record.outcome !== undefined) {
-        const outcome = normalizeMeasuredEvent(record.outcome, 'outcome', context);
-        if (outcome) {
-            const goalName = result.type ?? context.existingDesires.find(goal =>
-                goal.characterId === characterId && goal.id === result.id)?.description ?? '';
-            const issue = outcomeEvidenceIssue(outcome, context.current.get(outcome.messageRef), goalName);
-            if (issue) context.report(issue);
-            else result.outcome = outcome;
-        }
-    }
     if (record.response !== undefined && record.response !== 'none') {
         if (responses.has(record.response)) {
             const evidence = exactEvidence(record.responseEvidence, context);
@@ -288,6 +282,21 @@ function normalizeDesire(record, characterId, context) {
                 if (actionResponses.has(result.response)) acceptActionImpact(result, record.actionImpact, context.report);
             }
         } else context.report('invalid-desire-response');
+    }
+    if (record.outcome !== undefined) {
+        const outcome = normalizeMeasuredEvent(record.outcome, 'outcome', context);
+        if (outcome) {
+            const previousGoal = context.existingDesires.find(goal => goal.characterId === characterId && goal.id === result.id);
+            const goalName = result.type ?? previousGoal?.description ?? '';
+            const version = context.desireTimingOverrides?.[characterId] ?? context.desireTimingVersion;
+            const issue = outcomeEvidenceIssue(outcome, context.current.get(outcome.messageRef), goalName, {
+                requireResult: version === CURRENT_DESIRE_TIMING_VERSION,
+                attempt: result.response === 'acted' && Number.isFinite(result.responseStrength) ? result.responseEvidence : null,
+                previousAction: previousGoal?.lastActionRef && !previousGoal.opportunityClosed,
+            });
+            if (issue) context.report(issue);
+            else result.outcome = outcome;
+        }
     }
     if (Number.isFinite(record.readiness)) {
         const evidence = exactEvidence(record.readinessEvidence, context);
@@ -318,6 +327,7 @@ function normalizeDesire(record, characterId, context) {
     } else if (record.silenceKind !== undefined && !['none', 'ignored', 'restrained'].includes(record.silenceKind)) {
         context.report('invalid-silence-kind');
     }
+    normalizeDesireOpportunity(result, record, context);
     markGoalOutcome(result, record, characterId, context);
     return result;
 }
@@ -342,6 +352,7 @@ function normalizeDesires(character, context) {
                 context.report('ambiguous-desire-event');
                 delete row[name];
                 if (name === 'responseEvidence' || name === 'silenceEvidence') {
+                    delete row.opportunityPlan;
                     delete row.responseStrength;
                     row.response = 'none';
                     row.silenceKind = 'none';
@@ -522,7 +533,8 @@ function hasAcceptedObservation(key, row) {
     // A registered id and its default "none"/0 values survive even if its only action was rejected.
     return Boolean(row.goalCorrections?.length) || row.inferredCandidates.length > 0 || row.desires.some(desire =>
         desire.evidenceId || desire.responseEvidence || desire.readinessEvidence || desire.silenceEvidence
-        || desire.abandon || desire.driveDelta || desire.outcome || desire.replySignal?.evidenceId || desire.silenceKind === 'ignored');
+        || desire.abandon || desire.driveDelta || desire.outcome || desire.replySignal?.evidenceId || desire.conditionUpdates?.length
+        || desire.cancelOpportunity || desire.silenceKind === 'ignored');
 }
 
 export function normalizeLedger(reading, context) {

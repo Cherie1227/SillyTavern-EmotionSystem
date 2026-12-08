@@ -29,11 +29,17 @@ export function hasTimeReference(text) {
 }
 
 /** Resolve only an explicit prospective time against the narrative minute at which it was stated. */
-export function decisionDeadline(quote, minute) {
+export function decisionDeadline(quote, minute, statedTimeCondition = false) {
     if (!Number.isSafeInteger(minute) || minute < 0) return null;
+    // A stated day becomes eligible on that narrative day; no hour is implied for the actual action.
+    if (statedTimeCondition && /^(?:明天|次日|翌日|后天|tomorrow|the day after tomorrow)$/iu.test(clean(quote))) {
+        const days = /后天|after tomorrow/iu.test(quote) ? 2 : 1;
+        return minute - minute % 1440 + days * 1440;
+    }
     const candidates = [];
     for (const [clause] of clean(quote).matchAll(/[^。！？!?；;\n]+[。！？!?；;]?/gu)) {
-        if (!prospective.test(clause) || denied.test(clause) || /[?？]|当时|那次|上次|曾经|昨天|前天|已经|如果|假如|也许|可能/u.test(clause)) continue;
+        if ((!statedTimeCondition && !prospective.test(clause)) || denied.test(clause)
+            || /[?？]|当时|那次|上次|曾经|昨天|前天|已经|如果|假如|也许|可能/u.test(clause)) continue;
         const relative = parseAnyTimeExpression(clause);
         if (relative && /^\s*(?:以?后|之?后|过后)/u.test(clause.slice(relative.index + relative.raw.length))) {
             if (relative.minutes > 0 && Number.isSafeInteger(relative.minutes)) candidates.push(minute + relative.minutes);
@@ -62,7 +68,7 @@ export function decisionDeadline(quote, minute) {
             hour = (hour % 12) + 12;
         }
         const due = minute - minute % 1440 + dayOffset * 1440 + hour * 60 + clockMinute;
-        if (due > minute) candidates.push(due);
+        if (due > minute || (statedTimeCondition && due === minute)) candidates.push(due);
     }
     return candidates.length === 1 ? candidates[0] : null;
 }
@@ -71,13 +77,22 @@ export function opportunityClosed(motivation) {
     return (motivation?.lastOutcomeStatus === 'success' && motivation.lastOutcomeScope !== 'step') || motivation?.decisionRefused === true;
 }
 
+export function hasPendingDeadline(desire) {
+    const m = desire.motivation;
+    return (desire.lifecycle === 'active' || desire.lifecycle === 'dormant') && Boolean(m?.lastActionEvidence)
+        && Boolean(m.lastAction?.quote) && Number.isSafeInteger(m.lastAction.dueMinute)
+        && !m.lastAction.cancelled && m.response !== 'none' && !opportunityClosed(m);
+}
+
 /** Inputs are accepted third-stage evidence. The desire ID and last action are selected by the host. */
-export function scheduledOpportunity(desire, previousMinute, currentMinute) {
+export function scheduledOpportunity(desire, previousMinute, currentMinute, includePendingDeadlines = false) {
     const m = desire.motivation;
     const due = m?.lastAction?.dueMinute;
-    if (desire.lifecycle !== 'active' || !m?.lastActionEvidence || m.response === 'none' || opportunityClosed(m)
-        || !Number.isSafeInteger(due) || !Number.isSafeInteger(previousMinute) || !Number.isSafeInteger(currentMinute)
-        || previousMinute >= due || currentMinute < due || !m.lastAction.quote) return null;
+    if (!hasPendingDeadline(desire) || !Number.isSafeInteger(currentMinute) || currentMinute < due) return null;
+    if (includePendingDeadlines) {
+        if (Object.hasOwn(m.lastAction, 'plan')) return null;
+        if (Number.isSafeInteger(previousMinute) && currentMinute < previousMinute) return null;
+    } else if (desire.lifecycle !== 'active' || !Number.isSafeInteger(previousMinute) || previousMinute >= due) return null;
     return { kind: 'opportunityChange', before: 'blocked', after: 'available', origin: 'clock',
         actionRef: m.lastActionEvidence, evidenceId: sha256(JSON.stringify([desire.id, m.lastActionEvidence, due])),
         messageRef: m.lastAction.messageRef, quote: m.lastAction.quote, dueMinute: due };
@@ -89,7 +104,7 @@ const equivalents = [
     [/开锁|解锁|打开|开启/gu, '开'],
     [/获准|批准|获批|批下来/gu, '批准'],
 ];
-function conditionForm(text) {
+export function conditionForm(text) {
     const plain = text.toLowerCase().replace(/(?:已经|终于|如今|现在|目前|确实|果然|已然|现已|已|了|又|才|的确|the |is |was |has |now |already |[，。、“”「」：,\s])/gu, '');
     return equivalents.reduce((form, [pattern, replacement]) => form.replace(pattern, replacement), plain);
 }

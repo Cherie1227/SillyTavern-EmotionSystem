@@ -30,7 +30,8 @@ export function attributeTurnEvidence(sections) {
     }
     for (const row of list('desire')) {
         for (const item of [...(row.desires ?? []), ...(row.inferredCandidates ?? [])]) {
-            for (const fact of [item, item.driveDelta, item.responseEvidence, item.outcome, item.replySignal]) {
+            for (const fact of [item, item.driveDelta, item.responseEvidence, item.outcome, item.replySignal,
+                item.cancelOpportunity, ...(item.conditionUpdates ?? [])]) {
                 register(row.characterId, 'desire', fact);
             }
         }

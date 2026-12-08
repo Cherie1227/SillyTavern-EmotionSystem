@@ -18,8 +18,8 @@ const criterion = '东桥通了';
 const current = (ref, text, source = actor) => ({ messageRef: ref, speakerId: source, isUser: source === user, text });
 const time = n => ({ absoluteText: '时间：2026年09月04日 ' + n, elapsedText: '' });
 const goal = { type: '接林澄回家', rootCategory: '保护', polarity: 0, target: user };
-function settle(previous, ref, text, at, rows = [], source = actor) {
-    const raw = { roles, currentUserId: user, currentUserName: '林澄', current: [current(ref, text, source)] };
+function settle(previous, ref, text, at, rows = [], source = actor, frameOptions = {}) {
+    const raw = { ...frameOptions, roles, currentUserId: user, currentUserName: '林澄', current: [current(ref, text, source)] };
     const timing = time(at);
     const frame = prepareTurnFrame(previous, raw, timing);
     const detail = { desire: { characters: [{ characterId: actor, desires: rows }] } };
@@ -36,6 +36,40 @@ const signal = (d, quote, conditionQuote = criterion) => ({ id: d.id, replySigna
     kind: 'opportunityChange', before: 'blocked', after: 'available', actionRef: d.motivation.lastActionEvidence,
     conditionQuote, quote, messageRef: 'new',
 } });
+
+test('登记预约的细判请求、逐项原文及实际结算共同区分全部满足和任选其一', () => {
+    const options = { desireOpportunityPlanVersion: 1 };
+    const fact = '东桥通车';
+    const conditions = [{ kind: 'time', quote: '下午五点' }, { kind: 'fact', quote: fact }];
+    const read = (previous, ref, text, at, rows) => settle(previous, ref, text, at, rows, actor, options);
+    for (const mode of ['all', 'any']) {
+        const text = mode === 'all' ? '许秋说：“必须等到下午五点，而且东桥通车才出发去接林澄。”'
+            : '许秋说：“到了下午五点或东桥通车，满足任一项我就出发去接林澄。”';
+        const plan = { mode, conditions };
+        const entry = { ...goal, quote: text, messageRef: 'old', response: 'deferred', actionImpact: 35,
+            responseEvidence: { quote: text, messageRef: 'old' }, opportunityPlan: plan };
+        const start = read(undefined, 'old', text, '13:00', [entry]);
+        assert.deepEqual(start.parsed.diagnostics, []);
+        assert.match(JSON.parse(buildJudgeRequest(start.frame).at(-3).content).desirePlanGuide, /conditionUpdates/);
+        const saved = record(start.state);
+        assert.equal(saved.motivation.lastAction.plan.mode, mode);
+        const binding = { actionRef: saved.motivation.lastActionEvidence, conditionQuote: fact };
+        const after = (prior, ref, time, quote, status) => read(prior, ref, quote, time, status ? [{
+            id: saved.id, conditionUpdates: [{ ...binding, status, messageRef: ref, quote }],
+        }] : []);
+        const gate = after(start.state, 'gate', '16:00', '东桥已经通车了。', 'met');
+        assert.deepEqual(gate.parsed.diagnostics, []);
+        const shown = JSON.parse(buildJudgeRequest(gate.frame).at(-3).content).roles[0].unresolvedDesires[0];
+        assert.equal(shown.opportunityPlan.mode, mode);
+        assert.deepEqual(shown.opportunityPlan.conditions.map(item => item.quote), ['下午五点', fact]);
+        assert.equal(record(gate.state).motivation.response, mode === 'all' ? 'deferred' : 'none');
+        const byClock = after(start.state, 'clock', '17:00', '东桥仍未通车。', 'blocked');
+        assert.deepEqual(byClock.parsed.diagnostics, []);
+        assert.equal(record(byClock.state).motivation.response, mode === 'all' ? 'deferred' : 'none');
+        const both = after(gate.state, 'both', '17:00', '许秋看了看手表。');
+        assert.equal(record(both.state).motivation.response, 'none');
+    }
+});
 
 test('T-ACT-34 明确的外显安排才记暂缓，模糊打算按是否有收住动作分流（R-ACT-05）', async () => {
     const cases = [

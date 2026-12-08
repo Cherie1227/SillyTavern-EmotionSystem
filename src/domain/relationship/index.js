@@ -418,7 +418,9 @@ export function reduceRelationshipTurn(previous, input) {
     }
     const history = createHistory();
     for (const entry of state.entries) indexEvent(history, entry);
-    if (previous && !upgraded && validRelationshipStage(state.stage, state.position) && input.spanTier === 'epoch') {
+    // Replay the clock-only entries of archived inputs. New turns change an attitude through evidence for that pair.
+    if (input.relationshipTimingVersion === 0 && previous && !upgraded
+        && validRelationshipStage(state.stage, state.position) && input.spanTier === 'epoch') {
         const unknown = new Set(unobservedRelationshipFields(state));
         for (const field of RELATIONSHIP_FIELDS) {
             if (unknown.has(field) || input.mappedFields?.includes(field)) continue;

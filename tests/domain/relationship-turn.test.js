@@ -313,7 +313,7 @@ test('source order independent of model list order; crossing evidence available 
     const [crossed] = reverse.changes;
     assert.deepEqual([crossed.beforeBand, crossed.afterBand], [2, 3]);
     assert.deepEqual([crossed.characterId, crossed.targetId, crossed.evidenceId, ...crossed.lineage], ['a', 'u', 'e-z', 'origin']);
-    const epoch = turn(reverse.state, 'later', [], { spanTier: 'epoch', deltaMinutes: 14400, storyMinute: 15000 });
+    const epoch = turn(reverse.state, 'later', [], { relationshipTimingVersion: 0, spanTier: 'epoch', deltaMinutes: 14400, storyMinute: 15000 });
     assert.ok(epoch.changes.length);
     assert.ok(epoch.changes.every(row => row.kind === 'decay' && !row.evidenceId));
     assert.equal(epoch.state.stage, reverse.state.stage);

@@ -1,12 +1,10 @@
 import { band, p } from '../params/index.js';
 import { at, clamp, decay, EPS, pulse } from '../primitives/index.js';
 import { spanTierFor } from '../time/index.js';
+import { EMOTION_ROOT_IDS } from './roots.js';
 
 // E-EMO-ROOT (v2 B.7). 'relief' may receive only qualified, derived feedback.
-export const EMOTION_ROOT_IDS = Object.freeze([
-    'anger', 'disgust', 'contempt', 'envy', 'sadness', 'disappointment', 'loneliness', 'resignation',
-    'fear', 'anxiety', 'joy', 'relief', 'pride', 'hope', 'attraction', 'shame', 'guilt',
-]);
+export { EMOTION_ROOT_IDS };
 
 const allowedRoots = new Set(EMOTION_ROOT_IDS);
 const growthBands = p('P-EMO-01');

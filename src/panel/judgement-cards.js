@@ -1,4 +1,5 @@
 import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
+import { EMOTION_LABELS as EMOTIONS } from '../domain/emotion/roots.js';
 import { isDescriptiveFacet } from '../domain/personality/index.js';
 import { acceptedLoadAmount, projectCharacterVitals, reduceRealtimeTurn } from '../domain/realtime/index.js';
 import { motionReadingLabel, padReadingLabel } from '../domain/realtime/scales.js';
@@ -14,12 +15,6 @@ export const JUDGEMENT_SECTION_LABELS = Object.freeze({
 });
 
 // Labels from E-EMO-ROOT and the relationship definitions in the v2 specification.
-const EMOTIONS = {
-    anger: '愤怒', disgust: '厌恶', contempt: '轻蔑', envy: '嫉妒',
-    sadness: '悲伤', disappointment: '失望', loneliness: '孤独', resignation: '认命',
-    fear: '恐惧', anxiety: '焦虑', joy: '喜悦', relief: '宽慰', pride: '自豪',
-    hope: '期待', attraction: '心动', shame: '羞耻', guilt: '内疚',
-};
 const PAD_LABELS = { p: '愉悦度', a: '唤醒度', d: '掌控感' };
 const RELATIONSHIP_LABELS = {
     liking: '好感', trust: '信任', respect: '尊重', attachment: '依恋', tension: '紧张', resentment: '积怨',

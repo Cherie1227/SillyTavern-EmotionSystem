@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertNear } from './support/numeric.js';
 import { JUDGE_MODULES, parseJudgeResponse } from '../src/judge/response.js';
+import { EMOTION_LABELS } from '../src/domain/emotion/roots.js';
 
 const actor = { characterId: 'actor', displayName: '许秋', modules: JUDGE_MODULES };
 const messages = [
@@ -15,6 +16,24 @@ const options = { roles: [actor], current: messages, currentUserId: 'user', curr
 const entry = (character, ...others) => ({ characters: [character, ...others] });
 const observation = (quote, messageRef = 'a') => ({ quote, messageRef });
 const resolve = (payload, extra) => parseJudgeResponse(JSON.stringify(payload), { ...options, ...extra });
+
+test('情绪和欲望统一接受十七个正式中文名称，派生限制和原文校验照常生效', () => {
+    function judge(rootId, fact = observation('第三者走了。')) {
+        return resolve({
+            emotion: entry({ characterId: 'actor', roots: [{ rootId, stimulus: [{ sourceId: '离场', strength: 38, ...fact }] }] }),
+            desire: entry({ characterId: 'actor', inferredCandidates: [
+                { rootCategory: '求证', target: 'user', polarity: 0, rootId, ...fact },
+            ] }),
+        });
+    }
+    for (const [id, label] of Object.entries(EMOTION_LABELS)) assert.deepEqual(judge(label), judge(id));
+    const envy = judge('嫉妒').sections;
+    assert.equal(envy.emotion.characters[0].roots[0].rootId, 'envy');
+    assert.equal(envy.desire.characters[0].inferredCandidates[0].rootId, 'envy');
+    assert.ok(judge('宽慰').diagnostics.some(item => item.code === 'independent-relief'));
+    assert.ok(judge('难受').diagnostics.some(item => item.code === 'invalid-emotion-root'));
+    assert.equal(judge('嫉妒', observation('不存在的引句')).sections.emotion.characters[0]?.roots?.length ?? 0, 0);
+});
 
 test('只有其他模块的观察不可当作本区空观察，显式空数组和有效兄弟区保留（R-CALL-04）', () => {
     for (const [section, foreign] of [['emotion', 'desires'], ['personality', 'roots'], ['desire', 'observations'],

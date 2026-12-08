@@ -1,3 +1,5 @@
+import { isExplicitRefusal } from '../domain/desire/opportunity.js';
+
 // Conditions, plans and waiting can explain what a character wants. Charging an
 // outcome for them is a separate claim, including when the model calls it a step.
 const boundary = /[，,。！？!?；;\n]|但是|然而|不过|却已经|\bbut\b/iu;
@@ -45,7 +47,12 @@ export function onlyProposedAction(evidence, message) {
     return clauses.length > 0 && clauses.every(clause => prospective.test(clause));
 }
 
-export function outcomeEvidenceIssue(outcome, message, goalName) {
+function reportFollowsAttempt(clause, index) {
+    const lead = clause.slice(0, index).replace(/^[\s“「"']+|[\s“「"']+$/gu, '');
+    return /^(?:(?:但|却|仍|只|还是|最终|结果)?(?:系统|窗口|屏幕|页面)?(?:显示|提示|返回)?(?:已|仍|却|只|仅)?)$/u.test(lead);
+}
+
+export function outcomeEvidenceIssue(outcome, message, goalName, { requireResult, attempt, previousAction } = {}) {
     if (hypotheticalResult(outcome, message)) return 'unobserved-desire-outcome';
     const clauses = citationClauses(outcome, message);
     const last = clauses.at(-1) ?? '';
@@ -56,6 +63,22 @@ export function outcomeEvidenceIssue(outcome, message, goalName) {
     // the model crops out the scene and cites only the other transaction.
     const namedFailure = outcome.status === 'failure' && clauses.some(clause =>
         /(?:申请|请求|预约|订单|交易|报名|提议|方案|计划|操作).{0,6}(?:驳回|失败|拒绝|取消|未通过)/u.test(clause));
+    if (requireResult && outcome.status !== 'success') {
+        const quote = outcome.quote;
+        const match = effect[outcome.status].exec(outcome.status === 'failure' ? quote.replace(effect.unknown, '') : quote);
+        const explicit = match || (outcome.status === 'failure' && isExplicitRefusal(quote));
+        // A result can be described in the card's own words. A verified action
+        // and a separate consequence sharing its concrete subject can establish it.
+        const namesGoal = sharesGoalDetail(goalName, quote);
+        const afterAttempt = attempt && attempt.messageRef === outcome.messageRef && attempt.passageEnd <= outcome.passageStart;
+        const previousClause = message.text.slice(0, outcome.passageStart).split(/[。！？!?；;\n]/u).at(-1);
+        const reply = match && reportFollowsAttempt(quote, match.index)
+            && /^[\s了。.!！“”「」"'…]*$/u.test(quote.slice(match.index + match[0].length))
+            && (afterAttempt || previousAction || sharesGoalDetail(goalName, previousClause));
+        if (!waiting && !(namesGoal && (explicit || afterAttempt || outcome.status === 'unknown')) && !reply) {
+            return 'unobserved-desire-outcome';
+        }
+    }
     if (!waiting && !condition && !proposed && !namedFailure) return null;
     // Checking WHETHER someone is online can succeed by seeing them offline.
     // Checking their record or wanting them to come online is a different goal.
@@ -72,9 +95,7 @@ export function outcomeEvidenceIssue(outcome, message, goalName) {
         if (!goalName || (!condition && !waiting && !namedFailure) || sharesGoalDetail(goalName, clause)) return true;
         // A terse system result can belong to the immediately preceding attempt.
         // A named second transaction (e.g. a ticket application) cannot borrow it.
-        const lead = clause.slice(0, proof.index).replace(/^[\s“「"']+|[\s“「"']+$/gu, '');
-        const followsAttempt = /^(?:(?:但|却|仍|只|还是|最终|结果)?(?:系统|窗口|屏幕|页面)?(?:显示|提示|返回)?(?:已|仍|却|只|仅)?)$/u.test(lead);
-        return followsAttempt && sharesGoalDetail(goalName, clauses[index - 1] ?? '');
+        return reportFollowsAttempt(clause, proof.index) && sharesGoalDetail(goalName, clauses[index - 1] ?? '');
     });
     if (consequence) return null;
     return waiting ? 'desire-outcome-still-pending' : 'unobserved-desire-outcome';

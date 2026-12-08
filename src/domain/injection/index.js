@@ -79,7 +79,9 @@ function injectionNames(roles, currentUserId, currentUserName) {
     }
     const used = new Set(owners.keys());
     for (const [id, name] of [...names].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-        if (!printable(name) || owners.get(normalized(name)).size === 1) continue;
+        // Current desire targets can use registered names containing story numbers.
+        // Disambiguate these names alongside the others before each field applies its own output policy.
+        if (!normalized(name) || owners.get(normalized(name)).size === 1) continue;
         const alias = (aliases.get(id) ?? []).find(word => owners.get(normalized(word)).size === 1);
         let label = alias ? name + '（' + alias + '）' : id === currentUserId ? name + '（玩家）' : null;
         if (!label || used.has(normalized(label))) {

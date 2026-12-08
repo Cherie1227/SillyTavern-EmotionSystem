@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reduceDesireTurn } from '../../src/domain/desire/index.js';
+import { desirePresentation } from '../../src/domain/desire/values.js';
 import { reducePersonalityTurn } from '../../src/domain/personality/index.js';
 import { buildTurnInjection } from '../../src/domain/injection/index.js';
 import { containsNumber, lengthOf } from '../../src/domain/injection/xml.js';
@@ -74,6 +75,41 @@ function desireCharacter(windows) {
         desire: { desires: windows.map(([id, , score]) => ({ id, type: id, lifecycle: 'active', drive: score, urgency: 5 })) },
         desireProjections: windows.map(([id, window, score]) => ({ id, window, rankScore: score, impulse: window === 'forced' ? 100 : 0 })) };
 }
+
+test('新版等待窗口按实际决定和已知结果注入，旧楼沿用原措辞', () => {
+    const record = { id: 'ask', type: '确认预约', lifecycle: 'active', target: user, rootCategory: '求证',
+        polarity: 0, drive: 90, urgency: 100, frustration: 0 };
+    const cases = [
+        [{ response: 'acted', lastActionEvidence: 'a' }, '已行动，局面变化可再选择'],
+        [{ response: 'restrained', lastActionEvidence: 'a' }, '已克制，等待新机会'],
+        [{ response: 'deferred', lastActionEvidence: 'a' }, '已暂缓，等待新机会'],
+        [{ response: 'deferred', lastActionEvidence: 'a', lastAction: { quote: '下午再去。', messageRef: 'm', dueMinute: 540 } },
+            '已暂缓，等待约定时点'],
+        [{ response: 'unmet', lastActionEvidence: 'a', lastOutcomeEvidence: 'out', lastOutcomeStatus: 'unknown' }, '等待新机会'],
+        [{ response: 'acted', lastOutcomeStatus: 'success', lastOutcomeScope: 'step' }, '这一步已完成，等待新机会'],
+        [{ response: 'restrained', lastActionEvidence: 'a', lastOutcomeStatus: 'failure', decisionRefused: true }, '本次机会已关闭'],
+        [{ response: 'acted', lastOutcomeStatus: 'success' }, '本次目标已达成'],
+    ];
+    for (const [motivation, label] of cases) {
+        const observed = reduceDesireTurn({ desires: [{ ...record, motivation }] }, { characterId: actor, currentUserId: user,
+            desireTimingVersion: 1, deltaMinutes: 0, current: [{ messageRef: 'n', speakerId: actor, text: '他放下了书。' }] });
+        const [projection] = observed.projections;
+        assert.equal(projection.window, 'waiting');
+        const render = p => assemble({ characters: [{ characterId: actor, desire: observed.state, desireProjections: [p] }] });
+        const { xml, forcedDesires } = render(projection);
+        assert.ok(xml.includes('window="' + label + '"'), xml);
+        assert.deepEqual(forcedDesires, []);
+        assert.doesNotMatch(xml, /must="true"/u);
+        const stored = JSON.parse(JSON.stringify(desirePresentation(observed.state.desires[0], projection)));
+        assert.equal(render(stored).xml, xml);
+        const { desireTimingVersion, ...legacy } = projection;
+        assert.equal(desireTimingVersion, 1);
+        const oldXml = render(legacy).xml;
+        assert.ok(oldXml.includes('window="已行动，局面变化可再选择"'));
+        const oldStored = JSON.parse(JSON.stringify(desirePresentation(observed.state.desires[0], legacy)));
+        assert.equal(render(oldStored).xml, oldXml);
+    }
+});
 
 test('重开旧档不会把未拆清的后续选择变成行动提示，明确的决定类欲望可以照常注入', () => {
     const old = desireCharacter([['攒够旅费然后决定要不要辞职','forced',100],['向主管递交辞呈','forced',100]]);

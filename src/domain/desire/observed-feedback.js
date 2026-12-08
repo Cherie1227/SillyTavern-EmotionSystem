@@ -1,9 +1,10 @@
 import { desireId } from './records.js';
+import { settlesDesireOutcome } from './feedback.js';
 import { scheduledOpportunity, verifiedOpening } from './opportunity.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from './deadline-timing.js';
 
 const actionResponses = new Set(['acted', 'restrained', 'deferred']);
-const outcomeStatuses = new Set(['success', 'failure', 'partial', 'unknown']);
-const eventOrder = { action: 0, outcome: 1, reply: 2 };
+const eventOrder = { action: 0, outcome: 1, conditionUpdate: 2, cancelOpportunity: 3, reply: 4 };
 const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 const validStrength = value => Number.isInteger(value) && value >= 0 && value <= 100;
 
@@ -61,9 +62,10 @@ function confirmReply(signal, emotionEvents, characterId, currentUserId, desireT
 /** Order this desire's accepted observations by exact current-text position (§7.5). */
 export function observedDesireFeedback(desire, observations, {
     current = [], locateEvidence = locateCurrentDesireEvidence(current), characterId, currentUserId, emotionEvents = [],
-    previousMinute, storyMinute,
+    previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled = true,
 } = {}) {
     const ordered = [];
+    const timedRules = desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION;
     const canReceiveReply = nonempty(currentUserId) && nonempty(characterId) && characterId !== currentUserId;
     for (const observation of observations) {
         if (!observation || (observation.id ?? desireId(characterId, observation)) !== desire.id) continue;
@@ -79,12 +81,30 @@ export function observedDesireFeedback(desire, observations, {
                     kind: 'action', response, ...quoteFields(actionEvidence),
                     ...(reclassified ? { reclassifiedFrom: 'deferred' } : { strength: observation.responseStrength }),
                     ...(Number.isSafeInteger(storyMinute) && { storyMinute }),
+                    ...(timedRules && !reclassified && Object.hasOwn(observation, 'opportunityPlan')
+                        && { opportunityPlan: observation.opportunityPlan }),
                 },
             });
         }
+        if (timedRules) {
+            const actionRef = desire.motivation?.lastActionEvidence;
+            const lastAction = desire.motivation?.lastAction;
+            for (const update of Array.isArray(observation.conditionUpdates) ? observation.conditionUpdates : []) {
+                const position = locateEvidence(update);
+                if (!position || !actionRef || update.actionRef !== actionRef || !['met', 'blocked'].includes(update.status)
+                    || !lastAction?.plan?.conditions.some(c => c.kind === 'fact' && c.quote === update.conditionQuote)) continue;
+                ordered.push({ ...position, event: { kind: 'conditionUpdate', actionRef, conditionQuote: update.conditionQuote,
+                    status: update.status, ...quoteFields(update) } });
+            }
+            const cancel = observation.cancelOpportunity;
+            const position = locateEvidence(cancel);
+            if (position && actionRef && cancel.actionRef === actionRef) {
+                ordered.push({ ...position, event: { kind: 'cancelOpportunity', actionRef, ...quoteFields(cancel) } });
+            }
+        }
         const { outcome, replySignal } = observation;
         const outcomePosition = locateEvidence(outcome);
-        if (outcomePosition && outcomeStatuses.has(outcome.status) && validStrength(outcome.strength)) {
+        if (outcomePosition && settlesDesireOutcome(outcome.status, desireTimingVersion) && validStrength(outcome.strength)) {
             ordered.push({
                 ...outcomePosition, event: {
                     kind: 'outcome', outcome: { status: outcome.status, strength: outcome.strength, ...quoteFields(outcome) },
@@ -107,7 +127,7 @@ export function observedDesireFeedback(desire, observations, {
     const firstAction = ordered.find(({ event }) => event.kind === 'action');
     const events = ordered.filter(item => item.event.kind !== 'reply' || lastActionIsKnown
         || (firstAction && compareDesireEvidencePosition(firstAction, item) < 0)).map(({ event }) => event);
-    const deadline = scheduledOpportunity(desire, previousMinute, storyMinute);
+    const deadline = (!timedRules || deadlineClockEnabled) && scheduledOpportunity(desire, previousMinute, storyMinute, timedRules);
     if (deadline) events.push({ kind: 'reply', signal: deadline });
     return events;
 }

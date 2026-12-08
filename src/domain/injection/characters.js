@@ -1,16 +1,16 @@
 import { bandOf, padIsInjectable, UNIPOLAR_FIELDS } from '../bands/index.js';
+import { EMOTION_LABELS as emotions } from '../emotion/roots.js';
 import { desirePresentation, responded } from '../desire/values.js';
-import { hasDeferredDecisionInLabel } from '../desire/goal.js';
+import { hasDeferredDecisionInLabel, readConcreteGoal } from '../desire/goal.js';
+import { CURRENT_DESIRE_TIMING_VERSION } from '../desire/deadline-timing.js';
+import { hasPendingDeadline, opportunityClosed } from '../desire/opportunity.js';
 import { p } from '../params/index.js';
 import { isDescriptiveFacet } from '../personality/index.js';
 import { PERSONALITY_LABELS } from '../personality-labels.js';
 import { RELATIONSHIP_FIELDS } from '../relationship/values.js';
-import { node, printable, xmlText } from './xml.js';
+import { lengthOf, node, printable, xmlText } from './xml.js';
 import { injectionLimit } from './limits.js';
 
-const emotions = { anger: '愤怒', disgust: '厌恶', contempt: '轻蔑', envy: '嫉妒', sadness: '悲伤', disappointment: '失望',
-    loneliness: '孤独', resignation: '认命', fear: '恐惧', anxiety: '焦虑', joy: '喜悦', relief: '宽慰',
-    pride: '自豪', hope: '期待', attraction: '心动', shame: '羞耻', guilt: '内疚' };
 const windows = { forced: '必须决定', waiting: '已行动，局面变化可再选择', impulse: '眼前的冲动', now: '下个自主时点',
     scene: '当前相关场景', next: '下次相关机会', background: '背景倾向' };
 const priority = { main: 3, secondary: 2, background: 1 };
@@ -45,7 +45,39 @@ function emotionNodes(c, previous, cfg, refs) {
     }).sort(compareNodes).slice(0, cfg.emotionTopN ?? p('P-INJ-02'));
 }
 
-function desireNodes(c, cfg, names, evidenceById, refs) {
+function waitingLabel(record) {
+    const motivation = record.motivation;
+    if (motivation?.decisionRefused) return '本次机会已关闭';
+    if (opportunityClosed(motivation)) return '本次目标已达成';
+    if (motivation?.response === 'restrained') return '已克制，等待新机会';
+    if (motivation?.response === 'deferred') return hasPendingDeadline(record) ? '已暂缓，等待约定时点' : '已暂缓，等待新机会';
+    if (motivation?.response === 'acted' && motivation.lastActionEvidence) return windows.waiting;
+    if (motivation?.lastOutcomeStatus === 'success' && motivation.lastOutcomeScope === 'step') return '这一步已完成，等待新机会';
+    return '等待新机会';
+}
+
+// Numerical story facts belong to the cited text. Calculated readings belong to
+// the typed projection and are expressed separately as qualitative labels.
+const desireReading = /(?:\b(?:drive|urgency|frustration|rankScore|impulse|readiness|responseStrength|actionImpact)\b|执着度|紧迫度|挫败度|行动强度|冲动值|欲望强度|排名分数)["'”]?\s*(?:[:=]|为|是|达(?:到)?|[升降]至)?\s*[-+]?\d/iu;
+
+function desireText(value, max, sourced, registeredName = false) {
+    if (typeof value !== 'string' || !value.trim() || lengthOf(value) > max) return false;
+    const normalized = value.normalize('NFKC');
+    if (!/\p{Nd}/u.test(normalized)) return true;
+    return sourced && !desireReading.test(normalized)
+        && (registeredName || /\p{L}/u.test(normalized) || /^\d{1,2}:\d{2}$/u.test(normalized.trim()));
+}
+
+function numericGoalIsSourced(record, registeredTarget, currentUserId) {
+    const criterion = record.goalCriterion?.quote;
+    if (!criterion) return typeof record.anchorQuote === 'string' && record.anchorQuote.includes(record.type);
+    return Boolean(readConcreteGoal({ name: record.type, criterionQuote: criterion }, record.anchorQuote, {
+        player: record.target === currentUserId, aliases: registeredTarget ? [registeredTarget] : [],
+        displayName: registeredTarget,
+    }));
+}
+
+function desireNodes(c, cfg, names, evidenceById, refs, currentUserId) {
     const projected = new Map((c.desireProjections ?? c.desire?.projections ?? []).map(row => [row.id, row]));
     const nodes = [];
     for (const record of c.desire?.desires ?? []) {
@@ -53,22 +85,31 @@ function desireNodes(c, cfg, names, evidenceById, refs) {
         // Keep the archived evidence and scores; only a verified goal can be offered for action.
         if (!record.goalCriterion && hasDeferredDecisionInLabel(record.type)) continue;
         const proj = desirePresentation(record, projected.get(record.id));
-        if (!proj || record.lifecycle !== 'active' || !printable(record.type, record.goalCriterion ? Infinity : p('P-INJ-07'))) continue;
+        if (!proj || record.lifecycle !== 'active') continue;
+        const currentRules = proj.desireTimingVersion === CURRENT_DESIRE_TIMING_VERSION;
+        const textAllowed = currentRules ? desireText : printable;
+        const goalLimit = record.goalCriterion ? Infinity : p('P-INJ-07');
+        const registeredTarget = names.get(record.target);
+        const sourced = currentRules && typeof record.type === 'string' && /\p{Nd}/u.test(record.type)
+            && numericGoalIsSourced(record, registeredTarget, currentUserId);
+        if (!textAllowed(record.type, goalLimit, sourced)) continue;
         const window = responded(record.motivation?.response) && proj.window === 'forced' ? 'waiting' : proj.window;
         if (!Object.hasOwn(windows, window)) continue;
         const forced = window === 'forced';
         const background = window === 'background';
         if (!proj.intensityLabel || !finite(proj.rankScore) || (!forced && !proj.meetsThreshold)) continue;
-        const target = names.get(record.target) ?? record.target;
-        const targetXml = printable(target) ? node('target', {}, xmlText(target)) : '';
+        const target = registeredTarget ?? record.target;
+        const targetXml = textAllowed(target, Infinity, Boolean(registeredTarget), true) ? node('target', {}, xmlText(target)) : '';
         const frustration = record.frustration;
         const frustrationXml = frustration >= p('P-INJ-12') ? node('frustration', {},
             frustration > 80 ? '接近临界' : frustration > 50 ? '长期未满足' : '略有累积') : '';
         const last = record.motivation?.lastActionEvidence
             ? record.motivation.lastAction ?? evidenceById?.[record.motivation.lastActionEvidence] : null;
-        const action = printable(last?.quote, p('P-INJ-08')) ? node('last_action', {}, xmlText(last.quote)) : '';
+        const action = textAllowed(last?.quote, p('P-INJ-08'), Boolean(last?.messageRef)) ? node('last_action', {}, xmlText(last.quote)) : '';
+        const label = window === 'waiting' && currentRules
+            ? waitingLabel(record) : windows[window];
         const xml = node('desire', { type: record.type, intensity: proj.intensityLabel,
-            window: windows[window], must: forced ? 'true' : null }, targetXml + frustrationXml + action);
+            window: label, must: forced ? 'true' : null }, targetXml + frustrationXml + action);
         nodes.push({ part: 'desires', id: record.id, target: record.target, score: proj.rankScore,
             priority: record.priority, fresh: refs.has(record.messageRef) || refs.has(last?.messageRef),
             todo: Boolean(record.todo || record.target), creation: record.createdAtMinute, forced,
@@ -146,7 +187,7 @@ function personalityNodes(c, previous) {
 export function characterNodes({ character, previous, modules, settings, names, currentUserId, currentUserName, evidenceById, refs }) {
     const nodes = [];
     if (modules.includes('emotion')) nodes.push(...emotionNodes(character, previous, settings, refs));
-    if (modules.includes('desire')) nodes.push(...desireNodes(character, settings, names, evidenceById, refs));
+    if (modules.includes('desire')) nodes.push(...desireNodes(character, settings, names, evidenceById, refs, currentUserId));
     if (modules.includes('state')) nodes.push(...realtimeNodes(character, settings));
     if (modules.includes('relation')) nodes.push(...relationshipNodes(character, previous, currentUserId, currentUserName));
     if (modules.includes('personality')) nodes.push(...personalityNodes(character, previous));

@@ -56,8 +56,12 @@ function toRole(role) {
         .map(({ id, description, target, rootCategory, polarity, anchorQuote, goalCriterion, lastAction, lastActionRef, opportunityClosed }) => ({ id, description,
             ...(isText(rootCategory) && { rootCategory, target, polarity, anchorQuote }),
             ...(goalCriterion && { criterionQuote: goalCriterion.quote }),
-            ...(lastActionRef && isText(lastAction?.quote) && !opportunityClosed && {
+            ...(lastActionRef && isText(lastAction?.quote) && !opportunityClosed && !lastAction.cancelled && !lastAction.plan?.opened && {
                 target, lastActionRef, lastActionQuote: lastAction.quote,
+                ...(lastAction.plan && { opportunityPlan: {
+                    mode: lastAction.plan.mode,
+                    conditions: lastAction.plan.conditions.map(({ kind, quote, status }) => ({ kind, quote, ...(status && { status }) })),
+                } }),
             }) }));
     return {
         characterId,
@@ -113,6 +117,17 @@ function rosterSection(frame, stage, focus, historical) {
         roster.desireOpportunityGuide = '已登记欲望的上次行动附有 lastActionRef 和 lastActionQuote。若上次行动所等的具体条件本轮已实际成真，可针对该欲望 id 提交 replySignal:{kind:"opportunityChange",before:"blocked",after:"available",actionRef,conditionQuote,messageRef,quote}。actionRef 沿用所给编号，conditionQuote 从旧引句完整引出等待成立的事实，须明确对象；quote 逐字引用当前句，含主语、事实和否定或条件限定。解除方可以是玩家、其他人物或环境。仅重复安排、假设、否定、改约和他人目标不成立。仅等待或已发送消息无新结果时省略 outcome；明确拒绝原目标可以逐字引用为该欲望的失败。已达成或已放下的目标不重开。';
     }
     if (focus) roster.focus = focus;
+    if (stage === 'detail' && !frame.cardOnlyInitialization && frame.desireOpportunityPlanVersion === 1
+        && (focus ?? roles).some(role => role.modules.includes('desire'))) {
+        roster.desirePlanGuide = '角色明确暂缓，或已行动并约好下一次行动时，在该欲望的这一行动旁登记 opportunityPlan。'
+            + '按 responseEvidence 的完整原话区分一个条件 single、必须全部满足 all、任一满足即可 any。逐个抄出时间或具体事实，保留主体和限定；各条件必须属于同一安排。'
+            + '例：原话“等下午五点，并且东桥通车才出发”，填 {"mode":"all","conditions":[{"kind":"time","quote":"下午五点"},{"kind":"fact","quote":"东桥通车"}]}。'
+            + '条件之间的关系不明或有多层组合无法用一种方式完整表达时，填 null。收录普通行动无需附计划。'
+            + '有已登记的 opportunityPlan 时，若原文明确说明其中的事实成立或再次受阻，针对原欲望 id 填 conditionUpdates 数组。'
+            + '每项含 actionRef（照录 lastActionRef）、conditionQuote（照录原 fact）、status（met 或 blocked）、messageRef、quote。'
+            + '逐项按正文先后引用已发生的事实，保留否定与假设。时间由插件核算。原安排明确被撤回时用 cancelOpportunity:{actionRef,messageRef,quote}，保留欲望本身。';
+        if (roster.desireOpportunityGuide) roster.desireOpportunityGuide += ' 已列出 opportunityPlan 的安排，用 conditionUpdates 逐项登记事实；单一 replySignal 不能代表整组条件已经满足。';
+    }
     const personalityInitIds = roles.filter(role =>
         (role.materials?.length || (frame.allowStoryInitialization && historical.some(row => row.speakerId === role.characterId)))
         && role.modules.includes('personality')
