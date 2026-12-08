@@ -1,11 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDashboardSnapshot } from '../src/panel/dashboard-snapshot.js';
+import { buildDashboardSnapshot, buildDashboardRoleStore, dashboardWorldbooks, readDashboardTimeline } from '../src/panel/dashboard-snapshot.js';
 import { reduceRelationshipTurn } from '../src/domain/relationship/index.js';
 import { NEUTRAL_RELATIONSHIP_FIELDS } from '../src/domain/relationship/values.js';
 
 const people = [{ key: 'actor', name: '贝瑞恩', kind: 'char' }, { key: '__user__', kind: 'user' }];
 const read = (view, currentUserId = 'player') => buildDashboardSnapshot({ people, view, currentUserId });
+
+test('role management reads the same roster without projecting character states', () => {
+    const view = { roster: { roleIds: ['actor'] }, init: { mode: 'quick', roleIds: ['actor'] } };
+    const expected = read(view).roleStore;
+    Object.defineProperty(view, 'state', { get() { throw new Error('unused domain state accessed'); } });
+    assert.deepEqual(buildDashboardRoleStore({ people, view, currentUserId: 'player' }), expected);
+});
+
+test('worldbook groups preserve host ordering, empty books and disabled entries', () => {
+    const result = dashboardWorldbooks({
+        books: ['B', 'A', '空', '未加载'], loadedBooks: ['B', 'A', '空'], failedBooks: ['未加载'],
+        entries: [{ book: 'A', entryId: '["A",4]', matchedKeyword: '姜', canImport: true },
+            { book: 'B', entryId: '["B",3]' }, { book: '未加载', entryId: 'ignore' }, { book: 'B', entryId: 'old-id' }],
+    });
+    assert.deepEqual(result.books.map(book => [book.name, book.entries.map(entry => entry.uid)]),
+        [['B', [3, 'old-id']], ['A', [4]], ['空', []]]);
+    assert.equal(result.books[0].entries[0].disabled, true);
+    assert.equal(result.books[1].entries[0].disabled, false);
+    assert.deepEqual(result.failedBooks, ['未加载']);
+    assert.equal(result.totalBooks, 4);
+});
+
+test('timeline preserves Unicode counts, local date text, history ordering and the latest active record', async () => {
+    const sentAt = '2026-12-08T04:00:00.000Z';
+    const latest = { turnId: 'latest', position: 2, sentAt, summary: { characters: [{ characterId: 'actor' }] },
+        current: [{ text: ' 鱼🐟 ' }, { text: '选中✨' }, {}, { text: ' ' }] };
+    const view = {
+        activeReadings: async () => [latest],
+        historicalReadings: async () => [
+            { turnId: 'invalid', position: 4, sentAt: 'invalid', status: 'failed' },
+            { turnId: 'old', position: 0, status: 'noncurrent' },
+        ],
+    };
+    const timeline = await readDashboardTimeline(view, people);
+    assert.deepEqual(timeline.records.map(row => row.status), ['failed', 'accepted', 'noncurrent']);
+    assert.equal(timeline.latest.id, 'latest');
+    assert.equal(timeline.latest.chars, 8);
+    assert.equal(timeline.latest.excerpt, '选中✨');
+    assert.equal(timeline.latest.role, '贝瑞恩');
+    assert.equal(timeline.latest.time, new Date(sentAt).toLocaleString('zh-CN', { hour12: false }));
+    assert.equal(timeline.records[0].time, new Date(NaN).toLocaleString('zh-CN', { hour12: false }));
+    assert.equal(timeline.records[2].time, '存档未记录时间');
+});
 
 test('a saved baseline citation belongs to its own field, even after a turn with no relationship observation', () => {
     const stage = { stage: 4, position: 0.8, quote: '两人关系亲密', evidenceId: 'card-stage', source: 'card' };
@@ -31,6 +74,14 @@ test('disabled modules on the roster have no synthesized fresh readings', () => 
     assert.equal(row.relationship, undefined);
     assert.equal(row.emotion, undefined);
     assert.equal(Object.keys(row.personality.facets).length, 59);
+});
+
+test('worldbook role module choices are respected without rebuilding judgement materials', () => {
+    const importedRoles = [{ characterId: 'guest', modules: { emotion: { analyze: false } } }];
+    const setup = { people: [{ key: 'guest', name: '访客', kind: 'npc' }], importedRoles };
+    assert.equal(buildDashboardSnapshot(setup).calculation.characters[0].emotion, undefined);
+    const view = { roster: { moduleSwitches: { guest: { emotion: true } } } };
+    assert.equal(Object.keys(buildDashboardSnapshot({ ...setup, view }).calculation.characters[0].emotion.roots).length, 17);
 });
 
 test('first dashboard snapshot uses domain defaults without recording a turn or a relationship stage', () => {

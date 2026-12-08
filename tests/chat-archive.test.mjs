@@ -236,6 +236,89 @@ test('switching chats during a dashboard read discards the old result', async ()
     assert.equal((await kit.api.readCurrent(options)).state, undefined);
 });
 
+test('active readings retain their verified floor and timestamp across gaps, duplicate IDs, edits and deletions', async () => {
+    const kit = create();
+    const { api } = kit;
+    const messages = kit.ctx().chat;
+    async function addJudged(id, time) {
+        messages.push({ ...message(id, id), send_date: time });
+        await api.commit(await api.open(options), { input: data(1), summary: { text: id } });
+    }
+    messages.push(message('开场', 'start'));
+    await addJudged('A', 101);
+    messages.push(message('中间楼', 'gap'));
+    await addJudged('B', 103);
+    const shape = readings => readings.map(row => [row.summary.text, row.position, row.sentAt]);
+    let view = await api.open(options);
+    const first = view.activeReadingIds[0];
+    assert.equal(view.activeHeadPosition, 3);
+    assert.deepEqual(shape(await view.activeReadings()), [['A', 1, 101], ['B', 3, 103]]);
+    assert.deepEqual(shape(await view.activeReadings(first)), [['B', 3, 103]]);
+    assert.deepEqual(shape(await view.activeReadings(undefined, { beforeHead: true })), [['A', 1, 101]]);
+    messages.push(structuredClone(messages[3]));
+    view = await api.open(options);
+    assert.ok(view.diagnostics.some(item => item.code === 'archive-ambiguous-message'));
+    assert.deepEqual(shape(await view.activeReadings()), [['A', 1, 101]]);
+    messages.pop();
+    messages[3].mes = '重新编辑';
+    view = await api.open(options);
+    assert.equal(view.activeHeadPosition, 1);
+    assert.deepEqual(shape(await view.activeReadings()), [['A', 1, 101]]);
+    messages.splice(1, 1);
+    view = await api.open(options);
+    assert.equal(view.activeHeadPosition, -1);
+    assert.deepEqual(await view.activeReadings(), []);
+});
+
+test('the role setup reader returns owned chat and branch configuration without decoding a turn', async () => {
+    const kit = create(1);
+    await kit.api.chooseInit(await kit.api.open(options), 'quick', ['xu']);
+    await kit.api.setRoster(await kit.api.open(options), ['xu'], { xu: { emotion: true } });
+    await kit.add('first'); await kit.add('second');
+    const full = await kit.api.open(options);
+    const expected = { init: full.init, roster: full.roster };
+    const parent = kit.ctx();
+    const branch = { ...structuredClone(parent), chatId: 'branch' };
+    branch.chat.pop();
+    // A role-only read never decodes the cold turn or invokes its reducer.
+    branch.chatMetadata[ROOT_KEY].archive.records[0].packed.digest = 'invalid';
+    kit.switchTo(branch);
+    const display = await kit.api.readRoleSetup(options);
+    assert.deepEqual(display, expected);
+    display.roster.roleIds.length = 0;
+    assert.deepEqual(await kit.api.readRoleSetup(options), expected);
+    await assert.rejects(kit.api.readCurrent(options), /archive-corrupt/);
+    const stale = kit.api.readRoleSetup(options);
+    kit.switchTo(parent);
+    await assert.rejects(stale, /archive-stale/);
+    kit.switchTo(chat('fresh'));
+    assert.deepEqual(await kit.api.readRoleSetup(options), { init: undefined, roster: undefined });
+});
+
+test('role setup waits for queued roster writes and only returns the saved roster', async () => {
+    const context = chat();
+    let release, start, fail = true;
+    const started = new Promise(resolve => { start = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const api = createChatArchive({ getContext: () => context, rulesVersion: 'test-rules', async save() {
+        start();
+        await gate;
+        if (fail) { fail = false; throw new Error('save failed'); }
+    } });
+    const prior = await api.open(options);
+    const failed = api.setRoster(prior, ['unconfirmed']);
+    await started;
+    let settled = false;
+    const read = api.readRoleSetup(options).then(value => { settled = true; return value; });
+    const saved = api.setRoster(prior, ['confirmed']);
+    await Promise.resolve();
+    assert.equal(settled, false);
+    release();
+    await assert.rejects(failed, /save failed/);
+    await saved;
+    assert.deepEqual((await read).roster, { roleIds: ['confirmed'] });
+});
+
 test('restoring readings checks the hot summary and can read earlier rows without a summary digest (R-STOR-04/05)', async () => {
     const kit = create();
     await kit.add('first', 2);

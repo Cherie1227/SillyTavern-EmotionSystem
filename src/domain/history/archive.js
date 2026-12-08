@@ -54,6 +54,7 @@ export function alignArchive(stored, { messages, owner, currentUserId, rulesVers
         byMessage.get(row.messageId).push(row);
     }
     const active = [];
+    const activePositions = [];
     const checked = [];
     let previousId = null;
     for (const [position, entry] of index.entries.entries()) {
@@ -68,6 +69,7 @@ export function alignArchive(stored, { messages, owner, currentUserId, rulesVers
             && sameTurnVariant(row.variant, entry.variant));
         if (applicable.length === 1) {
             active.push(applicable[0]);
+            activePositions.push(position);
             previousId = applicable[0].id;
         }
         for (const row of variants) {
@@ -82,7 +84,7 @@ export function alignArchive(stored, { messages, owner, currentUserId, rulesVers
     const nextIndex = persistedIndex(index);
     const indexChanged = !stored || branch || JSON.stringify(nextIndex) !== JSON.stringify(stored.index)
         || rows.length !== stored.records.length;
-    return { index, prefix, visibility, active, checked, diagnostics, indexChanged,
+    return { index, prefix, visibility, active, activePositions, checked, diagnostics, indexChanged,
         archive: { version: ARCHIVE_VERSION, owner, revision: stored?.revision ?? 0,
             index: nextIndex, records: rows, ...(stored?.init && { init: stored.init }),
             ...(stored?.roster && { roster: stored.roster }),

@@ -6,7 +6,7 @@
  */
 
 /** 排序规则：按首字母，不区分大小写，数字按数值（model-2 排在 model-10 前） */
-const COLLATE_OPTS = Object.freeze({ numeric: true, sensitivity: 'base' });
+const modelOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 /**
  * 把用户填的各种写法收敛成 base（后面直接拼 /models）。
@@ -20,6 +20,25 @@ export function normalizeBase(raw) {
     url = url.replace(/\/+$/, '');
     url = url.replace(/\/chat\/completions$/, '');
     return url.replace(/\/+$/, '');
+}
+
+export function sameModelConnection(a, b) {
+    return normalizeBase(a.apiUrl) === normalizeBase(b.apiUrl) && a.apiKey === b.apiKey && a.apiMode === b.apiMode;
+}
+
+/** A model list fetched for an unsaved connection follows that connection when the user saves it. */
+export function withModelCachePatch(current, patch, draft) {
+    const next = { ...current, ...patch };
+    const base = normalizeBase(next.apiUrl);
+    const accessChanged = base !== normalizeBase(current.apiUrl) || next.apiKey !== current.apiKey;
+    if ((accessChanged || next.apiMode !== current.apiMode) && draft && sameModelConnection(next, draft)
+        && !Object.hasOwn(patch, 'modelCache')) {
+        return { ...patch, modelCache: draft.cache };
+    }
+    if (accessChanged || (next.modelCache?.endpoint && next.modelCache.endpoint !== base)) {
+        return { ...patch, modelCache: { endpoint: '', fetchedAt: 0, ids: [] } };
+    }
+    return patch;
 }
 
 /**
@@ -38,7 +57,7 @@ export function sortModelIds(ids) {
         cleaned.push(id);
     }
     // V8 的 sort 是稳定的：敏感度 base 下只差大小写的两项会保留原相对顺序
-    return cleaned.sort((a, b) => a.localeCompare(b, 'en', COLLATE_OPTS));
+    return cleaned.sort(modelOrder.compare);
 }
 
 /** 按子串过滤，大小写不敏感；空查询原样返回一份副本 */

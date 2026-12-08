@@ -58,8 +58,8 @@ export function createDashboardCommands({
             }
             if (!name) throw new Error('请先选择方案。');
             if (payload.action === 'save') {
-                const values = pickFields(dashboardPatch(payload.values ?? {}), fields);
-                if (Object.keys(dashboardPatch(payload.values ?? {})).some(key => !fields.includes(key))) throw new TypeError('方案包含其他分组的字段');
+                const values = dashboardPatch(payload.values ?? {});
+                if (Object.keys(values).some(key => !fields.includes(key))) throw new TypeError('方案包含其他分组的字段');
                 await persist({ [listKey]: upsertProfile(cfg[listKey], name, values), [activeKey]: name });
                 return configResult(`方案“${name}”已保存到插件。`);
             }

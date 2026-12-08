@@ -42,7 +42,7 @@ function relationshipStatuses(input, characters, currentUserId) {
     return rows.length ? rows : input?.relationshipStatuses;
 }
 
-function roleStore({ view, people, config, currentUserId, currentUserName, importedRoles }) {
+export function buildDashboardRoleStore({ view, people, config, currentUserId, currentUserName, importedRoles = [] }) {
     const imported = new Map(importedRoles.map(role => [role.characterId, role]));
     const roles = people.map(person => {
         const source = imported.get(person.key);
@@ -72,7 +72,7 @@ function roleStore({ view, people, config, currentUserId, currentUserName, impor
     };
 }
 
-function recordFromReading(row, people, status = 'accepted') {
+function recordFromReading(row, namesById, dateFormat, status = 'accepted') {
     const characters = row.summary?.characters ?? [];
     const sections = [];
     if (characters.some(character => character.emotions && Object.keys(character.emotions).length)) sections.push('情绪');
@@ -80,14 +80,20 @@ function recordFromReading(row, people, status = 'accepted') {
     if (characters.some(character => character.realtime)) sections.push('实时状态');
     if (characters.some(character => character.relationship && Object.keys(character.relationship).length)) sections.push('关系');
     if (characters.some(character => character.personality && Object.keys(character.personality).length)) sections.push('人格');
-    const names = characters.map(character => people.find(person => person.key === character.characterId)?.name ?? character.characterId);
-    const current = (row.current ?? []).filter(message => typeof message?.text === 'string');
-    const excerpt = current.map(message => message.text.trim()).filter(Boolean).at(-1) ?? '';
-    const chars = current.reduce((total, message) => total + [...message.text].length, 0);
+    const names = characters.map(character => namesById.get(character.characterId) ?? character.characterId);
+    let excerpt = '', chars = 0;
+    for (const message of row.current ?? []) {
+        if (typeof message?.text !== 'string') continue;
+        const trimmed = message.text.trim();
+        if (trimmed) excerpt = trimmed;
+        // Count Unicode code points without allocating an array of the whole message.
+        for (const _ of message.text) chars++;
+    }
+    const date = row.sentAt ? new Date(row.sentAt) : null;
     return {
         id: row.turnId ?? row.id, floor: Number.isSafeInteger(row.position) && row.position >= 0 ? row.position + 1 : 0,
         role: names.join('、') || '本楼未写入角色', status,
-        time: row.sentAt ? new Date(row.sentAt).toLocaleString('zh-CN', { hour12: false }) : '存档未记录时间',
+        time: date ? (Number.isNaN(date.getTime()) ? date.toString() : dateFormat.format(date)) : '存档未记录时间',
         sections, version: 'four-modules-v2-d8.1', chars,
         excerpt: excerpt || (characters.length ? `本楼已保存 ${characters.length} 位角色的状态摘要：${names.join('、')}。` : '本楼没有写入角色状态摘要。'),
     };
@@ -99,9 +105,17 @@ export async function readDashboardTimeline(view, people) {
     const afterId = ids.length > 6 ? ids[ids.length - 7] : undefined;
     const active = await view.activeReadings(afterId);
     const historical = await view.historicalReadings();
-    const records = [...active.map(row => recordFromReading(row, people)),
-        ...historical.map(row => recordFromReading(row, people, row.status === 'failed' ? 'failed' : row.status === 'noncurrent' ? 'noncurrent' : 'check'))]
-        .sort((a, b) => b.floor - a.floor || String(b.id).localeCompare(String(a.id)));
+    const namesById = new Map(people.map(person => [person.key, person.name]));
+    const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+        year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hour12: false,
+    });
+    const records = active.map(row => recordFromReading(row, namesById, dateFormat));
+    const latest = records.at(-1) ?? null;
+    for (const row of historical) {
+        const status = row.status === 'failed' || row.status === 'noncurrent' ? row.status : 'check';
+        records.push(recordFromReading(row, namesById, dateFormat, status));
+    }
+    records.sort((a, b) => b.floor - a.floor || String(b.id).localeCompare(String(a.id)));
     const emotionHistory = {};
     for (const row of active) {
         for (const character of row.summary?.characters ?? []) {
@@ -112,7 +126,6 @@ export async function readDashboardTimeline(view, people) {
             }
         }
     }
-    const latest = active.length ? recordFromReading(active.at(-1), people) : null;
     return { records, emotionHistory, latest };
 }
 
@@ -123,22 +136,25 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
     const input = view?.activeHeadInput ?? view?.storedInput;
     const paired = currentUserId && input?.frame?.currentUserId === currentUserId ? input : undefined;
     const roles = people.filter(person => ['char', 'npc'].includes(person.kind));
+    const importedModules = new Map(importedRoles.map(role => [role.characterId, role.modules]));
     const projectionRoles = roles.map(person => ({
         characterId: person.key,
         modules: person.paused ? [] : ['emotion', 'desire', 'state', 'relationship', 'personality']
             .filter(key => {
                 const moduleKey = key === 'relationship' ? 'relation' : key;
                 const override = view?.roster?.moduleSwitches?.[person.key]?.[moduleKey];
-                return typeof override === 'boolean' ? override : person.modules?.[moduleKey]?.analyze !== false;
+                const modules = person.modules ?? importedModules.get(person.key);
+                return typeof override === 'boolean' ? override : modules?.[moduleKey]?.analyze !== false;
             }),
     }));
     const calculation = projectTurnCalculation({ ...state, currentUserId }, 'committed', projectionRoles) ?? { characters: [] };
+    const projectedById = new Map(calculation.characters.map(character => [character.characterId, character]));
     const characters = Object.create(null);
-    for (const { key: id, name } of roles) {
+    for (const { key: id, name, paused } of roles) {
         const saved = state.characters?.[id];
-        const projected = calculation.characters.find(item => item.characterId === id);
+        const projected = projectedById.get(id);
         characters[id] = {
-            ...saved, name, initialized: Boolean(saved && !people.find(person => person.key === id)?.paused),
+            ...saved, name, initialized: Boolean(saved && !paused),
             emotion: projected?.emotion ?? saved?.emotion, desire: projected?.desire ?? saved?.desire,
             desireProjections: saved?.desireProjections, realtime: projected?.realtime ?? saved?.realtime,
             loadChanges: saved?.loadChanges, personality: projected?.personality ?? saved?.personality,
@@ -156,14 +172,16 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
         relationshipStatuses: relationshipStatuses(paired, characters, currentUserId),
         records: timeline.records ?? [], emotionHistory: timeline.emotionHistory ?? {}, latest: timeline.latest ?? null,
         injection: view?.activeHeadPresentation?.xml ?? null,
-        roleStore: roleStore({ view, people, config, currentUserId, currentUserName, importedRoles }),
+        roleStore: buildDashboardRoleStore({ view, people, config, currentUserId, currentUserName, importedRoles }),
     };
 }
 
 export function dashboardWorldbooks(result) {
+    const entriesByBook = new Map(result.loadedBooks.map(name => [name, []]));
+    for (const entry of result.entries) entriesByBook.get(entry.book)?.push(entry);
     const books = result.loadedBooks.map((name, index) => ({
         id: `book-${index}`, name, scope: '酒馆当前聊天关联', failed: false,
-        entries: result.entries.filter(entry => entry.book === name).map(entry => ({
+        entries: entriesByBook.get(name).map(entry => ({
             ...entry, id: entry.entryId, uid: (() => { try { return JSON.parse(entry.entryId).at(-1); } catch { return entry.entryId; } })(),
             keyword: entry.matchedKeyword ?? '', keys: entry.matchedKeyword ? [entry.matchedKeyword] : [],
             keysAreRegex: false, disabled: !entry.canImport,

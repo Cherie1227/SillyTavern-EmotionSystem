@@ -6,7 +6,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { normalizeBase, sortModelIds, filterModelIds } from '../src/model-list.js';
+import { normalizeBase, sortModelIds, filterModelIds, withModelCachePatch } from '../src/model-list.js';
+
+test('切为独立 API 并保存时采用刚拉取的列表，未拉取或显式清空时保留对应选择', () => {
+    const apiUrl = 'https://models.invalid/v1';
+    const old = { endpoint: apiUrl, fetchedAt: 10, ids: ['old'] };
+    const fresh = { endpoint: apiUrl, fetchedAt: 20, ids: ['fresh'] };
+    const empty = { endpoint: '', fetchedAt: 0, ids: [] };
+    const current = { apiUrl, apiKey: 'fixture-A', apiMode: 'quiet', modelCache: old };
+    const draft = { apiUrl: apiUrl + '/', apiKey: 'fixture-A', apiMode: 'direct', cache: fresh };
+    const change = { apiMode: 'direct' };
+    const saved = (patch, pending) => ({ ...current, ...withModelCachePatch(current, patch, pending) }).modelCache;
+    assert.deepEqual(saved(change, draft), fresh);
+    assert.deepEqual(saved(change, null), old);
+    assert.deepEqual(saved({ ...change, modelCache: empty }, draft), empty);
+    assert.deepEqual(saved({ ...change, apiKey: 'fixture-B' }, draft), empty);
+    assert.deepEqual(saved({ ...change, apiUrl: 'https://other.invalid' }, draft), empty);
+    assert.deepEqual(saved({ temperature: 1 }, draft), old);
+});
 
 /* ————————————— normalizeBase ————————————— */
 

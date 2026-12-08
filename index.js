@@ -9,14 +9,15 @@
  */
 
 import { extension_settings, getContext } from '../../../extensions.js';
-import { saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt,
+import { saveSettings, saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt,
     extension_prompt_types, extension_prompt_roles } from '../../../../script.js';
 import { eventSource, event_types } from '../../../../scripts/events.js';
 
 import { bindSt } from './src/st.js';
-import { readSettings, writeSettings, checkApiConfig } from './src/settings.js';
+import { MODULE_KEY, readSettings, writeSettings, checkApiConfig } from './src/settings.js';
+import { confirmSettingsSave, verifySavedSettings } from './src/platform/settings-save.js';
 import { callModel, fetchModels, ApiError } from './src/api.js';
-import { normalizeBase } from './src/model-list.js';
+import { normalizeBase, sameModelConnection, withModelCachePatch } from './src/model-list.js';
 import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile, findProfile } from './src/profiles.js';
 import { listParticipants, renderMatrix } from './src/panel/roster.js';
 import { renderModelList, describeModelCache, fillProfileSelect } from './src/panel/pickers.js';
@@ -24,7 +25,7 @@ import { bindInputPanel } from './src/panel/intake.js';
 import { bindWorldbookRolePanel } from './src/panel/worldbook-roles.js';
 import { importedProfileMaterials } from './src/domain/roles/worldbook.js';
 import { bindPanelViews, mountPanelSurface } from './src/panel/surface.js';
-import { buildDashboardSnapshot, readDashboardTimeline } from './src/panel/dashboard-snapshot.js';
+import { buildDashboardRoleStore, buildDashboardSnapshot, readDashboardTimeline } from './src/panel/dashboard-snapshot.js';
 import { dashboardConfig, dashboardConfigWithPatch } from './src/panel/dashboard-config.js';
 import { createDashboardCommands } from './src/panel/dashboard-commands.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
@@ -95,6 +96,9 @@ let liveRuntime = null;
 /** 模型搜索词。不落盘——它只是当下的过滤器，下次进来重新开始 */
 let modelQuery = '';
 let activeModelFetch = null;
+let draftModelList = null;
+let dashboardWrites = Promise.resolve();
+const lastFieldWrite = new Map();
 
 /* ————————————————— 日志 ————————————————— */
 
@@ -112,17 +116,18 @@ export function log(level, message) {
 
 /* ————————————————— 设置读写 ————————————————— */
 
-function paint() {
+function paint(changed) {
     for (const [id, key, kind] of BINDINGS) {
         const el = document.getElementById(id);
         if (!el) continue;
+        if (changed && !changed.has(key)) continue;
         if (kind === 'bool') el.checked = Boolean(cfg[key]);
-        else el.value = cfg[key] ?? '';
+        else if (el.value !== String(cfg[key] ?? '')) el.value = cfg[key] ?? '';
     }
     const directBox = document.getElementById('emov2_direct_fields');
     if (directBox) directBox.style.display = cfg.apiMode === 'quiet' ? 'none' : '';
-    redrawModelPicker();
-    redrawProfiles();
+    if (!changed || changed.has('modelCache') || changed.has('model')) redrawModelPicker();
+    if (!changed || ['modelProfiles', 'settingProfiles', 'activeModelProfile', 'activeSettingProfile'].some(key => changed.has(key))) redrawProfiles();
     paintApiBadge();
 }
 
@@ -134,29 +139,58 @@ function paintApiBadge() {
     badge.className = `emov2-badge ${ok ? 'ok' : 'warn'}`;
 }
 
-function persist(patch) {
-    let next = patch;
-    const merged = { ...cfg, ...patch };
-    const base = normalizeBase(merged.apiUrl);
-    const accessChanged = base !== normalizeBase(cfg.apiUrl) || merged.apiKey !== cfg.apiKey;
-    if (accessChanged || (merged.modelCache?.endpoint && merged.modelCache.endpoint !== base)) {
-        next = { ...patch, modelCache: { endpoint: '', fetchedAt: 0, ids: [] } };
-    }
-    writeSettings(extension_settings, next);
+function writePatch(patch) {
+    patch = withModelCachePatch(cfg, patch, draftModelList);
+    const keys = Object.keys(patch);
+    const previous = cfg;
+    const token = Symbol();
+    writeSettings(extension_settings, patch);
     cfg = readSettings(extension_settings);
-    if (activeModelFetch && (accessChanged || merged.apiMode !== activeModelFetch.apiMode)) {
+    for (const key of keys) lastFieldWrite.set(key, token);
+    if (activeModelFetch && !sameModelConnection(previous, cfg) && !sameModelConnection(activeModelFetch, cfg)) {
         activeModelFetch = null;
         showModelFetchBusy(false);
     }
-    saveSettingsDebounced();
-    paint();
-    if (liveRuntime && Object.keys(patch).some(key => !['modelCache', 'modelProfiles', 'settingProfiles', 'debugLog'].includes(key))) {
+    return { keys, previous, token };
+}
+
+function applySettings(keys) {
+    paint(new Set(keys));
+    if (liveRuntime && keys.some(key => !['modelCache', 'modelProfiles', 'settingProfiles', 'debugLog'].includes(key))) {
         liveRuntime.cancel();
         if (!cfg.enabled || !cfg.injectEnabled) liveRuntime.clearInjection();
-        if (Object.keys(patch).some(key => /^(?:enabled|inject|author|readingGuide|characterModuleOverrides|emotionTopN|desireTopN)/u.test(key))) {
+        if (keys.some(key => /^(?:enabled|inject|author|readingGuide|characterModuleOverrides|emotionTopN|desireTopN)/u.test(key))) {
             void liveRuntime.refresh().catch(error => log('warn', error.message));
         }
     }
+}
+
+function persist(patch) {
+    const change = writePatch(patch);
+    saveSettingsDebounced();
+    applySettings(change.keys);
+}
+
+function persistDashboard(patch) {
+    const write = dashboardWrites.then(async () => {
+        if (!Object.keys(patch).length) return;
+        const { keys, previous, token } = writePatch(patch);
+        const expected = Object.fromEntries(keys.map(key => [key, cfg[key]]));
+        try {
+            await confirmSettingsSave({ save: saveSettings, events: eventSource, updated: event_types.SETTINGS_UPDATED,
+                verify: signal => verifySavedSettings(expected, { headers: getRequestHeaders, signal }) });
+        } catch (error) {
+            // A newer edit from another control owns its field, even if this request failed.
+            const stored = extension_settings[MODULE_KEY];
+            for (const key of keys) if (lastFieldWrite.get(key) === token) stored[key] = previous[key];
+            cfg = readSettings(extension_settings);
+            throw error;
+        }
+        applySettings(keys);
+        if (draftModelList && sameModelConnection(cfg, draftModelList)) draftModelList = null;
+    });
+    dashboardWrites = write.catch(() => {});
+    return write;
 }
 
 function bindInputs() {
@@ -246,21 +280,21 @@ async function fetchModelList(now = Date.now, config = cfg, rethrow = false) {
     const request = config;
     activeModelFetch = request;
     showModelFetchBusy(true);
-    log('info', `拉取模型表：${normalizeBase(cfg.apiUrl) || '(未填地址)'}`);
+    log('info', `拉取模型表：${normalizeBase(request.apiUrl) || '(未填地址)'}`);
     try {
         const result = await fetchModels(request);
         if (activeModelFetch !== request) return;
-        persist({ modelCache: { endpoint: result.base, fetchedAt: now(), ids: result.ids } });
-        log('ok', `拉到 ${result.ids.length} 个模型 · ${result.source === 'st' ? '酒馆转发' : '直连'} · ${result.latencyMs}ms`);
-        // 名字还空着就顺手填第一个，省掉手机上多点一次
-        if (!cfg.model) {
-            const first = result.ids[0];
-            if (first) {
-                persist({ model: first });
-                log('info', `模型名原本空着，已填入排序第一的 ${first}`);
-            }
+        const cache = { endpoint: result.base, fetchedAt: now(), ids: result.ids };
+        const cacheSaved = sameModelConnection(request, cfg);
+        if (cacheSaved) {
+            persist({ modelCache: cache, ...(!cfg.model && result.ids[0] && { model: result.ids[0] }) });
+            draftModelList = null;
+        } else {
+            draftModelList = { apiUrl: request.apiUrl, apiKey: request.apiKey, apiMode: request.apiMode, cache };
         }
-        return { ...result, config: dashboardConfig(cfg) };
+        log('ok', `拉到 ${result.ids.length} 个模型 · ${result.source === 'st' ? '酒馆转发' : '直连'} · ${result.latencyMs}ms`);
+        return { ...result, cacheSaved, config: dashboardConfig(cacheSaved ? cfg
+            : { ...request, model: request.model || result.ids[0] || '', modelCache: cache }) };
     } catch (error) {
         if (activeModelFetch !== request) return;
         const kind = error instanceof ApiError ? error.kind : 'unknown';
@@ -358,8 +392,7 @@ function redrawMatrix() {
     }, { importedRoles: readWorldbookRoles() });
 }
 
-function listJudgementParticipants() {
-    const importedRoles = readWorldbookRoles();
+function listJudgementParticipants(importedRoles = readWorldbookRoles()) {
     const cards = new Map((getContext().characters ?? []).filter(Boolean).map(card => [card.avatar, card]));
     return listParticipants({ importedRoles }).map(person => {
         const card = cards.get(person.key);
@@ -440,7 +473,6 @@ async function mount() {
         reload: () => window.location.reload(),
     });
 
-    cfg = readSettings(extension_settings);
     writeSettings(extension_settings, {});
     cfg = readSettings(extension_settings);
     saveSettingsDebounced();
@@ -510,20 +542,22 @@ async function mount() {
         const currentUserId = await getCurrentUserId();
         const context = getContext();
         const view = context.chatId ? await archive.open({ currentUserId }) : null;
-        const people = listJudgementParticipants();
+        const importedRoles = readWorldbookRoles();
+        const people = listParticipants({ importedRoles });
         const [timeline, vitals] = view ? await Promise.all([readDashboardTimeline(view, people), vitalProjection.forView(view)]) : [{}, {}];
-        return buildDashboardSnapshot({ view, people, currentUserId, config: cfg, importedRoles: readWorldbookRoles(),
+        return buildDashboardSnapshot({ view, people, currentUserId, config: cfg, importedRoles,
             currentUserName: context.name1, busy: Boolean(liveRuntime?.pending()), version: await version, timeline, vitals });
     }
     async function getRoleStore() {
         const currentUserId = await getCurrentUserId();
         const context = getContext();
-        const view = context.chatId ? await archive.open({ currentUserId }) : null;
-        return buildDashboardSnapshot({ view, people: listJudgementParticipants(), currentUserId, config: cfg,
-            importedRoles: readWorldbookRoles(), currentUserName: context.name1, version: await version }).roleStore;
+        const view = context.chatId ? await archive.readRoleSetup({ currentUserId }) : null;
+        const importedRoles = readWorldbookRoles();
+        return buildDashboardRoleStore({ view, people: listParticipants({ importedRoles }), currentUserId, config: cfg,
+            importedRoles, currentUserName: context.name1 });
     }
     const commands = createDashboardCommands({
-        getConfig: () => cfg, persist, getPeople: listJudgementParticipants, getRoleStore,
+        getConfig: () => cfg, persist: persistDashboard, getPeople: listJudgementParticipants, getRoleStore,
         // Manual judgement includes the panel's initialization and result flow;
         // the low-level turn runtime deliberately does not expose runManual.
         importer, runtime: judgementPanel.runtime, runManual: judgementPanel.runManual, updater,

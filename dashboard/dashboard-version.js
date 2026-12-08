@@ -17,7 +17,7 @@ export function useDashboardVersion(react, embedded, snapshotVersion) {
 
         const controller = new AbortController();
         async function loadVersion() {
-            const response = await fetch(new URL('../manifest.json', import.meta.url), { cache: 'no-store', signal: controller.signal });
+            const response = await fetch(new URL('../manifest.json', window.location.href), { cache: 'no-store', signal: controller.signal });
             if (!response.ok) return;
             const manifest = await response.json();
             if (!controller.signal.aborted && typeof manifest?.version === 'string') setVersion(manifest.version.trim());

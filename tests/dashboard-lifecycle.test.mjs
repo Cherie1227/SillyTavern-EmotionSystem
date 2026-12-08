@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mountDashboard } from '../src/panel/dashboard.js';
 
-function fixture(t, getSnapshot, version, handlers = {}) {
+function fixture(t, getSnapshot, version, handlers = {}, sessionStorage) {
     const doc = new EventTarget(), win = new EventTarget(), messages = [];
     const elements = new Map();
     function element(tag) {
@@ -22,6 +22,7 @@ function fixture(t, getSnapshot, version, handlers = {}) {
     doc.createElement = element;
     doc.body = element('body');
     win.location = { origin: 'https://test.invalid' };
+    win.sessionStorage = sessionStorage;
     const oldWindow = globalThis.window, oldDocument = globalThis.document;
     globalThis.window = win;
     globalThis.document = doc;
@@ -40,6 +41,28 @@ function fixture(t, getSnapshot, version, handlers = {}) {
     function ready() { receive({ source: 'emotion-system-dashboard', type: 'ready' }); }
     return { board, doc, frame, dialog, messages, ready, receive };
 }
+
+test('启动仅清理旧嵌入设置草稿，保留独立原型草稿和其他会话项', async t => {
+    const key = 'hearttrace.emotion-system.settings.draft.v1';
+    const form = { apiKey: 'fixture-key', activeModelProfile: '', readingGuide: {} };
+    const legacy = { ...form, characterModuleOverrides: {}, modelProfiles: [{ name: '旧方案', apiKey: 'fixture-profile-key' }], settingProfiles: [] };
+    for (const [name, draft, removed] of [
+        ['旧嵌入草稿', JSON.stringify(legacy), true],
+        ['独立草稿', JSON.stringify(form), false],
+        ['来源不明的旧草稿', JSON.stringify({ ...form, modelProfiles: [] }), false],
+        ['格式不可识别', '{', false],
+    ]) {
+        await t.test(name, subtest => {
+            const data = new Map([[key, draft], ['other', 'keep']]);
+            fixture(subtest, async () => ({}), undefined, {}, {
+                getItem: id => data.get(id),
+                removeItem: id => data.delete(id),
+            });
+            assert.equal(data.get(key), removed ? undefined : draft);
+            assert.equal(data.get('other'), 'keep');
+        });
+    }
+});
 
 test('hidden boards do not fetch data, late iframe load preserves a live bridge, and bursts use one read', async t => {
     let calls = 0;
@@ -75,7 +98,75 @@ test('hidden boards do not fetch data, late iframe load preserves a live bridge,
     board.open();
     await board.refresh();
     assert.equal(calls, 4);
-    assert.deepEqual(messages.filter(m => m.type === 'visibility').map(m => m.visible), [true, false, true, false, true]);
+    assert.deepEqual(messages.filter(m => m.type === 'visibility').map(m => m.visible), [true, false, true, false, true, false, true]);
+});
+
+test('read-only dashboard commands respond without rereading the chat, and edits refresh it', async t => {
+    let snapshots = 0;
+    const { board, ready, receive, messages } = fixture(t, async () => ++snapshots, undefined, {
+        onRequest: async type => ({ message: type }),
+    });
+    board.open();
+    ready();
+    await board.refresh();
+    for (const type of ['config-load', 'roles-load', 'worldbook-list', 'role-anima', 'config-test', 'extension-check']) {
+        receive({ source: 'emotion-system-dashboard', type, requestId: type });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(messages.some(message => message.requestId === type && message.ok));
+    }
+    assert.equal(snapshots, 1);
+    receive({ source: 'emotion-system-dashboard', type: 'role-save-roster', requestId: 'edit' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(messages.some(message => message.requestId === 'edit' && message.ok));
+    assert.equal(snapshots, 2);
+});
+
+test('model list results retain the dashboard channel and can settle their request', async t => {
+    const { receive, messages } = fixture(t, async () => ({}), undefined, {
+        onRequest: (_type, payload) => ({ source: payload.transport, type: 'models', ids: ['test-model'] }),
+    });
+    for (const transport of ['st', 'direct']) {
+        receive({ source: 'emotion-system-dashboard', type: 'config-models', requestId: transport, transport });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(messages.find(message => message.requestId === transport), {
+            source: 'emotion-system-dashboard', type: 'config-response', ids: ['test-model'], requestId: transport, ok: true,
+        });
+    }
+});
+
+test('model changes and rejected settings skip the timeline, while role-affecting settings refresh it', async t => {
+    let snapshots = 0;
+    const config = { model: 'first', injectEmotion: true, characterModuleOverrides: {} };
+    const { board, ready, receive, messages } = fixture(t, async () => {
+        snapshots++;
+        return { roleStore: { globalInjection: { injectEmotion: config.injectEmotion }, overrides: config.characterModuleOverrides } };
+    }, undefined, {
+        onRequest(type, payload) {
+            if (payload.patch?.temperature === -1) throw new RangeError('temperature');
+            if (type === 'config-save') Object.assign(config, payload.patch);
+            if (type === 'config-profile' && payload.kind === 'setting') config.injectEmotion = true;
+            return { config: structuredClone(config) };
+        },
+    });
+    board.open();
+    ready();
+    await board.refresh();
+    const request = async (type, payload) => {
+        receive({ source: 'emotion-system-dashboard', type, requestId: type, ...payload });
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    await request('config-save', { patch: { ...config, model: 'next', stream: true } });
+    await request('config-models', {});
+    await request('config-profile', { kind: 'model', action: 'load' });
+    await request('config-save', { patch: { temperature: -1 } });
+    assert.ok(messages.some(message => message.requestId === 'config-save' && !message.ok));
+    assert.equal(snapshots, 1);
+    await request('config-save', { patch: { ...config, injectEmotion: false } });
+    assert.equal(snapshots, 2);
+    await request('config-profile', { kind: 'setting', action: 'load' });
+    assert.equal(snapshots, 3);
+    await request('config-save', { patch: { characterModuleOverrides: { actor: { injectEmotion: false } } } });
+    assert.equal(snapshots, 4);
 });
 
 test('the installed version reaches the dashboard even if the chat snapshot fails', async t => {
@@ -139,4 +230,31 @@ test('manual judge requests expose pending state, reject duplicates, and always 
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(messages.some(message => message.requestId === 'manual-2' && message.ok === false && message.message === '模型暂时不可用'));
     assert.deepEqual(messages.filter(message => message.type === 'judging').map(message => message.busy), [true, false, true, false]);
+});
+
+test('an old cancelled judgement cannot mark its replacement as finished', async t => {
+    const pending = [];
+    const { board, ready, receive, messages } = fixture(t, async () => ({}), undefined, {
+        onRequest: () => new Promise(resolve => pending.push(resolve)),
+    });
+    const ask = (type, requestId) => receive({ source: 'emotion-system-dashboard', type, requestId });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    board.open();
+    ready();
+    ask('role-judge', 'old');
+    await flush();
+    ask('cancel');
+    ask('role-judge', 'next');
+    await flush();
+    pending[0]({ result: { status: 'cancelled' } });
+    await flush();
+    assert.ok(messages.some(row => row.requestId === 'old'));
+    assert.equal(messages.filter(row => row.type === 'judging').at(-1).busy, true);
+    ask('role-judge', 'third');
+    await flush();
+    assert.ok(messages.some(row => row.requestId === 'third' && !row.ok));
+    assert.equal(pending.length, 2);
+    pending[1]({ result: { status: 'accepted' } });
+    await flush();
+    assert.equal(messages.filter(row => row.type === 'judging').at(-1).busy, false);
 });

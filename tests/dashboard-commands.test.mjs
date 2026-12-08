@@ -66,6 +66,30 @@ test('配置保存、方案载入、更新检测与错误均走真实宿主命�
     await assert.rejects(commands.handle('config-save', { patch: { nope: 1 } }), /不支持的配置字段/);
 });
 
+test('独立 API 单项保存保留历史方案与作者条目，失败时可重试', async () => {
+    const profile = { name: '旧方案', model: 'old-model', oldLabel: '历史字段' };
+    const author = { key: '心动', characterId: 'actor', targetId: 'player', kind: 'number' };
+    const stored = { model: 'old-model', modelProfiles: [profile], authorLedgerEntries: [author] };
+    let failOnce = true;
+    const { commands } = harness({
+        getConfig: () => stored,
+        persist: async patch => {
+            assert.deepEqual(patch, { model: 'new-model' });
+            if (failOnce) {
+                failOnce = false;
+                throw new Error('保存失败');
+            }
+            Object.assign(stored, patch);
+        },
+    });
+    await assert.rejects(commands.handle('config-save', { patch: { model: 'new-model' } }), /保存失败/);
+    assert.equal(stored.model, 'old-model');
+    const { config } = await commands.handle('config-save', { patch: { model: 'new-model' } });
+    assert.equal(config.model, 'new-model');
+    assert.deepEqual(config.modelProfiles, [profile]);
+    assert.deepEqual(config.authorLedgerEntries, [author]);
+});
+
 test('世界书逐条收录并如实返回部分成功，失败条目不伪装成功', async () => {
     const { commands } = harness();
     const response = await commands.handle('worldbook-import', { requests: [candidate('good'), candidate('bad', '另一位')] });
