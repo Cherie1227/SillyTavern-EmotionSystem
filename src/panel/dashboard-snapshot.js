@@ -41,7 +41,8 @@ function relationshipStatuses(input, characters, currentUserId) {
             && !current.some(reading => reading.key === row.key))
             .map(row => ({ key: row.key, ...(row.rawText ? { rawText: row.rawText } : { stageName: row.rawStageName }),
                 ...(row.denominator !== undefined && { denominator: row.denominator }),
-                ...(row.unit && { unit: row.unit }), origin: 'snapshot', evidenceId: row.lastEvidenceId,
+                ...(row.unit && { unit: row.unit }), ...(Number.isFinite(row.reportedDelta) && { reportedDelta: row.reportedDelta }),
+                origin: 'snapshot', evidenceId: row.lastEvidenceId,
                 messageRef: row.messageRef, quote: row.lastQuote }));
         if (!saved.length) continue;
         const combined = { ...status, author: { characterId, targetId: currentUserId, ...status.author, readings: [...current,...saved] } };
@@ -75,6 +76,8 @@ export function buildDashboardRoleStore({ view, people, config, currentUserId, c
         ...(init && ['quick', 'fromNow', 'full'].includes(init.mode) && {
             initialization: { mode: init.mode, useAnima: init.useAnima === true,
                 roleIds: [...(init.roleIds ?? [])],
+                ...(init.animaBackground?.targetId === currentUserId && Array.isArray(init.animaBackground?.refs)
+                    && { animaBackgroundCount: init.animaBackground.refs.length }),
                 ...(init.confirmedBackground?.text && { backgroundFact: init.confirmedBackground.text }) },
         }),
         currentUserId, currentUserName,
@@ -98,7 +101,7 @@ function recordFromReading(row, namesById, dateFormat, status = 'accepted') {
         // Count Unicode code points without allocating an array of the whole message.
         for (const _ of message.text) chars++;
     }
-    const date = row.sentAt ? new Date(row.sentAt) : null;
+    const date = Number.isFinite(row.judgedAt) ? new Date(row.judgedAt) : row.sentAt ? new Date(row.sentAt) : null;
     return {
         id: row.turnId ?? row.id, floor: Number.isSafeInteger(row.position) && row.position >= 0 ? row.position + 1 : 0,
         role: names.join('、') || '本楼未写入角色', status,
@@ -161,6 +164,29 @@ function savedRelationshipReadings(character, characterId, targetId, effectiveFi
         : complete || Number.isFinite((native?.fields ?? native?.values)?.[field]) || Number.isFinite(character?.relationship?.fields?.[field])));
 }
 
+function relationshipReadingChanges(current, previous, characterId, targetId, effectiveFields) {
+    const changes = readingChanges(savedRelationshipReadings(current, characterId, targetId, effectiveFields),
+        savedRelationshipReadings(previous, characterId, targetId));
+    const before = previous?.authorRelationship;
+    const after = current?.authorRelationship;
+    const authored = new Set([...(before?.authorScale ? before.mappedFields : []),
+        ...(after?.authorScale ? after.mappedFields : [])]);
+    for (const field of authored) {
+        delete changes[field];
+        if (!after?.authorScale || !after.mappedFields.includes(field)) continue;
+        const latest = after.state.entries.find(entry => entry.field === field);
+        const old = before?.state?.entries.find(entry => entry.field === field);
+        if (!Number.isFinite(latest?.value)) continue;
+        if (Number.isFinite(old?.value) && old.basis === latest.basis
+            && old.unit === latest.unit && old.denominator === latest.denominator) {
+            changes[field] = Math.round((latest.value - old.value) * 100) / 100;
+        } else if (latest.updatedAtTurn === after.state.turnId && Number.isFinite(latest.reportedDelta)) {
+            changes[field] = latest.reportedDelta;
+        }
+    }
+    return changes;
+}
+
 function savedEmotionReadings(actor, projected) {
     const saved = actor?.emotion?.roots;
     if (!saved) return undefined;
@@ -205,8 +231,7 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
             turnChanges: {
                 emotion: readingChanges(savedEmotionReadings(saved, projected?.emotion), savedEmotionReadings(previous), root => root?.value),
                 load: readingChanges(saved?.realtime?.load, previous?.realtime?.load),
-                relationship: readingChanges(savedRelationshipReadings(saved, id, currentUserId, projected?.relationship?.fields),
-                    savedRelationshipReadings(previous, id, currentUserId)),
+                relationship: relationshipReadingChanges(saved, previous, id, currentUserId, projected?.relationship?.fields),
             },
             emotion: projected?.emotion ?? saved?.emotion, desire: projected?.desire ?? saved?.desire,
             desireProjections: saved?.desireProjections, realtime: projected?.realtime ?? saved?.realtime,
@@ -218,10 +243,20 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
     }
     const relationship = relationshipSection(paired, characters, currentUserId);
     const sections = paired?.sections || relationship ? { ...(paired?.sections ?? {}), ...relationship } : undefined;
+    const configured = paired?.frame?.ledgerEntries ?? [];
+    const discovered = Object.values(characters).flatMap(({ authorRelationship }) => {
+        const state = authorRelationship?.state;
+        if (state?.targetId !== currentUserId) return [];
+        return (state?.entries ?? []).filter(entry => entry.declarationSource && !configured.some(row =>
+            row.characterId === state.characterId && row.targetId === state.targetId && row.key === entry.key))
+            .map(({ key, field, range }) => ({ characterId: state.characterId, targetId: state.targetId,
+                key, mapsTo: field, range }));
+    });
     return {
         version, roles: roles.map(({ key: id, name, kind, paused, aliases }) => ({ id, name, kind, paused, aliases })),
         currentUserId, currentUserName, state: { ...state, currentUserId, characters }, calculation, busy,
-        frame: paired && { currentUserId, currentUserName, ledgerEntries: paired.frame.ledgerEntries },
+        frame: paired && { currentUserId, currentUserName,
+            ledgerEntries: discovered.length ? [...configured, ...discovered] : paired.frame.ledgerEntries },
         sections,
         relationshipStatuses: relationshipStatuses(paired, characters, currentUserId),
         records: timeline.records ?? [], emotionHistory: timeline.emotionHistory ?? {}, latest: timeline.latest ?? null,

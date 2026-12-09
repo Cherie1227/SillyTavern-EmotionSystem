@@ -229,6 +229,7 @@ test('manual judge requests expose pending state, reject duplicates, and always 
     receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: 'manual-2', roster: ['broken'] });
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(messages.some(message => message.requestId === 'manual-2' && message.ok === false && message.message === '模型暂时不可用'));
+    assert.deepEqual(messages.filter(message => message.type === 'notice').map(message => message.message), ['已保存到本聊天。', '模型暂时不可用']);
     assert.deepEqual(messages.filter(message => message.type === 'judging').map(message => message.busy), [false, true, false, true, false]);
 });
 
@@ -246,16 +247,18 @@ test('an old cancelled judgement cannot mark its replacement as finished', async
     ask('cancel');
     ask('role-judge', 'next');
     await flush();
-    pending[0]({ result: { status: 'cancelled' } });
+    pending[0]({ result: { status: 'cancelled' }, message: '原判定已经取消。' });
     await flush();
     assert.ok(messages.some(row => row.requestId === 'old'));
+    assert.ok(!messages.some(row => row.type === 'notice' && row.message === '原判定已经取消。'));
     assert.equal(messages.filter(row => row.type === 'judging').at(-1).busy, true);
     ask('role-judge', 'third');
     await flush();
     assert.ok(messages.some(row => row.requestId === 'third' && !row.ok));
     assert.equal(pending.length, 2);
-    pending[1]({ result: { status: 'accepted' } });
+    pending[1]({ result: { status: 'accepted' }, message: '已保存到本聊天。' });
     await flush();
+    assert.equal(messages.filter(row => row.type === 'notice').at(-1)?.message, '已保存到本聊天。');
     assert.equal(messages.filter(row => row.type === 'judging').at(-1).busy, false);
 });
 

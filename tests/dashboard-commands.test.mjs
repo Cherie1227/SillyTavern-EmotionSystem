@@ -118,6 +118,10 @@ test('手动判定调用真实面板 runManual，并传递角色、模块和作�
     assert.equal(response.message, '已写入真实判定');
     const call = calls.find(([name]) => name === 'runManual');
     assert.deepEqual(call[1], { roleIds: ['actor'], modules: { actor: { emotion: true, relation: false } }, includeAuthor: true });
+    await commands.handle('role-judge', { roster: ['actor'] });
+    assert.equal(calls.at(-1)[1].includeAuthor, true);
+    await commands.handle('role-judge', { roster: ['actor'], includeAuthor: false });
+    assert.equal(calls.at(-1)[1].includeAuthor, false);
     await assert.rejects(commands.handle('role-judge', { roster: ['stranger'] }), /不属于当前聊天/);
     const missingPanel = harness({ runManual: undefined });
     await assert.rejects(missingPanel.commands.handle('role-judge', { roster: ['actor'] }), /手动判定面板尚未就绪/);

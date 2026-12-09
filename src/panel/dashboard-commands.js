@@ -4,7 +4,8 @@ import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile,
 
 const commands = new Set(['config-load', 'config-save', 'config-models', 'config-test', 'config-profile',
     'roles-load', 'role-save-overrides', 'role-save-roster', 'worldbook-list', 'worldbook-import',
-    'role-init', 'role-anima', 'role-judge', 'extension-check', 'extension-update']);
+    'role-init', 'role-anima', 'role-judge', 'extension-check', 'extension-update',
+    'request-input-list', 'request-input-detail']);
 const injectionKeys = ['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject'];
 const judgeKeys = ['emotion', 'desire', 'relation', 'personality', 'state'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -31,11 +32,18 @@ function judgeSwitches(value) {
 
 export function createDashboardCommands({
     getConfig, persist, getPeople, getRoleStore, importer, runtime, runManual, updater, fetchModelList, testConnection,
+    listRequestInputs, readRequestInput,
 }) {
     const configResult = message => ({ config: dashboardConfig(getConfig()), message });
     async function handle(type, payload = {}) {
         if (!commands.has(type)) throw new Error('看板不支持这个操作。');
         if (!object(payload)) throw new TypeError('操作参数格式无效');
+        if (type === 'request-input-list') return { entries: listRequestInputs() };
+        if (type === 'request-input-detail') {
+            const detail = readRequestInput(string(payload.id, '请求编号', 24));
+            if (!detail) throw new Error('这条请求已不在当前聊天的记录中。');
+            return { detail };
+        }
         if (type === 'config-load') return configResult('已读取插件配置。');
         if (type === 'config-save') {
             const patch = dashboardPatch(payload.patch);
@@ -115,7 +123,9 @@ export function createDashboardCommands({
             const backgroundFact = string(payload.backgroundFact ?? '', '关系背景', 2000).trim();
             const animaFact = payload.animaFact === undefined ? undefined : object(payload.animaFact);
             if (payload.animaFact !== undefined && !animaFact) throw new TypeError('记忆背景格式无效');
-            await runtime.initialize(payload.mode, ids, { useAnima: payload.useAnima === true, backgroundFact, ...(animaFact && { animaFact }) });
+            await runtime.initialize(payload.mode, ids, {
+                useAnima: payload.useAnima === true, backgroundFact, animaFact, animaSliceRefs: payload.animaSliceRefs,
+            });
             return { roleStore: await getRoleStore(), message: '本聊天的首次建档选择已保存。' };
         }
         if (type === 'role-anima') {
@@ -126,7 +136,8 @@ export function createDashboardCommands({
             const ids = roleIds(payload.roster, getPeople());
             if (!ids.length) throw new Error('请至少选择一位角色。');
             if (typeof runManual !== 'function') throw new Error('手动判定面板尚未就绪，请重新打开看板。');
-            const result = await runManual({ roleIds: ids, modules: judgeSwitches(payload.moduleSwitches), includeAuthor: payload.includeAuthor === true });
+            const result = await runManual({ roleIds: ids, modules: judgeSwitches(payload.moduleSwitches),
+                includeAuthor: payload.includeAuthor !== false });
             if (!result) throw new Error('已有判定正在进行，请等待完成或先取消。');
             return { result, message: result?.message ?? (result?.status === 'accepted' ? '判定已保存到本聊天。' : '判定流程已结束，请查看结果。') };
         }

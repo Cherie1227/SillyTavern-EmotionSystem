@@ -22,6 +22,52 @@ function read(rows, frozen) {
 }
 const settle = (anchors, previous) => reducePersonalityTurn(previous, { characterId, anchors }).state;
 
+test('引文只有排版差异时恢复唯一原句，重复范围和新增条件仍要核对', () => {
+    const material = '河总是把做工用的工具\n整理得井井有条。';
+    const quote = material.replace('\n', '');
+    const row = { ...card, quote };
+    assert.deepEqual(read([row], frame(material)).anchors.map(anchor => anchor.quote), [material]);
+    const duplicate = material + '\n' + material.replace('\n', ' ');
+    assert.deepEqual(read([row], frame(duplicate)).anchors, []);
+    const ranged = '只有在公开答辩时，河才容易失去耐心。';
+    const mislabelled = { ...card, code:'16', value:25, quote:ranged, scope:'shared' };
+    const anchored = settle(read([mislabelled], frame(ranged)).anchors);
+    assert.equal(anchored.facets['16'].baselineSource, 'unknown');
+    assert.equal(anchored.relationshipProfiles[0].contextId, '只有在公开答辩时');
+});
+
+test('同一范围的纯方向相反时，返回顺序不能决定人格基线', () => {
+    const context = frame(material, { personalityAnchorValueVersion:2 });
+    const [positive, negative] = read([1,-1].map(direction => ({ ...card, value:undefined, direction })), context).anchors;
+    for (const anchors of [[positive, negative], [negative, positive]]) {
+        const diagnostics = [], rows = [{ characterId, anchors }];
+        reconcilePersonalityAnchors(rows, code => diagnostics.push(code));
+        assert.deepEqual(diagnostics, ['conflicting-personality-anchor']);
+        assert.equal(rows[0].anchors, undefined);
+    }
+});
+
+test('同维同范围可保留两条独立的同档原文，重判漏提时仍核对和保留有效来源', () => {
+    const extra = '河每天都会把用过的纸笔归回原处。';
+    const context = frame(material, { personalityAnchorValueVersion:2 });
+    context.roles[0].materials.push(extra);
+    const [first, second] = read([{ ...card, value:74 }, { ...card, value:74, materialIndex:1, quote:extra }], context).anchors;
+    const rows = [{ characterId, anchors:[first, second, first] }];
+    reconcilePersonalityAnchors(rows, code => assert.fail(code));
+    assert.deepEqual(rows[0].anchors, [first, second]);
+    const reading = settle(rows[0].anchors).facets['17'];
+    assert.equal(reading.baseline, 74);
+    assert.deepEqual(reading.anchorEvidence.supportingEvidence.map(item => item.quote), [extra]);
+    const selected = new Map([[characterId, ['personality']]]);
+    const rebuilt = retainPersonalityAnchors(rows, [{ characterId, anchors:[second] }], context, context, selected);
+    assert.deepEqual(new Set(rebuilt[0].anchors.map(item => item.quote)), new Set([material, extra]));
+    assert.equal(settle(rebuilt[0].anchors).facets['17'].baseline, 74);
+    const changed = structuredClone(context);
+    changed.roles[0].materials[0] = '这项习惯已经撤掉。';
+    assert.deepEqual(retainPersonalityAnchors(rows, [{ characterId, anchors:[second] }], context, changed, selected)[0].anchors,
+        [second]);
+});
+
 test('正式建档保留原有 11 档、普通维轻微有向初值、双极中性和两项描述维', () => {
     const active = frame(material, { personalityAnchorValueVersion: 2 });
     function parse(code, rating, quote = material) {

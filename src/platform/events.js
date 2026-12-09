@@ -11,7 +11,8 @@
  *   不能指望收到通知。
  */
 
-import { createRecallCapture } from './anima-recall.js';
+import { createRecallCapture, rebindReplyRecall, recallReplySlot } from './anima-recall.js';
+import { trackReplyFinalization } from './reply-finalization.js';
 import { st } from '../st.js';
 import { invalidateAnalysis } from './context.js';
 
@@ -58,9 +59,16 @@ export function installEventHooks(handlers = {}) {
     return () => disposers.forEach((fn) => fn());
 }
 
-export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUserId, resetChat, onHistoryChanged, onGeneration, report }) {
+export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUserId, resetChat, onHistoryChanged, onGeneration,
+    report, waitForRewrite }) {
     const recall = getCurrentUserId && createRecallCapture(getContext,getCurrentUserId);
-    const reset = (...args) => { recall?.clear(); return resetChat(...args); };
+    let finalizing;
+    const stopWaiting = () => {
+        finalizing?.controller.abort();
+        finalizing = undefined;
+    };
+    const reset = (...args) => { stopWaiting(); recall?.clear(); return resetChat(...args); };
+    const historyChanged = (...args) => { stopWaiting(); return onHistoryChanged(...args); };
     return {
         CHAT_CHANGED: reset,
         CHAT_LOADED: reset,
@@ -70,18 +78,56 @@ export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUs
             if (getContext().mainApi !== 'openai') recall?.promptReady(prompt, dryRun);
         },
         CHAT_COMPLETION_PROMPT_READY({ chat, dryRun } = {}) { recall?.promptReady(chat, dryRun); },
-        GENERATION_STOPPED() { recall?.clear(); },
-        MESSAGE_EDITED: onHistoryChanged,
-        MESSAGE_DELETED: onHistoryChanged,
-        MESSAGE_SWIPED: onHistoryChanged,
-        MESSAGE_SWIPE_DELETED: onHistoryChanged,
-        MESSAGE_SENT: onHistoryChanged,
+        GENERATION_STOPPED() { stopWaiting(); recall?.clear(); },
+        async MESSAGE_EDITED(index) {
+            const ctx = getContext(), message = ctx.chat[index];
+            stopWaiting();
+            if (message && getCurrentUserId) {
+                const slot = recallReplySlot(message);
+                const player = await getCurrentUserId();
+                if (getContext().chatMetadata === ctx.chatMetadata) rebindReplyRecall(ctx, message, index, slot, player);
+            }
+            return onHistoryChanged(index);
+        },
+        MESSAGE_DELETED: historyChanged,
+        MESSAGE_SWIPED: historyChanged,
+        MESSAGE_SWIPE_DELETED: historyChanged,
+        MESSAGE_SENT: historyChanged,
         MESSAGE_RECEIVED(index, type) {
-            if (Number.isInteger(index) && index !== getContext().chat.length - 1) return;
+            const ctx = getContext();
+            if (Number.isInteger(index) && index !== ctx.chat.length - 1) return;
             if (type === 'quiet' || type === 'impersonate') return;
-            // The host unlocks the UI and emits GENERATION_ENDED before this on streamed replies.
-            recall?.finish(Number.isInteger(index) ? index : getContext().chat.length - 1, type);
-            if (['swipe', 'regenerate'].includes(type) && !getConfig().triggerOnRegenerate) return runtime.refresh();
+            const floor = Number.isInteger(index) ? index : ctx.chat.length - 1;
+            const message = ctx.chat[floor];
+            if (!message || finalizing?.message === message) return;
+            recall?.finish(floor, type);
+            const config = getConfig();
+            const auto = !(['swipe', 'regenerate'].includes(type) && !config.triggerOnRegenerate);
+            stopWaiting();
+            const controller = new AbortController();
+            const waiting = config.enabled !== false && type !== 'first_message'
+                && waitForRewrite?.({ chat: ctx.chat, message, index: floor, signal: controller.signal });
+            if (waiting) {
+                const slot = recallReplySlot(message);
+                const { signal } = controller;
+                const current = () => !signal.aborted && getContext().chatMetadata === ctx.chatMetadata
+                    && getContext().chat.at(-1) === message && recallReplySlot(message) === slot;
+                const ready = waiting.then(async matched => {
+                    if (matched && current() && getCurrentUserId) {
+                        const player = await getCurrentUserId();
+                        if (current()) rebindReplyRecall(ctx, message, floor, slot, player);
+                    }
+                    return current();
+                });
+                const entry = trackReplyFinalization(message, ready);
+                finalizing = { message, controller };
+                void ready.then(valid => {
+                    if (!valid || entry.claimed) return;
+                    return auto ? runtime.run() : runtime.refresh();
+                }).catch(report);
+                return;
+            }
+            if (!auto) return runtime.refresh();
             // The host waits for this event before painting the message. Join only after rendering.
             void runtime.run().catch(report);
         },
@@ -89,6 +135,7 @@ export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUs
         async GENERATION_STARTED(type, options, dryRun) {
             if (dryRun) return;
             if (type === 'quiet') return recall?.quietStarted();
+            stopWaiting();
             recall?.clear();
             if (type !== 'impersonate' && getConfig().enabled !== false) await recall?.start(type, options?.signal);
             return onGeneration();

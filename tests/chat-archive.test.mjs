@@ -4,6 +4,7 @@ import { createChatArchive } from '../src/platform/chat-archive.js';
 import { ROOT_KEY } from '../src/platform/context.js';
 import { settleTurn } from '../src/domain/turn.js';
 import { parseJudgeResponse } from '../src/judge/response.js';
+import { readDashboardTimeline } from '../src/panel/dashboard-snapshot.js';
 
 const options = { currentUserId: 'persona:lin' };
 const chat = (chatId = 'parent') => ({ chatId, characterId: 1, chat: [], chatMetadata: {} });
@@ -50,7 +51,7 @@ test('T-STOR-01/02/06 delete, hide, reorder and edit keep independent historical
     assert.deepEqual(view.state, { xu: 1 });
     assert.equal(view.known, false);
     assert.deepEqual(await view.historicalReadings(), [
-        { position: 1, status: 'check', messageId: 'local:3', turnId: last, summary: { text: 'C', gain: 1 } },
+        { position: 1, status: 'check', messageId: 'local:3', turnId: last, judgedAt: 12345, summary: { text: 'C', gain: 1 } },
     ]);
     assert.ok(!ctx().chatMetadata[ROOT_KEY].archive.records.some(row => row.messageId === deleted.extra.emotion_system_message_id));
     await add('D', 7);
@@ -316,6 +317,31 @@ test('active readings retain their verified floor and timestamp across gaps, dup
     assert.deepEqual(await view.activeReadings(), []);
 });
 
+test('same-floor rejudgement updates the time on one record even when its emotion score is unchanged', async () => {
+    const sentAt = Date.parse('2026-12-01T17:26:14Z');
+    const ctx = { ...chat(), chat: [{ ...message('同一楼正文'), send_date: sentAt }] };
+    let now = Date.parse('2026-12-09T05:20:43Z');
+    const api = createChatArchive({ getContext: () => ctx, rulesVersion: 'test', now: () => now,
+        reduce: () => ({ xu: 42 }), save: async () => {} });
+    const summary = { characters: [{ characterId: 'xu', emotions: { anger: 42 } }] };
+    const people = [{ key: 'xu', name: '许秋' }];
+    const first = await api.commit(await api.open(options), { input: { ...data(42), reason: '第一次判断' }, summary });
+    const initial = await readDashboardTimeline(await api.open(options), people);
+
+    now = Date.parse('2026-12-09T06:29:38Z');
+    const second = await api.commit(await api.open(options), { input: { ...data(42), reason: '本次判断' }, summary });
+    const updated = await readDashboardTimeline(await api.open(options), people);
+
+    assert.equal(second.revision, first.revision + 1);
+    assert.notEqual(second.recordId, first.recordId);
+    assert.equal(ctx.chat[0].send_date, sentAt);
+    assert.equal(updated.records.length, 1);
+    assert.equal(updated.latest.id, initial.latest.id);
+    assert.equal(updated.latest.time, new Date(now).toLocaleString('zh-CN', { hour12: false }));
+    assert.notEqual(updated.latest.time, initial.latest.time);
+    assert.deepEqual(updated.emotionHistory, initial.emotionHistory);
+});
+
 test('the role setup reader returns owned chat and branch configuration without decoding a turn', async () => {
     const kit = create(1);
     await kit.api.chooseInit(await kit.api.open(options), 'quick', ['xu']);
@@ -416,4 +442,47 @@ test('D9 verifies the persisted metadata and local identities when the host swal
     drop = false;
     assert.deepEqual((await api.commit(view, { input: data(1) })).state, { x: 1 });
     assert.equal(persisted[1].extra.emotion_system_message_id, 'local:1');
+});
+
+test('an in-flight host save completes before a judgement stages metadata or message IDs', async () => {
+    const ctx = { ...chat(), chat: [message('A')] };
+    let notifyWaiting;
+    const waiting = new Promise(resolve => { notifyWaiting = resolve; });
+    let busy = true;
+    let saves = 0;
+    const api = createChatArchive({ getContext: () => ctx, rulesVersion: 'test', reduce: () => ({ x: 1 }),
+        isHostSaving() { if (busy) notifyWaiting(); return busy; },
+        async save(current, updated) {
+            assert.equal(busy, false);
+            assert.equal(current.chatMetadata[ROOT_KEY].archive, updated);
+            assert.equal(current.chat[0].extra.emotion_system_message_id, 'local:1');
+            saves++;
+        },
+    });
+    const pending = api.commit(await api.open(options), { input: data(1) });
+    await waiting;
+    assert.equal(saves, 0);
+    assert.deepEqual(ctx.chatMetadata, {});
+    assert.equal(ctx.chat[0].extra, undefined);
+    busy = false;
+    assert.deepEqual((await pending).state, { x: 1 });
+    assert.equal(saves, 1);
+});
+
+test('a reply changed while waiting for a host save is checked again before writing', async () => {
+    const ctx = { ...chat(), chat: [message('A')] };
+    let notifyWaiting;
+    const waiting = new Promise(resolve => { notifyWaiting = resolve; });
+    let busy = true;
+    const api = createChatArchive({ getContext: () => ctx, rulesVersion: 'test', reduce: () => ({ x: 1 }),
+        isHostSaving() { if (busy) notifyWaiting(); return busy; },
+        save: () => assert.fail('a result for the old reply must not be saved'),
+    });
+    const pending = api.commit(await api.open(options), { input: data(1) });
+    await waiting;
+    ctx.chat[0].mes = 'edited';
+    busy = false;
+    await assert.rejects(pending, /archive-stale/);
+    assert.deepEqual(ctx.chatMetadata, {});
+    assert.equal(ctx.chat[0].extra, undefined);
 });

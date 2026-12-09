@@ -7,6 +7,8 @@ import { activeSwipeText } from './anchor.js';
 import { ROOT_KEY, currentSession } from './context.js';
 
 const LOCAL_ID = 'emotion_system_message_id';
+const HOST_SAVE_WAIT_MS = 30000;
+const HOST_SAVE_POLL_MS = 100;
 const writes = new WeakMap();
 const messageDescriptors = new WeakMap();
 const ownerOf = ctx => JSON.stringify([ctx.groupId ?? '', ctx.characterId ?? '', ctx.chatId ?? '']);
@@ -78,7 +80,7 @@ async function saveToHost(ctx, updated) {
 }
 
 export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, effectiveBody = activeSwipeText,
-    hotLimit = p('P-STOR-01'), save = saveToHost, now = Date.now }) {
+    hotLimit = p('P-STOR-01'), save = saveToHost, isHostSaving, now = Date.now }) {
     const tickets = new WeakMap();
 
     function prepare(currentUserId) {
@@ -93,11 +95,15 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             guard: getGuard?.() };
     }
 
-    function fresh(ticket) {
-        const ctx = getContext();
+    function ownsTicket(ctx, ticket) {
         return currentSession() === ticket.session && (!ticket.guard || ticket.guard.isValid())
             && ctx?.chatMetadata === ticket.metadata && ownerOf(ctx) === ticket.owner
-            && ctx.chatMetadata[ROOT_KEY]?.archive === ticket.stored && ctx.chat.length === ticket.messages.length
+            && ctx.chatMetadata[ROOT_KEY]?.archive === ticket.stored;
+    }
+
+    function fresh(ticket) {
+        const ctx = getContext();
+        return ownsTicket(ctx, ticket) && ctx.chat.length === ticket.messages.length
             && messagesOf(ctx.chat, effectiveBody).every((item, index) => item === ticket.messages[index]);
     }
 
@@ -175,6 +181,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
                     const position = aligned.activePositions[index];
                     readings.push({ id: row.id, messageId: row.messageId, turnId: row.variant.turnId, position,
                         sentAt: ticket.messages[position]?.sentAt ?? null, summary,
+                        ...(Number.isFinite(row.judgedAt) && { judgedAt: row.judgedAt }),
                         current: input?.frame?.current ?? [] });
                 }
                 return readings;
@@ -184,6 +191,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
                     && row.rulesVersion === rulesVersion).map(async ({ row, position, status }) => {
                     const record = await readArchiveRecord(row);
                     return { messageId: row.messageId, turnId: row.variant.turnId, position, status, summary: record.summary,
+                        ...(Number.isFinite(row.judgedAt) && { judgedAt: row.judgedAt }),
                         ...(record.input?.frame?.current && { current: record.input.frame.current }),
                         ...(ticket.messages[position]?.sentAt && { sentAt: ticket.messages[position].sentAt }),
                         ...(record.presentation && { presentation: record.presentation }) };
@@ -202,6 +210,14 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
     }
 
     async function persist(ticket, archive, isCurrent) {
+        // The host's saveMetadata can silently give up after a short wait for its
+        // current save. Wait here before changing the metadata or assigning any IDs.
+        const deadline = performance.now() + HOST_SAVE_WAIT_MS;
+        while (isHostSaving?.()) {
+            if (!ownsTicket(getContext(), ticket) || (isCurrent && !isCurrent())) throw new Error('archive-stale');
+            if (performance.now() >= deadline) throw new Error('archive-host-save-busy');
+            await new Promise(resolve => setTimeout(resolve, HOST_SAVE_POLL_MS));
+        }
         if (!fresh(ticket) || (isCurrent && !isCurrent())) throw new Error('archive-stale');
         const ctx = getContext();
         const metadata = ctx.chatMetadata;
@@ -255,7 +271,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             const presentation = present ? jsonData(await present(structuredClone(state), structuredClone(ticket.beforeState))) : undefined;
             const reading = typeof summary === 'function' ? summary(structuredClone(state)) : summary;
             const archive = await appendArchive(ticket.aligned, { input: frozen, summary: reading === undefined ? undefined : jsonData(reading),
-                state, presentation, currentUserId: ticket.currentUserId, rulesVersion, hotLimit });
+                state, presentation, currentUserId: ticket.currentUserId, rulesVersion, hotLimit, judgedAt: now() });
             archive.init ??= { mode: 'quick', at: now() };
             const revision = await persist(ticket, archive, isCurrent);
             return { state: withPresentation(state, presentation), revision, turnId: view.turnId, recordId: archive.head.id };
@@ -290,7 +306,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         return serialize(ticket, async () => {
             assertCurrent();
             const built = await rebuildActiveInputs(ticket.aligned, recordId, frozen, {
-                reduce, hotLimit, assertCurrent,
+                reduce, hotLimit, assertCurrent, judgedAt: now(),
                 async project(state, before, frameInput, old) {
                     if ((old.summary !== undefined && !summary) || (old.presentation && !present)) throw new Error('archive-replay-projection-required');
                     const reading = await summary?.(structuredClone(state), frameInput);
@@ -307,17 +323,25 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         });
     }
 
-    async function chooseInit(view, mode, roleIds, { useAnima = false, backgroundFact, animaFact } = {}) {
+    async function chooseInit(view, mode, roleIds, { useAnima = false, backgroundFact, animaFact, animaSliceRefs = [] } = {}) {
         if (!['fromNow', 'backfill', 'quick', 'full'].includes(mode)) throw new Error('archive-invalid-init');
         if (roleIds !== undefined && (!Array.isArray(roleIds)
             || roleIds.some(id => typeof id !== 'string' || !id.trim()))) throw new Error('archive-invalid-initial-roles');
         const ticket = tickets.get(view);
         if (!ticket || ticket.aligned.archive.records.length || ticket.aligned.archive.init) throw new Error('archive-init-complete');
+        if (!Array.isArray(animaSliceRefs) || animaSliceRefs.some(ref => typeof ref !== 'string' || !/^anima_[a-f0-9]{64}$/u.test(ref))) {
+            throw new TypeError('关系背景切片格式无效。');
+        }
+        const refs = [...new Set(animaSliceRefs)];
+        if (refs.length && (mode !== 'quick' || !useAnima || roleIds?.length !== 1 || !ticket.currentUserId)) {
+            throw new Error('请启用 Anima 并为关系背景指定一位角色。');
+        }
         const memory = mode === 'quick' && useAnima && animaFact?.characterId === roleIds?.[0]
             && animaFact?.targetId === ticket.currentUserId && typeof animaFact?.text === 'string' ? animaFact : undefined;
-        const note = memory ? memory.text : typeof backgroundFact === 'string' ? backgroundFact.trim() : '';
+        const note = refs.length ? '' : memory ? memory.text : typeof backgroundFact === 'string' ? backgroundFact.trim() : '';
         if (note && (roleIds?.length !== 1 || !ticket.currentUserId || !view.turnId)) throw new Error('请为背景事实指定一个角色和当前玩家。');
         const init = { mode, at: now(), ...(useAnima === true && mode !== 'fromNow' && { useAnima: true }),
+            ...(refs.length && { animaBackground: { characterId: roleIds[0], targetId: ticket.currentUserId, refs } }),
             ...(note && { confirmedBackground: { characterId: roleIds[0], targetId: ticket.currentUserId, originRef: view.turnId, text: note,
                 ...(memory && { animaFact: jsonData(memory) }) } }),
             ...(roleIds !== undefined && { roleIds: [...new Set(roleIds)] }) };

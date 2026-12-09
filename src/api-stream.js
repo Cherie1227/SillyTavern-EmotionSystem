@@ -1,6 +1,18 @@
 /** Return an ordinary completion payload only when this request's SSE stream is complete. */
 export class StreamFormatError extends Error {}
 
+export function completionText(content) {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return undefined;
+    const text = [];
+    for (const part of content) {
+        if (part?.type !== 'text') continue;
+        if (typeof part.text !== 'string') return undefined;
+        text.push(part.text);
+    }
+    return text.join('');
+}
+
 // A relay may leave the connection open after a valid final choice. Allow a
 // short window for the optional usage and DONE frames before closing the body.
 const FINISHED_STREAM_TAIL_MS = 1000;
@@ -52,8 +64,9 @@ class CompletionEvents {
         }
         const choice = packet.choices.find((item, index) => (item?.index ?? index) === 0);
         if (!choice) return;
-        const content = choice.delta?.content ?? choice.text;
-        if (content != null && typeof content !== 'string') throw new StreamFormatError('流式正文格式无效');
+        const raw = choice.delta?.content ?? choice.text;
+        const content = completionText(raw);
+        if (raw != null && content === undefined) throw new StreamFormatError('流式正文格式无效');
         if (content) {
             if (this.finishReason) throw new StreamFormatError('结束标记后仍有流式正文');
             this.content.push(content);

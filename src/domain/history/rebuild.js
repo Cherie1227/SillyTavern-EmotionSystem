@@ -49,7 +49,7 @@ export async function findExpansionOrigin(aligned, roleIds, reduce) {
 }
 
 /** Build the entire replacement chain in memory; the caller persists it in one write. */
-export async function rebuildActiveInputs(aligned, recordId, replacement, { reduce, project, hotLimit, assertCurrent }) {
+export async function rebuildActiveInputs(aligned, recordId, replacement, { reduce, project, hotLimit, assertCurrent, judgedAt }) {
     const start = aligned.active.findIndex(row => row.id === recordId);
     if (start < 0) throw new Error('archive-invalid-origin');
     const positions = positionsFor(aligned);
@@ -82,7 +82,7 @@ export async function rebuildActiveInputs(aligned, recordId, replacement, { redu
         presentation = output.presentation;
         const at = { ...aligned, archive, active: prefix, index: { ...aligned.index, entries: aligned.index.entries.slice(0, position + 1) } };
         archive = await appendArchive(at, { input, state, summary: output.summary, presentation, hotLimit,
-            currentUserId: row.currentUserId, rulesVersion: row.rulesVersion });
+            currentUserId: row.currentUserId, rulesVersion: row.rulesVersion, judgedAt: index ? row.judgedAt : judgedAt });
         prefix.push(archive.records.at(-1));
         headInput = input;
     }

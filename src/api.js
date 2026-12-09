@@ -13,7 +13,7 @@
 
 import { st } from './st.js';
 import { normalizeBase, sortModelIds } from './model-list.js';
-import { readCompletionBody, StreamFormatError } from './api-stream.js';
+import { completionText, readCompletionBody, StreamFormatError } from './api-stream.js';
 
 const GENERATE_PATH = '/api/backends/chat-completions/generate';
 const STATUS_PATH = '/api/backends/chat-completions/status';
@@ -65,7 +65,7 @@ function classifyHttp(status) {
 }
 
 /** The deadline and user signal cover the response body as well as headers. */
-async function fetchBody(url, init, { signal, timeoutMs, key, stream }) {
+async function fetchBody(url, init, { signal, timeoutMs, key, stream, inspect }) {
     if (signal?.aborted) throw new ApiError('abort', '请求已取消');
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new ApiError('config', '超时时间必须是非负整数');
     const controller = new AbortController();
@@ -76,6 +76,7 @@ async function fetchBody(url, init, { signal, timeoutMs, key, stream }) {
     signal?.addEventListener('abort', cancel, { once: true });
     let response;
     try {
+        recordRequest(inspect);
         response = await fetch(url, { ...init, signal: controller.signal });
         const isEventStream = response.headers?.get?.('content-type')?.toLowerCase().includes('text/event-stream');
         const body = response.ok && stream !== undefined && (stream || isEventStream)
@@ -94,6 +95,10 @@ async function fetchBody(url, init, { signal, timeoutMs, key, stream }) {
         if (timer !== null) clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
     }
+}
+
+function recordRequest(inspect) {
+    try { inspect?.(); } catch { /* The input inspector must not interrupt a request. */ }
 }
 
 function safeMessage(message, key) {
@@ -121,20 +126,33 @@ function readPayload({ response, text, payload, latencyMs }, key) {
 }
 
 /** Route OpenAI-compatible calls through the configured SillyTavern CUSTOM connection. */
-export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIMEOUT_MS, maxTokens } = {}) {
+export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIMEOUT_MS, maxTokens,
+    onRequest, stage = 'detail', trigger, floor } = {}) {
     const base = requireBase(cfg.apiUrl);
     const key = requireKey(cfg.apiKey);
     const model = String(cfg.model ?? '').trim();
     if (!model) throw new ApiError('config', '未填写模型名');
-    const body = {
-        ...customConnection(base, key), model, messages,
-        temperature: Number(cfg.temperature ?? 0.3),
-        max_tokens: Number(maxTokens ?? cfg.maxTokens ?? 1024),
+    const limit = Number(maxTokens ?? cfg.maxTokens ?? 1024);
+    const openAI = new URL(base).origin === 'https://api.openai.com';
+    const reasoning = openAI && /^(?:gpt-[56](?=[.-]|$)|o\d+(?=[.-]|$))/iu.test(model);
+    const openAIParams = openAI ? {
+        max_completion_tokens: limit,
+        ...(/^gpt-6\.2(?=-|$)/iu.test(model) && { reasoning_effort:'low' }),
+    } : null;
+    const input = {
+        model, messages,
+        ...(!reasoning && { temperature: Number(cfg.temperature ?? 0.3) }),
+        ...(openAIParams ?? { max_tokens: limit }),
         stream: cfg.stream === true,
     };
+    const body = { ...customConnection(base, key), ...input,
+        // The CUSTOM relay merges this map even on hosts that do not forward
+        // newer provider parameters from the top-level request.
+        ...(openAIParams && { custom_include_body: JSON.stringify(openAIParams) }) };
     const result = await fetchBody(GENERATE_PATH, {
         method: 'POST', headers: st.getRequestHeaders(), body: JSON.stringify(body),
-    }, { signal, timeoutMs, key, stream: body.stream });
+    }, { signal, timeoutMs, key, stream: body.stream,
+        inspect: onRequest && (() => onRequest({ stage, trigger, floor, mode:'direct', input, secret:key })) });
     const payload = readPayload(result, key);
     const { response: { status }, latencyMs } = result;
     // SillyTavern can relay provider failures as an error object with HTTP 200.
@@ -144,11 +162,10 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIME
         throw new ApiError(kind, message || '酒馆转发返回错误', { status, latencyMs });
     }
     const choice = payload?.choices?.[0];
-    const rawContent = choice?.message?.content ?? choice?.text;
-    const content = typeof rawContent === 'string' ? rawContent : '';
+    const content = completionText(choice?.message?.content ?? choice?.text);
     const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason.trim().toLowerCase() : undefined;
     if (finishReason === 'content_filter') throw new ApiError('server', '供应商过滤了本次输出', { status, latencyMs, finishReason });
-    if (!content.trim()) throw new ApiError('parse', '返回 200 但正文为空', { status, latencyMs, finishReason });
+    if (!content?.trim()) throw new ApiError('parse', '返回 200 但正文为空或格式无效', { status, latencyMs, finishReason });
     return { content, finishReason, usage: payload?.usage ?? null, latencyMs, status };
 }
 
@@ -156,15 +173,17 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIME
  * 兜底路径：沿用酒馆当前连接（零配置）。
  * 动态 import，这样 quiet 用不到时不引入一大坨。
  */
-export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2' } = {}) {
+export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2', onRequest, stage = 'detail', trigger, floor } = {}) {
     const generateQuietPrompt = st.generateQuietPrompt;
     if (typeof generateQuietPrompt !== 'function') {
         throw new ApiError('config', '酒馆接口 generateQuietPrompt 不可用');
     }
     const startedAt = performance.now();
     let content;
+    const input = { quietPrompt: prompt, quietName, responseLength: Number(cfg.maxTokens ?? 1024) };
     try {
-        content = await generateQuietPrompt({ quietPrompt: prompt, quietName, responseLength: Number(cfg.maxTokens ?? 1024) });
+        recordRequest(onRequest && (() => onRequest({ stage, trigger, floor, mode:'quiet', input, secret:cfg.apiKey })));
+        content = await generateQuietPrompt(input);
     } catch (error) {
         throw new ApiError('server', `酒馆当前连接调用失败：${error?.message ?? error}`);
     }
@@ -174,8 +193,8 @@ export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2' } = {}) 
 
 /* ————————————————— 模型列表 ————————————————— */
 
-async function fetchJson(url, init, timeoutMs, key) {
-    return readPayload(await fetchBody(url, { ...init, cache: 'no-cache' }, { timeoutMs, key }), key);
+async function fetchJson(url, init, timeoutMs, key, inspect) {
+    return readPayload(await fetchBody(url, { ...init, cache: 'no-cache' }, { timeoutMs, key, inspect }), key);
 }
 
 /**
@@ -196,21 +215,21 @@ function extractModelIds(payload) {
 }
 
 /** 主路径：走酒馆后端转发，手机上没有 CORS 问题 */
-async function fetchModelsViaSt(base, key, timeoutMs) {
+async function fetchModelsViaSt(base, key, timeoutMs, inspect) {
     const payload = await fetchJson(STATUS_PATH, {
         method: 'POST',
         headers: st.getRequestHeaders(),
         body: JSON.stringify(customConnection(base, key)),
-    }, timeoutMs, key);
+    }, timeoutMs, key, inspect);
     return extractModelIds(payload);
 }
 
 /** 兜底路径：浏览器直连 {base}/models。有些自建代理不认酒馆的 source 参数 */
-async function fetchModelsDirect(base, key, timeoutMs) {
+async function fetchModelsDirect(base, key, timeoutMs, inspect) {
     const payload = await fetchJson(`${base}/models`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${key}` },
-    }, timeoutMs, key);
+    }, timeoutMs, key, inspect);
     return extractModelIds(payload);
 }
 
@@ -219,16 +238,19 @@ async function fetchModelsDirect(base, key, timeoutMs) {
  * 主路径失败就换兜底，两条都失败才报错——报错里带两条路径各自的原因。
  * @returns {Promise<{ids: string[], source: 'st'|'direct', latencyMs: number, base: string}>}
  */
-export async function fetchModels(cfg, { timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+export async function fetchModels(cfg, { timeoutMs = PROBE_TIMEOUT_MS, onRequest } = {}) {
     if (cfg?.apiMode === 'quiet') {
         throw new ApiError('config', '沿用酒馆当前连接时不知道该拉哪个端点的模型，先把「判定用 API」切到自己填');
     }
     const base = requireBase(cfg?.apiUrl);
     const key = requireKey(cfg?.apiKey);
 
+    const inspect = (mode, method, path) => onRequest && (() => onRequest({
+        stage:'model-list', mode, input:{ method, path }, secret:key,
+    }));
     const attempts = [
-        ['st', () => fetchModelsViaSt(base, key, timeoutMs)],
-        ['direct', () => fetchModelsDirect(base, key, timeoutMs)],
+        ['st', () => fetchModelsViaSt(base, key, timeoutMs, inspect('relay', 'POST', STATUS_PATH))],
+        ['direct', () => fetchModelsDirect(base, key, timeoutMs, inspect('direct', 'GET', '/models'))],
     ];
     const startedAt = performance.now();
     const failures = [];

@@ -1,21 +1,20 @@
 import { projectTurnCalculation } from '../domain/judgement-preview.js';
-import { sha256 } from '../domain/history/digest.js';
 import { createRoleSwitch, suggestRoleImport } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
 import { p } from '../domain/params/index.js';
-import { readRelationshipStatus } from '../judge/relationship-status.js';
 import { activeSwipeText } from '../platform/anchor.js';
 import { previewFullHistory } from '../platform/bootstrap-history.js';
-import { bootstrapAuthorStatuses } from '../platform/bootstrap-author.js';
-import { prepareAuthorReview } from '../platform/author-review.js';
+import { prepareTurnAuthorStatuses } from '../platform/bootstrap-author.js';
 import { historyReviewBatches } from '../platform/history-review.js';
 import { buildJudgeTurn } from '../platform/judge-turn.js';
 import { ROOT_KEY } from '../platform/context.js';
 import { bindJudgementResult } from './judgement-result.js';
+import { claimReplyFinalization } from '../platform/reply-finalization.js';
 
 const SKIP_REASON = {
     missingAnimaSlices: '未取得当前接入点之前可用的 Anima 切片。请检查聊天记忆库后重试，或选择其他建档方式。',
+    incompleteAnimaReview: 'Anima 切片回看未完成。可重试建档。',
     noReadableRoleReply: '末楼没有可判定的角色回复。',
     shortBody: '清洗后的角色正文少于 20 个字符。',
     noEligibleRoles: '请至少勾选一个可判定角色。',
@@ -29,6 +28,26 @@ const ARCHIVE_NOTICE = {
     'archive-predecessor-invalid': '较早楼层已变更，当前使用最后一个可确认的历史状态。',
     'archive-rules-unsupported': '部分历史记录来自不兼容的规则版本。',
 };
+
+const JUDGEMENT_FAILURE = {
+    parse: '模型响应无法读取为判定内容。',
+    'invalid-detail': '返回的判定未通过格式或原文校验。',
+    'detail-incomplete': '模型返回的判定内容不完整。',
+    'client-timeout': '等待模型返回超时。',
+    'network-error': '连接判定接口时发生网络错误。',
+    network: '连接判定接口时发生网络错误。',
+    auth: '判定接口拒绝了认证。',
+    rate: '判定接口限流或额度不足。',
+    server: '判定接口返回错误。',
+    'archive-host-save-busy': '酒馆仍在保存聊天，请等它完成后重试。',
+    'archive-host-write-unconfirmed': '酒馆没有确认判定已保存。',
+};
+
+function interruptedJudgement(request) {
+    return request.cancelled
+        ? { status: 'cancelled', message: '已取消本次判定。' }
+        : { status: 'stale', message: '判定期间聊天或正文发生变化，本次结果未用于当前状态。' };
+}
 
 export function participantRows(people) {
     return people.filter(person => ['char', 'npc'].includes(person.kind)).map(person => ({
@@ -271,24 +290,8 @@ export function bindJudgementPanel(root, {
             : [];
         if (signal.aborted || !isCurrent()) return [];
         const cfg = getConfig();
-        const filterBasis = sha256(JSON.stringify([cfg.preprocessRules, cfg.excludeVariableUpdates]));
-        const review = prepareAuthorReview(includeAuthorMarkup ? sources : [], turn.frame, historyOptions.reviewCaches ?? historyOptions.previousStatuses);
-        function finish(responses, completedIds) {
-          const resolved = review.resolve(responses, completedIds);
-          const registered = includeAuthorMarkup ? resolved.sources : sources;
-          const authorReadings = bootstrapAuthorStatuses(context, turn, { ...historyOptions, sources:registered, enabled:includeAuthorMarkup,
-              progressByActor:resolved.progress, preprocessRules:cfg.preprocessRules, excludeVariableUpdates:cfg.excludeVariableUpdates });
-          return turn.frame.roles.filter(role => role.modules.includes('relationship')).map(({ characterId }) => {
-            const source = registered.find(row => row.characterId === characterId);
-            const prior = (historyOptions.previousStatuses ?? []).find(row => row.characterId === characterId
-                && row.filterBasis === filterBasis)?.assessment;
-            return { characterId, filterBasis, ...authorReadings.get(characterId),
-                ...(resolved.reviews.has(characterId) && { authorReview:resolved.reviews.get(characterId) }),
-                authorDefinesStage: Boolean(source?.stages?.length || source?.stageConflict), authorEnabled: includeAuthorMarkup,
-                authorUnavailable: source?.unavailable, assessment: readRelationshipStatus(turn.frame, characterId, prior) };
-          });
-        }
-        return historyOptions.collectReview ? { requests:review.requests, finish } : finish();
+        return prepareTurnAuthorStatuses(context, turn, sources, includeAuthorMarkup,
+            { ...historyOptions, preprocessRules: cfg.preprocessRules, excludeVariableUpdates: cfg.excludeVariableUpdates });
     }
     const runtime = makeRuntime({ authorStatuses,
         onBootstrapProgress({ phase, done, total, floors }) {
@@ -319,6 +322,7 @@ export function bindJudgementPanel(root, {
         onResult(result, turn, { state, relationshipStatuses, vitals }, trigger) {
             const notices = [];
             if (result.degraded) notices.push(`判定未成功，本轮仅推进已有状态（${result.reason}）。`);
+            if (result.bootstrapIssue) notices.push(SKIP_REASON[result.bootstrapIssue]);
             if (turn.diagnostics.truncatedByQuota.length) notices.push(`因角色数量上限，跳过 ${turn.diagnostics.truncatedByQuota.length} 人。`);
             if (turn.diagnostics.relationshipSkips.length) notices.push('未能确认当前玩家身份，已跳过关系判定。');
             if (initCancel) initCancel.hidden = true;
@@ -341,34 +345,41 @@ export function bindJudgementPanel(root, {
         status.textContent = rebuild ? '正在重建起点并回放已保存的楼层…' : '正在判定最新一楼…';
         try {
             const ids = characterId ? [characterId] : Array.isArray(roleIds) ? [...roleIds] : formIds();
+            const waiting = claimReplyFinalization(getContext().chat?.at(-1));
+            if (waiting && (!(await waiting) || manualRequest !== request || request.cancelled)) {
+                return interruptedJudgement(request);
+            }
             const options = bootstrapOptions(ids);
             if (needsInit) {
                 await runtime.initialize(options.mode, ids, options);
-                if (manualRequest !== request || request.cancelled) return;
+                if (manualRequest !== request || request.cancelled) return interruptedJudgement(request);
             }
             const result = await runtime.run({ trigger: 'manual', selectedIds: new Set(ids), moduleSwitches: modules ?? analysisFlags,
-                includeAuthorMarkup: includeAuthor ?? (characterId ? true : readAuthor?.checked === true),
+                includeAuthorMarkup: includeAuthor ?? (characterId ? true : readAuthor?.checked ?? true),
                 ...(override && { bootstrapOverride: rebuild ? { mode: options.mode, useAnima: options.useAnima, rebuild } : options }) });
-            if (manualRequest !== request) return;
+            if (manualRequest !== request) return interruptedJudgement(request);
             if (result.status === 'rebuilt') {
                 const replayed = result.replayedFloors;
                 const count = Array.isArray(replayed) ? replayed.length : replayed;
                 status.textContent = Number.isSafeInteger(count) ? `已重建起点，回放 ${count} 楼。` : '已重建起点并完成回放。';
-            } else if (result.status === 'accepted') status.textContent = '已保存到本聊天。';
+            } else if (result.status === 'accepted' || result.status === 'no-change') {
+                status.textContent = result.bootstrapIssue
+                    ? '已保存已建档模块的结果。' + SKIP_REASON[result.bootstrapIssue] : '已保存到本聊天。';
+            }
             else if (result.status === 'skipped') status.textContent = SKIP_REASON[result.reason] ?? '当前楼层无法判定。';
             else if (result.status === 'disabled') status.textContent = '请先启用情绪系统。';
             else if (result.status === 'stale' || result.status === 'cancelled') {
-                status.textContent = '本次判定已取消。';
+                status.textContent = interruptedJudgement(request).message;
                 resultPage.showAttempt(status.textContent);
             }
             else if (result.reason === 'config') status.textContent = '正式判定需要配置独立 API。';
-            else status.textContent = '请查看判定结果。';
+            else status.textContent = `判定未写入 · ${JUDGEMENT_FAILURE[result.reason] ?? '本次没有通过校验的判定。'}`;
             return { ...result, message: status.textContent };
         } catch (error) {
             if (manualRequest === request) {
-                status.textContent = SKIP_REASON[error.message] ?? `判定未保存 · ${error.message}`;
+                status.textContent = SKIP_REASON[error.message] ?? `判定未保存 · ${JUDGEMENT_FAILURE[error.message] ?? error.message}`;
                 resultPage.showAttempt(status.textContent);
-            }
+            } else return interruptedJudgement(request);
             return { status: 'failed', message: status.textContent };
         } finally {
             if (manualRequest === request) {

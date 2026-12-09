@@ -9,6 +9,23 @@ const swipe = msg => Number.isInteger(msg.swipe_id) ? msg.swipe_id : Math.max(0,
 const normalized = value => value.replace(/\s+/gu, ' ').trim();
 const templateValue = /^\{\{(?:chatHistory|rag|recent_history)\}\}$/iu;
 
+function storedRecall(message, slot) {
+    const active = message.extra?.[VARIANT_STORE];
+    return message.swipe_info?.[slot]?.extra?.[VARIANT_STORE]
+        ?? (active?.slot === slot ? active : message.extra?.[STORE]?.[slot]);
+}
+
+function saveRecall(message, item) {
+    message.extra ??= {};
+    if (message.extra[STORE]) delete message.extra[STORE][item.slot];
+    message.extra[VARIANT_STORE] = item;
+    const variant = message.swipe_info?.[item.slot];
+    if (variant) {
+        variant.extra ??= {};
+        variant.extra[VARIANT_STORE] = item;
+    }
+}
+
 function splitTemplate(content, template) {
     const fields = [...template.matchAll(/\{\{(chatHistory|rag|recent_history)\}\}/giu)];
     if (!fields.length) return null;
@@ -141,14 +158,7 @@ export function createRecallCapture(getContext,getPlayer) {
             // On a non-streaming continuation the host updates mes before syncing swipes.
             const item = {scope:request.scope, player:request.player, slot,
                 digest:sha256(String(message.mes ?? activeSwipeText(message))), content:request.delivered};
-            message.extra ??= {};
-            if (message.extra[STORE]) delete message.extra[STORE][slot];
-            message.extra[VARIANT_STORE] = item;
-            // SillyTavern restores extra from swipe_info and shifts its entries on deletion.
-            if (variant) {
-                variant.extra ??= {};
-                variant.extra[VARIANT_STORE] = item;
-            }
+            saveRecall(message, item);
         },
     };
 }
@@ -157,8 +167,18 @@ export function replyRecall(ctx, index, player) {
     const msg = ctx.chat?.[index];
     if (!msg) return null;
     const slot = swipe(msg);
-    const active = msg.extra?.[VARIANT_STORE];
-    const item = msg.swipe_info?.[slot]?.extra?.[VARIANT_STORE] ?? (active?.slot === slot ? active : msg.extra?.[STORE]?.[slot]);
+    const item = storedRecall(msg, slot);
     return item && item.scope === scope(ctx) && item.player === player && item.digest === sha256(activeSwipeText(msg))
         ? item.content : null;
 }
+
+/** Only call on a native same-variant edit or a verified rewrite of this reply. */
+export function rebindReplyRecall(ctx, message, index, slot, player) {
+    if (!player || ctx.chat[index] !== message || swipe(message) !== slot || message.is_user || message.is_system || message.is_hidden) return;
+    const item = storedRecall(message, slot);
+    if (!item || item.scope !== scope(ctx) || item.player !== player) return;
+    const digest = sha256(activeSwipeText(message));
+    if (digest !== item.digest) saveRecall(message, { ...item, slot, digest });
+}
+
+export { swipe as recallReplySlot };

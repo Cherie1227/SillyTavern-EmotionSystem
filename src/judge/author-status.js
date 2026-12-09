@@ -1,6 +1,7 @@
-import { parseAuthorNumber } from '../domain/author-number.js';
+import { readPrintedAuthorNumber } from '../domain/author-number.js';
 import { authorStatusPanels, authorValueSlot } from '../input/author-template.js';
-import { exactEvidence, nonempty } from './response-evidence.js';
+import { filterJudgeText } from '../input/filter.js';
+import { exactEvidence, nonempty, uniqueSourceQuote } from './response-evidence.js';
 
 const progressPattern = /(?:^|[｜|；;，,])\s*([\p{Script=Han}]{1,36}进度)\s*[:：]\s*((?:第\s*)?(\d+)\s*([天日轮次])\s*[/／]\s*(\d+)\s*\4)(?=$|[｜|；;，,])/gu;
 const chineseOrdinals = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
@@ -27,10 +28,10 @@ function stageReading(value, stages) {
     return { name: match[2], number: stageNumber, literal: match[0] };
 }
 
-function evidenceFor(message, quote, sourceId) {
+function evidenceFor(message, quote, sourceId, passageStart) {
     const start = message.text.indexOf(quote);
-    if (start < 0 || message.text.indexOf(quote, start + 1) >= 0) return null;
-    const evidence = exactEvidence({ messageRef: message.messageRef, quote }, {
+    if (passageStart === undefined && (start < 0 || message.text.indexOf(quote, start + 1) >= 0)) return null;
+    const evidence = exactEvidence({ messageRef: message.messageRef, quote, passageStart }, {
         current: new Map([[message.messageRef, message]]),
         characterId: message.speakerId,
         report: () => null,
@@ -117,11 +118,12 @@ function resolvedRows(rendered, template, stages, sourceId, fields, message, pro
             continue;
         }
         if (definition.kind !== 'number') continue;
-        const amount = parseAuthorNumber(cell.value);
+        const amount = readPrintedAuthorNumber(cell.value);
         if (!amount) continue;
         if (amount.denominator !== undefined && slot.denominator !== undefined && amount.denominator !== slot.denominator) continue;
-        const evidence = cellEvidence(message, cell, cell.value, sourceId, rendered);
-        if (evidence) rows.push({ key: cell.key, rawText: cell.value,
+        const evidence = cellEvidence(message, cell, amount.rawText + (amount.changeQuote ?? ''), sourceId, rendered);
+        if (evidence) rows.push({ key: cell.key, rawText: amount.rawText,
+            ...(amount.changeQuote && { reportedDelta: amount.reportedDelta }),
             ...(slot.percent && amount.denominator === undefined && { unit:'%' }), ...evidence });
     }
     return rows;
@@ -148,8 +150,58 @@ function liveStatusMarkup(markup) {
     return pieces.join('');
 }
 
+function currentOwner(quote, keyStart, ownerQuote, frame, role, message) {
+    const name = role.name ?? role.characterName ?? message.speaker;
+    const owner = nonempty(ownerQuote) && nonempty(name) && quote.includes(ownerQuote) && ownerQuote.includes(name);
+    if (nonempty(ownerQuote) && !owner) return false;
+    const prefix = quote.slice(0,keyStart).split(/[\n。；;\[【]/u).at(-1).trimEnd();
+    const others = [frame.currentUserName, ...[...(frame.roles ?? []), ...(frame.knownTargets ?? [])]
+        .filter(person => person.characterId !== role.characterId).map(person => person.name ?? person.characterName)].filter(nonempty);
+    if (others.some(other => new RegExp(escapeRegex(other) + '(?:的)?$', 'u').test(prefix)
+        && !new RegExp('(?:对|面向|towards?)\\s*' + escapeRegex(other) + '(?:的)?$', 'iu').test(prefix))) return false;
+    return owner || frame.roles.length === 1;
+}
+
+/** Use semantic nominations for unfamiliar formats, with the same active
+ * reply and rule authority as the template path. Only the printed value enters. */
+function additionalReadings(frame, message, role, registration, activeText, nominations) {
+    if (!Array.isArray(nominations) || !nominations.length) return [];
+    const visible = filterJudgeText(activeText).text;
+    const { stages = [], stageSources = [], metrics = [], templates = [] } = registration;
+    return nominations.flatMap(item => {
+        if (!item || ![item.key, item.rawText, item.quote, item.reason].every(nonempty)) return [];
+        const sourceId = item.kind === 'stage' && stages.length ? stageSources[0]
+            ?? templates.find(template => template.fields?.some(field => field.kind === 'stage'))?.sourceId
+            : item.kind === 'number' ? metrics.find(metric => metric.key === item.key)?.sourceId
+            ?? templates.find(template => template.fields?.some(field => field.kind === 'number' && field.key === item.key))?.sourceId : undefined;
+        if (!sourceId) return [];
+        const quote = uniqueSourceQuote(visible, item.quote);
+        const at = quote?.indexOf(item.key) ?? -1;
+        if (at < 0 || quote.lastIndexOf(item.key) !== at || !currentOwner(quote, at, item.ownerQuote, frame, role, message)) return [];
+        const proofStart = message.text.indexOf(quote);
+        if (proofStart < 0 || message.text.lastIndexOf(quote) !== proofStart) return [];
+        const tail = quote.slice(at + item.key.length).replace(/^[ \t]*[:：=]?[ \t]*/u, '');
+        const valueAt = quote.length - tail.length;
+        const readEvidence = printed => evidenceFor(message, quote.slice(at, valueAt + printed.length), sourceId, proofStart + at);
+        const complete = visible.slice(visible.indexOf(quote) + at + item.key.length).split('\n')[0]
+            .replace(/^[ \t]*[:：=]?[ \t]*/u, '');
+        if (item.kind === 'stage') {
+            const stage = stageReading(complete.split(/[】\]]/u)[0], stages);
+            if (!stage || stage.name !== item.rawText || !tail.startsWith(stage.literal)) return [];
+            const evidence = readEvidence(stage.literal);
+            return evidence ? [{ key: item.key, stageName: stage.name, stageNumber: stage.number, ...evidence }] : [];
+        }
+        const amount = readPrintedAuthorNumber(complete);
+        const token = (amount?.rawText ?? '') + (amount?.changeQuote ?? '');
+        if (!amount || amount.rawText !== item.rawText || !tail.startsWith(token)) return [];
+        const evidence = readEvidence(token);
+        return evidence ? [{ key: item.key, rawText: amount.rawText,
+            ...(amount.changeQuote && { reportedDelta: amount.reportedDelta }), ...evidence }] : [];
+    });
+}
+
 /** Read author-owned cells only from retained markup of the active role reply. */
-export function readAuthorStatus(frame, { sources = [], activeText, seenFields, requirePlayerTitle = false, progress } = {}) {
+export function readAuthorStatus(frame, { sources = [], activeText, seenFields, requirePlayerTitle = false, progress, readouts } = {}) {
     const message = frame.current?.at(-1);
     const characterId = message?.speakerId;
     if (!nonempty(activeText) || !nonempty(characterId) || message.isUser !== false
@@ -158,8 +210,10 @@ export function readAuthorStatus(frame, { sources = [], activeText, seenFields, 
     const role = frame.roles?.find(row => row.characterId === characterId);
     const records = sources.filter(source => source?.characterId === characterId);
     if (!role || records.length !== 1) return [];
-    const [{ templates = [], stages = [] }] = records;
-    const renderedPanels = authorStatusPanels(liveStatusMarkup(activeText),true);
+    const [registration] = records;
+    const { templates = [], stages = [] } = registration;
+    const visible = liveStatusMarkup(activeText);
+    const renderedPanels = authorStatusPanels(visible,true);
     const byKey = new Map();
     for (const { sourceId, text, fields = [], panelFields } of templates) {
         if (!nonempty(sourceId) || !nonempty(text)) continue;
@@ -178,6 +232,13 @@ export function readAuthorStatus(frame, { sources = [], activeText, seenFields, 
                 byKey.get(row.key).set(row.evidenceId, row);
             }
         }
+    }
+    const alreadyReadStage = [...byKey.values()].some(values => [...values.values()].some(row => row.stageName));
+    for (const row of requirePlayerTitle ? [] : additionalReadings(frame, message, role, registration, visible, readouts)) {
+        if (byKey.has(row.key) || (row.stageName && alreadyReadStage)) continue;
+        const candidates = readouts.filter(item => item?.key === row.key);
+        seenFields?.add(row.key);
+        if (candidates.length === 1) byKey.set(row.key, new Map([[row.evidenceId, row]]));
     }
     const readings = [...byKey.values()].filter(values => values.size === 1).map(values => [...values.values()][0]);
     if (!readings.length) return [];

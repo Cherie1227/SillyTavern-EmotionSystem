@@ -9,6 +9,8 @@ export function hasRelationshipContext(sentence, name) {
 // Keep the entire object phrase, including exclusions. A missing mention of an
 // activity in an event is never proof that the event took place outside it.
 export function statedPersonalityDomain(clause) {
+    const limited = /^(?:\s*[-•]\s*)?((?:只有|唯有|只在|仅在)[^，,。！？；;：:\n]+)[，,][^。！？；;\n]*才[^。！？；;\n]+/u.exec(clause);
+    if (limited && !/[？?]/u.test(clause)) return { name: limited[1], restricted: true, exclusive: true };
     // A fronted exception defines the scope of the following assertion.
     const except = /^(?:\s*[-•]\s*)?(除(?:了)?[^，,。！？；;：:\n]+?(?:以外|之外|外))[，,]\s*(.+)/u.exec(clause);
     if (except && !/[？?]/u.test(clause)) return { name: except[1], restricted: true };

@@ -8,6 +8,22 @@ export function primaryRelationshipLedger(readings, savedEntries, definitions, s
     return primary?.key ?? withStages[0]?.key ?? readings[0]?.key ?? savedEntries[0]?.key ?? definitions[0]?.key;
 }
 
+export function authorRelationshipField(relationship, field, entry, value) {
+    if (!relationship?.authorScale || !relationship.mappedFields?.includes(field) || !Number.isFinite(value)) return null;
+    const range = Array.isArray(entry?.range) && entry.range.length === 2 && entry.range.every(Number.isFinite)
+        && entry.range[0] < entry.range[1] ? entry.range : null;
+    const denominator = entry?.denominator;
+    const suffix = Number.isFinite(denominator) ? ' / ' + denominator : entry?.unit === '%' ? '%' : '';
+    const label = String(value) + suffix;
+    return {
+        label,
+        level: entry?.stageAmbiguous ? null : entry?.stageName ?? null,
+        range,
+        rangeLabel: range ? range[0] + ' 至 ' + range[1] : '',
+        position: range ? Math.max(0, Math.min(1, (value - range[0]) / (range[1] - range[0]))) : null,
+    };
+}
+
 export function relationshipReadouts(author, savedEntries, definitions, characterId, currentUserId) {
     if (!currentUserId) return [];
     const samePair = (!author?.characterId || author.characterId === characterId)

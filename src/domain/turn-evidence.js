@@ -1,5 +1,5 @@
-// A single current passage has one primary owner for this actor. Derived feedback and
-// approved causal links keep their own operation keys but refer to the original fact.
+// Keep one provenance record for a fact. Explicitly cited observations may
+// reach more than one module, while each calculation still deduplicates its effect.
 export function attributeTurnEvidence(sections) {
     const atoms = new Map();
     function register(actor, module, row) {
@@ -38,7 +38,7 @@ export function attributeTurnEvidence(sections) {
     }
     const owns = (actor, module, row) => {
         const fact = atoms.get(JSON.stringify([actor, row?.evidenceId]));
-        return !fact || fact.primary === module;
+        return !fact || fact.primary === module || row?.sharedFact === true;
     };
     const filtered = { ...sections };
     if (sections.personality) filtered.personality = { ...sections.personality, characters: list('personality').map(row => ({

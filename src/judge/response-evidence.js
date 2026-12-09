@@ -1,5 +1,6 @@
 import { passageEvidenceId } from '../domain/history/digest.js';
 import { AUTHOR_NUMBER_TOKEN, parseAuthorNumber } from '../domain/author-number.js';
+import { overlapsAuthorReadout } from '../domain/author-evidence.js';
 
 export const nonempty = value => typeof value === 'string' && Boolean(value.trim());
 export const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -34,6 +35,33 @@ export function withinEvidenceExcerpt(message, quote) {
     });
 }
 
+/** Restore whitespace lost in copied quotations from one already authorized source. */
+export function uniqueSourceQuote(text, quote) {
+    if (typeof text !== 'string' || !nonempty(quote)) return null;
+    const exact = text.indexOf(quote);
+    if (exact >= 0) return exact === text.lastIndexOf(quote) ? quote : null;
+    const bare = quote.replace(/\s+/gu, '');
+    if (!bare || (!/\s/u.test(text) && bare === quote)) return null;
+    const offsets = [];
+    let compact = '';
+    for (const hit of text.matchAll(/\S/g)) {
+        offsets.push(hit.index);
+        compact += hit[0];
+    }
+    const at = compact.indexOf(bare);
+    return at >= 0 && at === compact.lastIndexOf(bare)
+        ? text.slice(offsets[at], offsets[at + bare.length - 1] + 1) : null;
+}
+
+export function restoreQuoteFormatting(record, text) {
+    if (!record || typeof record.quote !== 'string' || typeof text !== 'string'
+        || record.passageStart !== undefined || record.passageEnd !== undefined) return record;
+    const quote = uniqueSourceQuote(text, record.quote);
+    if (!quote || quote === record.quote) return record;
+    const factQuote = record.factQuote && uniqueSourceQuote(quote, record.factQuote);
+    return { ...record, quote, ...(factQuote && { factQuote }) };
+}
+
 /** Optional Anima provenance must identify the same single sentence in one
  * eligible chat excerpt for this pair, even if the summary was user-confirmed. */
 export function backgroundProvenance(frame, note) {
@@ -50,7 +78,7 @@ export function backgroundProvenance(frame, note) {
         sourceMessageIndex: fact.messageIndex, sourceMessageRef: fact.messageRef };
 }
 
-export function exactEvidence(record, context) {
+export function exactEvidence(record, context, { authorReadout = false } = {}) {
     if (record?.occurrence === 'recalled') {
         context.report('repeated-past-event');
         return null;
@@ -81,11 +109,14 @@ export function exactEvidence(record, context) {
             return null;
         }
         const factStart = fragment ? start + quote.indexOf(fragment) : start;
+        const factEnd = fragment ? factStart + fragment.length : end;
+        if (!authorReadout && overlapsAuthorReadout(context.authorEvidenceSpans, messageRef, factStart, factEnd)) {
+            return context.report('author-readout-is-not-an-observation');
+        }
         return {
             messageRef, quote, passageStart: start, passageEnd: end,
-            ...(fragment && { factQuote: fragment }),
-            evidenceId: passageEvidenceId(message, context.characterId ?? record.characterId, factStart,
-                fragment ? factStart + fragment.length : end),
+            ...(fragment && { factQuote: fragment, ...(context.turnEvidenceVersion >= 1 && { sharedFact: true }) }),
+            evidenceId: passageEvidenceId(message, context.characterId ?? record.characterId, factStart, factEnd),
         };
     }
     context.report('invalid-evidence');

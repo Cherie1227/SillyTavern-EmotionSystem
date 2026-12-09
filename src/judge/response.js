@@ -25,6 +25,7 @@ import { readPersonalityScene } from '../domain/personality/scene.js';
 import { verifiedOpening } from '../domain/desire/opportunity.js';
 import { normalizeOpening } from '../domain/bootstrap-conditions.js';
 import { personalityCandidatesFor, readPersonalityReview } from './personality-candidates.js';
+import { authorEvidenceSpans, overlapsAuthorReadout } from '../domain/author-evidence.js';
 import {
     bootstrapMessages, createDesireTargetResolver, directedEmotionTarget, exactEvidence, hasExplicitEmotionTarget,
     indexCurrentMessages, isRecord, nonempty, ownerNames, relationshipCandidate, verifiedPersonalitySource, verifyLedgerValue, witnessedSeparation,
@@ -121,6 +122,35 @@ function normalizeEmotion(character, context) {
     const separation = character.separation && witnessedSeparation(character.characterId, character.separation, context);
     if (character.separation && !separation) context.report('unverified-separation');
     return { roots, ...(separation && { separation }) };
+}
+
+function resolveEmotionConflicts(characters, report) {
+    const seen = new Map(), conflicting = new Set();
+    const key = (actor, root, fact) => JSON.stringify([actor, root.rootId, fact.sourceId, fact.evidenceId]);
+    for (const row of characters) {
+        for (const root of row.roots) {
+            for (const operation of ['stimulus', 'repair']) {
+                for (const fact of root[operation]) {
+                    // A shared passage can describe both a real repair and a
+                    // new reaction. Require an explicit claim about the same fact.
+                    if (!fact.sharedFact) continue;
+                    const id = key(row.characterId, root, fact);
+                    if (seen.has(id) && seen.get(id) !== operation) conflicting.add(id);
+                    else seen.set(id, operation);
+                }
+            }
+        }
+    }
+    if (!conflicting.size) return;
+    for (const row of characters) {
+        for (const root of row.roots) {
+            for (const operation of ['stimulus', 'repair']) {
+                root[operation] = root[operation].filter(fact => !conflicting.has(key(row.characterId, root, fact)));
+            }
+        }
+        row.roots = row.roots.filter(root => root.stimulus.length || root.repair.length);
+    }
+    report('conflicting-emotion-observation');
 }
 
 function desireIdentity(record, context, kind) {
@@ -617,7 +647,7 @@ export function normalizeLedger(reading, context) {
     const matches = context.ledgerEntries.filter(entry => entry.characterId === reading.characterId
         && entry.key === reading.key && entry.enabled !== false);
     if (matches.length !== 1) return context.report('unregistered-ledger-key');
-    const evidence = exactEvidence(reading, context);
+    const evidence = exactEvidence(reading, context, { authorReadout: true });
     if (!evidence) return null;
     const value = verifyLedgerValue(reading, matches[0], evidence, context);
     if (!value) return context.report('unverified-ledger-value');
@@ -678,6 +708,7 @@ function normalizeSection(key, raw, context) {
         if (!characters.some(row => row.characterId === characterId)) context.failedCharacterSections.push({ characterId, section: key });
     }
     if (key === 'personality') reconcilePersonalityAnchors(characters, context.report);
+    if (key === 'emotion' && context.turnEvidenceVersion >= 1) resolveEmotionConflicts(characters, context.report);
     return { characters };
 }
 
@@ -722,12 +753,16 @@ export function parseJudgeResponse(content, options = {}, resolveRef) {
     if (parsed.changed && (parsed.complete || parsed.members.size > 0)) {
         diagnostics.push({ code: 'response-format-violation' });
     }
+    const authorSpans = authorEvidenceSpans(options);
     const authorizeOpening = !cardOnlyInitialization && Object.keys(options.openingActors ?? {}).length > 0;
     for (const key of parsed.members.keys()) {
         if (key === 'elapsed' && !cardOnlyInitialization) {
             if (parsed.complete && !truncated && !parsed.duplicateKeys.has(key)) {
-                const evidence = elapsedObservation(parsed.members.get(key), options.current?.at(-1));
-                if (evidence) result.elapsedEvidence = evidence;
+                const current = options.current?.at(-1);
+                const evidence = elapsedObservation(parsed.members.get(key), current);
+                const start = evidence ? current.text.indexOf(evidence.quote) : 0;
+                if (evidence && !overlapsAuthorReadout(authorSpans, current.messageRef, start, start + evidence.quote.length))
+                    result.elapsedEvidence = evidence;
                 else diagnostics.push({ code: 'unverified-elapsed' });
             }
             continue;
@@ -741,7 +776,7 @@ export function parseJudgeResponse(content, options = {}, resolveRef) {
         } else if (key === 'opening' && authorizeOpening) {
             if (parsed.duplicateKeys.has(key)) diagnostics.push({ code: 'duplicate-section', section: key });
             else if (parsed.complete && !truncated) {
-                const opening = normalizeOpening(parsed.members.get(key), { ...options, roles });
+                const opening = normalizeOpening(parsed.members.get(key), { ...options, roles, authorEvidenceSpans: authorSpans });
                 if (opening) result.opening = opening;
             }
         } else if (key !== 'rationale' && !requested.includes(key)) diagnostics.push({ code: 'unauthorized-section', section: key });
@@ -749,6 +784,7 @@ export function parseJudgeResponse(content, options = {}, resolveRef) {
     const context = {
         ...options, cardOnlyInitialization, roles, authorized, ledgerEntries, truncated, complete: parsed.complete, failedCharacterSections, rejectedStateFields,
         current: indexCurrentMessages(boundedList(options.current)),
+        authorEvidenceSpans: authorSpans,
         bootstrapByRef: indexCurrentMessages(bootstrapMessages(options)),
         existingDesires: boundedList(options.existingDesires ?? roles.flatMap(role =>
             boundedList(role.unresolvedDesires).map(item => ({ ...item, characterId: role.characterId }))

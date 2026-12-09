@@ -1,5 +1,5 @@
 import { sha256 } from '../domain/history/digest.js';
-import { exactEvidence, isRecord, nonempty, ownerNames } from './response-evidence.js';
+import { exactEvidence, isRecord, nonempty, ownerNames, withinEvidenceExcerpt } from './response-evidence.js';
 
 export const RELATIONSHIP_EFFECT_GUIDE = [
     'relationshipFacts 是已经结算的关系事实。叙述本楼动作前，对照双方、具体经过、发生时点与后果。同一事实重述时填 basis.repeatedEvidenceRef 为原 evidenceId；若是另一件有独立发生依据的行为，或旧事引起本轮新反应，仅提名本次新增的动作或反应，并引用本轮原文。重复事实不能作为它自身的独立佐证。',
@@ -14,6 +14,7 @@ const endsInQuestion = /[?？؟][\p{Pe}\p{Pf}"'」』\s]*$/u;
 const word = /[\p{L}\p{M}\p{N}_]/u;
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 const separator = /[\p{P}\n\r]/u;
+const hypotheticalOpening = /^(?:如果|要是|假如|假设|倘若|示例|例如|想象|(?:if|suppose|imagine)\b)/iu;
 
 function hasName(text, name) {
     if (!nonempty(name)) return false;
@@ -73,6 +74,21 @@ function nearbySentences(quote, span) {
     return { start, end, current: quote.slice(start, end), previous: quote.slice(previous + 1, start) };
 }
 
+// Attribution may be outside the nominated fragment, but must still come from
+// the same authorized material and the immediately adjacent narration.
+export function relationshipEvidenceContext(source, span, characterId, context) {
+    const { text, evidence } = source;
+    const start = evidence.passageStart ?? text.indexOf(evidence.quote);
+    const offset = { start: start + span.start, end: start + span.end };
+    const scene = nearbySentences(text, offset);
+    const message = context.current.get(evidence.messageRef) ?? context.bootstrapByRef?.get(evidence.messageRef);
+    const authorized = (left, right) => !message || (withinEvidenceExcerpt(message, text.slice(left, right))
+        && (!context.canUsePrivateEvidence || context.canUsePrivateEvidence(characterId, message, left, right)));
+    if (!authorized(scene.start, scene.end)) return null;
+    const previous = authorized(scene.start - scene.previous.length, scene.end) ? scene.previous : '';
+    return { ...scene, previous, span: offset };
+}
+
 function identitiesIn(context, characterId, targetId) {
     const ids = new Set([...context.roles, ...context.knownTargets].map(row => row.characterId));
     ids.delete(characterId);
@@ -80,41 +96,64 @@ function identitiesIn(context, characterId, targetId) {
     return [...ids].flatMap(id => ownerNames(id, context));
 }
 
-// A dedicated character description may consist solely of the player and
-// their role in this character's life. Shared or nested lore has no such owner.
+export function relationshipListItem(text) {
+    return text.trim().replace(/^(?:[-*•]\s+)?["“「『]?/u, '').replace(/["”」』]$/u, '').trim();
+}
+
+// The role's own dossier can list the player without repeating its subject.
+// A complete list item retains its attribution after the dossier is sectioned.
 export function isOwnedPlayerEntry(source, characterId, targetId, context) {
     const role = context.roles.find(row => row.characterId === characterId);
     const materials = (Array.isArray(role?.materials) ? role.materials : [role?.materials]).filter(nonempty);
     const { text, evidence } = source;
-    if (materials[evidence.materialIndex] !== text || text.trim() !== evidence.quote.trim() || /[\r\n]/u.test(text.trim())) return false;
-    if (identitiesIn(context, characterId, targetId).some(name => hasName(text, name))) return false;
-    return [...ownerNames(targetId,context),'{{user}}'].some(name => {
-        const line = text.trimStart();
-        return line.startsWith(name) && /^\s*[,，:：、]/u.test(line.slice(name.length));
-    });
+    if (materials[evidence.materialIndex] !== text || /[\r\n]/u.test(evidence.quote.trim())) return false;
+    const item = relationshipListItem(evidence.quote);
+    if (text.trim() !== evidence.quote.trim()) {
+        if (role?.baselineOnlyMaterialIndexes?.includes(evidence.materialIndex)) return false;
+        const at = text.indexOf(evidence.quote);
+        const start = at > 0 ? text.lastIndexOf('\n',at - 1) + 1 : 0;
+        const nextLine = text.indexOf('\n',at + evidence.quote.length);
+        const line = text.slice(start,nextLine < 0 ? text.length : nextLine).trimStart();
+        if (!/^[-*•]\s+/u.test(line) || relationshipListItem(line) !== item) return false;
+    }
+    if (identitiesIn(context, characterId, targetId).some(name => hasName(item, name))) return false;
+    return [...ownerNames(targetId,context),'{{user}}'].some(name =>
+        item.startsWith(name) && /^\s*[,，:：、]/u.test(item.slice(name.length)));
 }
 
 /** Verify the model's cited relationship assertion without prescribing how the story phrases it. */
-export function verifiedPairBasis(basis, source, characterId, targetId, context, card) {
-    if (!source || !isRecord(basis) || basis.observed !== true || !nonempty(basis.reason)) return false;
+export function relationshipPairBasisIssue(basis, source, characterId, targetId, context, card, allowContext = false, linked) {
+    if (!source || !isRecord(basis) || basis.observed !== true || !nonempty(basis.reason)) return 'assertion';
     const { text, evidence } = source;
     const { quote } = evidence;
     const start = evidence.passageStart ?? text.indexOf(quote);
-    if (start < 0 || !completePassage(text, start, start + quote.length)) return false;
+    if (start < 0 || (!allowContext && !completePassage(text, start, start + quote.length))) return 'quotation';
     const event = uniqueSpan(quote, basis.fact);
-    if (!event || !completeClause(quote, event) || !uniqueSpan(basis.fact, basis.indicator)
-        || [basis.owner, basis.target].includes(basis.indicator)) return false;
+    if (!event || !uniqueSpan(basis.fact, basis.indicator)
+        || [basis.owner, basis.target].includes(basis.indicator)) return 'witness';
     const names = (id, macro) => [...ownerNames(id, context), ...(card ? [macro] : [])];
     if (basis.owner === basis.target || !names(characterId, '{{char}}').includes(basis.owner)
-        || !names(targetId, '{{user}}').includes(basis.target)) return false;
-    const scene = nearbySentences(quote, event);
-    const hasPair = value => hasName(value, basis.owner) && hasName(value, basis.target);
+        || !names(targetId, '{{user}}').includes(basis.target)) return 'attribution';
+    const scene = allowContext ? relationshipEvidenceContext(source, event, characterId, context) : nearbySentences(quote, event);
+    if (!scene || !completeClause(allowContext ? text : quote, scene.span ?? event)) return 'quotation';
+    const hasPair = value => names(characterId, '{{char}}').some(name => hasName(value, name))
+        && names(targetId, '{{user}}').some(name => hasName(value, name));
     const others = identitiesIn(context, characterId, targetId);
     const hasOther = value => others.some(name => hasName(value, name));
-    if (hasOther(basis.fact) || endsInQuestion.test(quote.trimEnd()) || endsInQuestion.test(scene.current)) return false;
-    if (hasPair(basis.fact)) return true;
-    if (card && isOwnedPlayerEntry(source, characterId, targetId, context) && hasName(quote, basis.target)) return true;
-    return !hasOther(scene.previous + scene.current) && hasPair(scene.previous + scene.current);
+    if (endsInQuestion.test(scene.current) || (!allowContext && endsInQuestion.test(quote.trimEnd()))) return 'assertion';
+    if (allowContext && (hypotheticalOpening.test(basis.fact.trim()) || hypotheticalOpening.test(scene.current.trim()))) return 'assertion';
+    if (hasOther(basis.fact)) return 'attribution';
+    if (hasPair(basis.fact)) return null;
+    if (card && isOwnedPlayerEntry(source, characterId, targetId, context) && hasName(quote, basis.target)) return null;
+    if (!hasOther(scene.current) && hasPair(scene.current)) return null;
+    if (!hasOther(scene.previous + scene.current) && hasPair(scene.previous + scene.current)) return null;
+    if (linked && !hasOther(basis.fact) && hasPair(linked.quote) && !hasOther(linked.quote)
+        && !hypotheticalOpening.test(linked.quote.trim()) && !endsInQuestion.test(linked.quote.trim())) return null;
+    return 'attribution';
+}
+
+export function verifiedPairBasis(basis, source, characterId, targetId, context, card) {
+    return relationshipPairBasisIssue(basis, source, characterId, targetId, context, card) === null;
 }
 
 /** The model assesses meaning. The host verifies the source, named pair, qualifiers,

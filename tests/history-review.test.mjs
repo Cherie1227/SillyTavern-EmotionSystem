@@ -77,3 +77,16 @@ test('全历史复核分批截取长私念时，留下的句子仍归原主人�
     assert.equal(allowed('b',secret),false);
     assert.equal(allowed('b',open),true);
 });
+
+test('指定的关系背景跨批复核仍保留标记，未选切片也会进入分批调阅', async () => {
+    const input = rows.slice(0, 2).map((row, index) => index ? row : { ...row, relationshipBackgroundFor: 'xu' });
+    const visited = [];
+    const passages = await reviewHistory(input, { ...options, call: async (_cfg, messages) => {
+        const { sources } = JSON.parse(messages.at(-1).content);
+        const latest = sources.at(-1);
+        visited.push([latest.messageRef, latest.relationshipBackgroundFor]);
+        return ok(sources.map(item => quote(Number(item.messageRef.slice(1)))));
+    } });
+    assert.deepEqual(visited, [['r0', 'xu'], ['r1', undefined]]);
+    assert.deepEqual(passages.map(row => row.relationshipBackgroundFor), ['xu', undefined]);
+});

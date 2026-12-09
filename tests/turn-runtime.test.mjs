@@ -106,6 +106,66 @@ test('快速建档后普通新楼继承起点，仅结算当楼变化，不再�
     assert.equal((await saved()).state.characters[actor].realtime.load.stress, 48);
 });
 
+test('已有判定后首次打开关系，从 Anima 切片建档并将本楼变化只结算一次', async () => {
+    const actor = roster[0];
+    const hidden = '旧正文检索标记，仅用于验证这段原文没有出站。';
+    const quote = '许秋一向信任林澄，多次把自己的工作交给她经手。';
+    const reads = [];
+    let available = true;
+    const { runtime, ctx, archive, roles, calls, setPayload } = setup({
+        readHistory(options) {
+            const history = collectBootstrapHistory(options, available
+                ? { status: 'available', items: [{ id: 'opening', text: quote }] } : { status: 'unavailable', items: [] });
+            reads.push(history);
+            return history;
+        },
+    });
+    ctx.chat.unshift({ name: '许秋', original_avatar: actor, is_hidden: true, mes: hidden });
+    ctx.chatMetadata.anima_last_summarized_id = 0;
+    roles[0].modules.relation.analyze = false;
+    await runtime.initialize('quick', [actor], { useAnima: true });
+    const saved = () => archive.open({ currentUserId: player });
+    const initialTurn = await saved();
+    const stress = (amount, messageRef, text) => ({ characters: [{ characterId: actor,
+        stressDelta: { amount, cause: '核对订单', messageRef, quote: text } }] });
+    setPayload({ state: stress(5, initialTurn.turnId, body) });
+    assert.equal((await runtime.run()).status, 'accepted');
+    assert.equal((await saved()).state.characters[actor].realtime.load.stress, 5);
+    assert.equal((await saved()).state.characters[actor].openedModules.includes('relationship'), false);
+    assert.equal(reads.length, 1);
+
+    roles[0].modules.relation.analyze = true;
+    const next = '许秋又把尚未来得及清点的新订单逐张放到桌上。';
+    ctx.chat.push({ name: '许秋', original_avatar: actor, mes: next });
+    const turn = await saved();
+    const source = reads[0].history[0];
+    setPayload({
+        relationship: { characters: [{ characterId: actor, targetId: player, effects: [],
+            baselines: [{ field: 'trust', value: 55, source: 'history', messageRef: source.messageRef, quote }] }] },
+        state: stress(3, turn.turnId, next),
+    });
+    available = false;
+    const partial = await runtime.run();
+    assert.equal(partial.status, 'accepted');
+    assert.equal(partial.bootstrapIssue, 'missingAnimaSlices');
+    assert.equal((await saved()).state.characters[actor].openedModules.includes('relationship'), false);
+    assert.equal((await saved()).state.characters[actor].realtime.load.stress, 8);
+    available = true;
+    const manual = { trigger: 'manual', selectedIds: new Set([actor]) };
+    assert.equal((await runtime.run(manual)).status, 'accepted');
+    const opened = await saved();
+    assert.equal(reads.length, 3);
+    assert.equal(opened.storedInput.frame.bootstrapCoverage.mode, 'anima');
+    assert.equal(opened.state.characters[actor].relationship.fields.trust, 55);
+    assert.equal(opened.state.characters[actor].realtime.load.stress, 8);
+    assert.ok(JSON.stringify(calls.at(-1)).includes(quote));
+    assert.ok(!JSON.stringify(calls.at(-1)).includes(hidden));
+
+    assert.equal((await runtime.run(manual)).status, 'accepted');
+    assert.equal(reads.length, 3);
+    assert.equal((await saved()).state.characters[actor].realtime.load.stress, 8);
+});
+
 test('正式判定为“一周后”单独推进时钟，无新观察、无模型调用，旧状态能正常回放', async () => {
     const { runtime, ctx, cfg, archive, calls, setPayload } = setup();
     const actor = roster[0];
@@ -599,12 +659,16 @@ test('直连手动重判收到完整 JSON 片段后断流，保留原已确认�
 });
 
 test('latest-floor manual replacement preserves a different character and creates no second floor record（R-X-20）', async () => {
-    const { runtime, archive, calls, ctx, setPayload } = setup();
+    let now = Date.UTC(2026, 11, 2, 1, 26);
+    const { runtime, archive, calls, ctx, setPayload } = setup({}, { now: () => now });
     const view = await runtime.initialize('fromNow', roster);
     const messageRef = view.resolveMessageId(ctx.chat[1], 1);
     const row = (characterId, value) => ({ characterId, pad: { p: { value, messageRef, quote: body } } });
     setPayload({ state: { characters: [row('xu.png', 15), row('chen.png', 30)] } });
     await runtime.run();
+    const first = await (await archive.open({ currentUserId: player })).activeReadings();
+    assert.equal(first[0].judgedAt, now);
+    now += 60000;
     setPayload({ state: { characters: [row('xu.png', -10)] } });
     await runtime.run({ trigger: 'manual', selectedIds: new Set(['xu.png']) });
     assert.equal(calls.length, 2);
@@ -612,6 +676,7 @@ test('latest-floor manual replacement preserves a different character and create
     assert.deepEqual(reviewed.storedInput.sections.state.characters.map(({ characterId, pad }) => [characterId, pad.p]).sort(),
         [['chen.png', 30], ['xu.png', -10]]);
     assert.equal(ctx.chatMetadata.emotion_system_v2.archive.records.length, 1);
+    assert.equal((await reviewed.activeReadings())[0].judgedAt, now);
 });
 
 test('同楼重判按实时字段保留无效观察的原值和引句，同时接受有效更正及明确的零', async () => {

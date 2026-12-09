@@ -180,16 +180,23 @@ export function mountDashboard({ moduleDir, version, getSnapshot, getBusy, onJud
                 return;
             }
             const token = judging ? startJudging() : undefined;
+            let judgementNotice;
             try {
                 const result = await onRequest(type, payload);
+                judgementNotice = result?.message;
                 send('config-response', { ...(result && typeof result === 'object' ? result : {}), requestId, ok: true });
                 if (affectsSnapshot(type, payload, result)) void refresh();
             } catch (error) {
-                send('config-response', { requestId, ok: false, message: error?.message ?? '操作未完成' });
+                judgementNotice = error?.message ?? '操作未完成';
+                send('config-response', { requestId, ok: false, message: judgementNotice });
                 // An edit can have saved successfully before reloading its result failed.
                 if (chatEdits.has(type)) void refresh();
             } finally {
-                if (judging) endJudging(token);
+                if (judging) {
+                    // A slow judgement can outlive the dashboard's configuration request timer.
+                    if (token === activeJudge && judgementNotice) send('notice', { message: judgementNotice });
+                    endJudging(token);
+                }
             }
         }
     }
@@ -223,6 +230,7 @@ export function mountDashboard({ moduleDir, version, getSnapshot, getBusy, onJud
         },
         refresh,
         syncJudging,
+        requestInputsChanged(scopeChanged = false) { if (canRead()) send('request-inputs-changed', { scopeChanged }); },
         setCovered(value) {
             if (value === covered) return;
             covered = value;

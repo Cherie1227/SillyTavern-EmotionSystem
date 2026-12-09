@@ -20,7 +20,7 @@ function attributedReaction(characterId, row, evidence, context) {
     return !otherNamed && names.some(name => evidence.quote.includes(name));
 }
 
-export const DESIRE_MOTIVE_GUIDE = '当原文说明某个情绪如何改变本人对当前具体目标的意愿，可在 desires 或 inferredCandidates 的这一项附 emotionMotive:{rootId,direction,scope:"goal",actuality:"asserted",meaning,emotionEvidence:{messageRef,quote},messageRef,quote,intentQuote,actorQuote?}。emotionEvidence 定位本楼该情绪观察；quote 给本人意愿变化的原文，intentQuote 引其中说明更想或不再那么想实现该目标的部分。meaning 写明关联的是哪个目标以及原因。只有决定暂时克制、未行动、旁观他人、猜想或只报告情绪时省略。宽慰的 reactions 再附 concern:{rootId,sourceId,messageRef,quote} 指向该角色本轮实际减轻的同一恐惧或焦虑来源的修复引句。';
+export const DESIRE_MOTIVE_GUIDE = '当原文说明某个情绪如何改变本人对当前具体目标的意愿，在 desires 或 inferredCandidates 的这一项附 emotionMotive:{rootId,direction,scope:"goal",actuality:"asserted",meaning,emotionEvidence:{messageRef,quote},messageRef,quote,intentQuote,actorQuote?}。emotionEvidence 定位本楼该情绪观察。quote 给本人意愿变化的原文，intentQuote 引其中说明更想或不再那么想实现该目标的部分。meaning 写明关联的是哪个目标以及原因。评估实际变化，不按情绪或欲望类别猜方向。只有决定暂时克制、未行动、旁观他人、猜想或只报告情绪时省略。宽慰的 reactions 再附 concern:{rootId,sourceId,messageRef,quote} 指向该角色本轮实际减轻的同一恐惧或焦虑来源的修复引句。';
 
 export function normalizeEmotionMotive(row, characterId, context) {
     if (row == null) return null;

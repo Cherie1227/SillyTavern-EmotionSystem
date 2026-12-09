@@ -1,5 +1,7 @@
 import { authorStatusPanels, authorValueSlot } from '../input/author-template.js';
 import { containsQuote, provedExclusion, validText } from '../judge/material-semantics.js';
+import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
+import { AUTHOR_NUMBER_TOKEN, parseAuthorNumber } from '../domain/author-number.js';
 
 const stageHeading = /(?:关系.*(?:阶段|进展|发展|进程)|(?:感情|情感|恋爱).*(?:发展|阶段|进阶)|阶段.*(?:感情|情感|恋爱))/u;
 const stageOrdinal = '[一二三四五六七八九十\\d]+';
@@ -65,7 +67,7 @@ function interpretedPlan(source, row) {
     const material = [source.title, source.text].join('\n');
     if (provedExclusion(proof, material)) return null;
     if (!proof || !validText(proof.reason) || !containsQuote(material, proof.scopeQuote)
-        || !containsQuote(source.text, proof.orderQuote) || !Array.isArray(proof.names) || proof.names.length < 2
+        || !containsQuote(source.text, proof.orderQuote) || !Array.isArray(proof.names) || !proof.names.length
         || !proof.names.every(name => validText(name) && name.trim() === name && containsQuote(proof.orderQuote, name))
         || new Set(proof.names).size !== proof.names.length) return undefined;
     let offset = 0;
@@ -96,10 +98,10 @@ function playerReference(currentUserName) {
 }
 
 /** An author rule must specify that its ordered stages concern the current player. */
-function declarationOf(source, directedAtPlayer) {
+function declarationOf(source, directedAtPlayer, scopedElsewhere) {
     if (!stageHeading.test(source.title)) return null;
     const titleNamesTarget = namedRelationTitle.test(source.title);
-    if (!directedAtPlayer.test(titleNamesTarget ? source.title : source.title + '\n' + source.text)) return null;
+    if (scopedElsewhere(source.title) || (titleNamesTarget && !directedAtPlayer.test(source.title))) return null;
     const numbered = [...source.text.matchAll(numberedStage)];
     if (numbered.length) {
         const stages = [];
@@ -115,6 +117,33 @@ function declarationOf(source, directedAtPlayer) {
     }
     const names = [...new Set(Array.from(source.text.matchAll(orderedNames), ([, name]) => name.trim()))];
     return names.length ? { stages: names } : null;
+}
+
+/** Preserve the author's key and original declaration. A name by itself cannot own a native field. */
+function interpretedMetrics(source, row) {
+    const material = source.title + '\n' + source.text;
+    return (row?.metrics ?? []).flatMap(metric => {
+        if (!metric || !validText(metric.key) || metric.key.trim() !== metric.key || !simpleKey.test(metric.key)
+            || !containsQuote(material, metric.definitionQuote) || !containsQuote(metric.definitionQuote, metric.key)
+            || !validText(metric.reason)) return [];
+        const { key, definitionQuote, reason, meaningQuote } = metric;
+        const interpretable = containsQuote(definitionQuote, meaningQuote) && meaningQuote !== key
+            && /\p{L}/u.test(meaningQuote.replaceAll(key,''));
+        const field = interpretable && RELATIONSHIP_FIELDS.includes(metric.field) && metric.field !== 'resentment' ? metric.field : undefined;
+        const range = metric.range;
+        const values = range && typeof range.quote === 'string'
+            ? [...range.quote.matchAll(/[+−-]?\d+(?:\.\d+)?/gu)].map(match => Number(match[0].replace('−','-'))) : [];
+        const initial = metric.initial;
+        const initialValue = parseAuthorNumber(initial?.rawText);
+        const exactInitial = initialValue && containsQuote(material, initial.quote)
+            && containsQuote(initial.quote, key) && [...initial.quote.matchAll(new RegExp(AUTHOR_NUMBER_TOKEN,'gu'))]
+                .some(match => match[0].trim() === initial.rawText);
+        return [{ key, definitionQuote, reason, sourceId: source.sourceId, ...(field && { field, meaningQuote }),
+            ...(exactInitial && { initial: { rawText: initial.rawText, quote: initial.quote } }),
+            ...(Number.isFinite(range?.min) && Number.isFinite(range?.max) && range.min < range.max
+                && containsQuote(material, range.quote) && values.includes(range.min) && values.includes(range.max)
+                && { range: [range.min, range.max], rangeQuote: range.quote }) }];
+    });
 }
 
 function initialsOf(text, stages) {
@@ -189,9 +218,11 @@ export function collectAuthorLedgerSources(card, { linkedBooks = [], currentUser
 
 export function registerAuthorMaterials(characterId, sources, currentUserName, interpretations) {
     const directedAtPlayer = playerReference(currentUserName);
+    const scopedElsewhere = ownershipTest(currentUserName);
     const declarations = sources.flatMap(source => {
+        if (scopedElsewhere(source.title)) return [];
         const semantic = interpretedPlan(source, interpretations?.get(source.sourceId));
-        const declaration = semantic === undefined ? declarationOf(source, directedAtPlayer) : semantic;
+        const declaration = semantic === undefined ? declarationOf(source, directedAtPlayer, scopedElsewhere) : semantic;
         return declaration ? [{ ...declaration, sourceId: source.sourceId, text: source.text }] : [];
     });
     const stageSets = new Map(declarations.filter(item => item.stages)
@@ -200,8 +231,16 @@ export function registerAuthorMaterials(characterId, sources, currentUserName, i
     const stages = stageConflict ? undefined : [...stageSets.values()][0];
     const templates = [];
     const seen = new Set();
-    const scopedElsewhere = ownershipTest(currentUserName);
     const registered = declaredMetricNames(sources, scopedElsewhere);
+    const metricCandidates = sources.flatMap(source => scopedElsewhere(source.title)
+        ? [] : interpretedMetrics(source, interpretations?.get(source.sourceId)));
+    const metrics = [...new Set(metricCandidates.map(row => row.key))].flatMap(key => {
+        const matches = metricCandidates.filter(row => row.key === key);
+        const definitions = new Set(matches.map(({ field, range, initial, definitionQuote }) =>
+            JSON.stringify([field, range, initial, definitionQuote])));
+        return definitions.size === 1 ? [matches[0]] : [];
+    });
+    for (const metric of metrics) registered.add(metric.key);
     for (const source of sources) {
         const { sourceId, text } = source;
         if (seen.has(text) || !(text.includes('[') || text.includes('{'))) continue;
@@ -211,7 +250,7 @@ export function registerAuthorMaterials(characterId, sources, currentUserName, i
             templates.push({ sourceId, text, ...registration });
         }
     }
-    if (!templates.length && !stages && !stageConflict) return null;
+    if (!templates.length && !stages && !stageConflict && !metrics.length) return null;
 
     const relevant = new Set([...declarations, ...templates.filter(template =>
         template.fields.some(field => field.kind === 'stage'))].map(source => source.sourceId));
@@ -222,7 +261,9 @@ export function registerAuthorMaterials(characterId, sources, currentUserName, i
     });
     const initials = new Set(initialSources.map(row => row.stage));
     return {
-        characterId, templates, ...(stages && { stages }),
+        characterId, templates, ...(stages && { stages,
+            stageSources: declarations.filter(row => row.stages).map(row => row.sourceId) }),
+        ...(metrics.length && { metrics }),
         ...(stageConflict && { stageConflict: true }),
         ...(initials.size === 1 && { initialStage: initialSources[0].stage, initialStageSource: initialSources[0] }),
     };

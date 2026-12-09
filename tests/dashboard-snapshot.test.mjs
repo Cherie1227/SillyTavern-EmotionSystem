@@ -76,6 +76,11 @@ test('timeline preserves Unicode counts, local date text, history ordering and t
     assert.equal(timeline.latest.time, new Date(sentAt).toLocaleString('zh-CN', { hour12: false }));
     assert.equal(timeline.records[0].time, new Date(NaN).toLocaleString('zh-CN', { hour12: false }));
     assert.equal(timeline.records[2].time, '存档未记录时间');
+    const judgedAt = Date.parse('2026-12-09T08:30:00Z');
+    view.activeReadings = async () => [{ ...latest, judgedAt }];
+    const rerun = await readDashboardTimeline(view, people);
+    assert.equal(rerun.latest.id, latest.turnId);
+    assert.equal(rerun.latest.time, new Date(judgedAt).toLocaleString('zh-CN', { hour12: false }));
 });
 
 test('a saved baseline citation belongs to its own field, even after a turn with no relationship observation', () => {

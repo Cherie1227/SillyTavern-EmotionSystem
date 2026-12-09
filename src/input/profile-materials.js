@@ -1,11 +1,17 @@
 const sharedHeading = /^(?:共同背景|公共背景|共同设定|公共设定|世界设定|世界背景|共享背景|shared (?:background|setting)|world setting)$/iu;
 
-function profileHeading(line, next, known) {
+function profileHeading(line, next, known, authorRules = false) {
     const clean = line.trim().replace(/^(?:[-*]\s+)?/u, '').replaceAll('**', '');
     const field = /^(?:姓名|名字|角色名|人物名|name)\s*[:：]\s*["']?([^"'，,。;；<>]+?)["']?\s*$/iu.exec(clean)
         ?? /^<name>\s*([^<>]+?)\s*<\/name>$/iu.exec(clean)
         ?? /^<(?:character|role|人物|角色)\s+(?:name|姓名)=["']([^"']+)["']\s*>$/iu.exec(clean);
-    if (field) return field[1].trim();
+    if (field) {
+        const name = field[1].trim();
+        // A name nested in a rule's data object may label a metric. It
+        // provides no new actor unless it identifies an enrolled person.
+        if (authorRules && /^[ \t]+name\s*[:：]/iu.test(line) && !known.has(name)) return null;
+        return name;
+    }
     const styledOwner = /^(?:#{1,6}\s+)?(?:人物|角色)(?:档案|资料|信息)\s*[:：]\s*([\p{L}\p{M}\p{N} .·・'’_-]+)$/iu.exec(clean);
     if (styledOwner) return styledOwner[1].trim();
     const numbered = /^#{1,6}\s*\d+[.、]\s*[^·\r\n]+·([^·，。\s]+)\s*$/u.exec(clean);
@@ -37,13 +43,13 @@ function profileOwnerNames(people, actor) {
 
 /** Split only explicitly owned profiles. Each returned passage is verbatim and
  * contiguous, so evidence cannot bridge the gap left by a different owner. */
-export function roleProfileMaterials(materials, actor, people) {
+export function roleProfileMaterials(materials, actor, people, { authorRules = false } = {}) {
     const known = profileOwnerNames(people, actor);
     return (Array.isArray(materials) ? materials : [materials]).flatMap(material => {
         const { text, title = '', sharedBook = false } = typeof material === 'string' ? { text:material } : material ?? {};
         if (typeof text !== 'string' || !text.trim()) return [];
         const lines = [...text.matchAll(/[^\r\n]+/gu)].filter(match => match[0].trim());
-        const headings = lines.map((match,i) => profileHeading(match[0], lines[i+1]?.[0].trim() ?? '', known));
+        const headings = lines.map((match,i) => profileHeading(match[0], lines[i+1]?.[0].trim() ?? '', known, authorRules));
         const titleOwner = profileHeading(title, '', known);
         const effectiveOwners = new Map(known);
         // A full, single-owner profile can declare an alias of the displayed

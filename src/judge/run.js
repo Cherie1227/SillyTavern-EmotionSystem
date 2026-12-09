@@ -54,12 +54,14 @@ function normalizeRoles(frame) {
 
 function includeBootstrapFocus(focus, frame) {
     const firstEvaluation = Array.isArray(frame.bootstrapHistory) || frame.cardOnlyInitialization;
-    if (!firstEvaluation && !frame.openingActors) return focus;
+    const toReview = new Set((frame.authorReviewRequests ?? []).filter(row => row.materials?.length).map(row => row.characterId));
+    if (!firstEvaluation && !frame.openingActors && !toReview.size) return focus;
     return frame.roles.flatMap(({ characterId, modules }) => {
         const selected = new Set(focus.find(row => row.characterId === characterId)?.modules);
         for (const module of frame.openingActors?.[characterId] ?? []) selected.add(module);
         if (firstEvaluation && frame.initializePersonality && (!frame.personalityInitIds || frame.personalityInitIds.includes(characterId))) selected.add('personality');
         if (firstEvaluation && frame.allowRelationshipInitialization && (!frame.relationshipInitIds || frame.relationshipInitIds.includes(characterId))) selected.add('relationship');
+        if (toReview.has(characterId)) selected.add('relationship');
         const allowed = modules.filter(module => selected.has(module));
         return allowed.length ? [{ characterId, modules: allowed }] : [];
     });
@@ -124,6 +126,7 @@ export async function runJudgement(frame, {
     timeoutMs = p('P-CALL-04'),
     signal,
     isCurrent = () => trigger === 'automatic',
+    verifyAuthorReadouts,
 } = {}) {
     if (mode !== 'single' && mode !== 'two-stage') throw new RangeError('无效的判定模式');
     if (trigger !== 'automatic' && trigger !== 'manual') throw new RangeError('无效的判定入口');
@@ -201,10 +204,21 @@ export async function runJudgement(frame, {
         const selected = focus.find(item => item.characterId === role.characterId);
         return selected ? [{ ...role, modules: selected.modules }] : [];
     }) : snapshot.roles;
-    const detailFrame = freezeFrame({ ...snapshot, roles: scoped, finishReason, replacing });
-    const parsed = await decode(content, detailFrame, detail.resolveRef);
-    const afterDecoding = availability();
+    let detailFrame = freezeFrame({ ...snapshot, roles: scoped, finishReason, replacing });
+    let parsed = await decode(content, detailFrame, detail.resolveRef);
+    let afterDecoding = availability();
     if (afterDecoding) return result(afterDecoding);
+    if (parsed?.ok && !parsed.truncated && parsed.authorReview?.length && typeof verifyAuthorReadouts === 'function') {
+        const known = detailFrame.authorReadouts ?? [];
+        const additional = verifyAuthorReadouts(parsed, scoped).filter(row => !known.some(old => old.characterId === row.characterId
+            && old.messageRef === row.messageRef && old.passageStart === row.passageStart && old.passageEnd === row.passageEnd));
+        if (additional.length) {
+            detailFrame = freezeFrame({ ...detailFrame, authorReadouts: [...known, ...additional] });
+            parsed = await decode(content, detailFrame, detail.resolveRef);
+            afterDecoding = availability();
+            if (afterDecoding) return result(afterDecoding);
+        }
+    }
     diagnostics.push(...(parsed?.diagnostics ?? []));
     const repairScope = relationshipRepairFrame(detailFrame, parsed);
     if (repairScope) {
@@ -216,6 +230,7 @@ export async function runJudgement(frame, {
             recovered = mergeRelationshipRepair(parsed, repair, repairScope);
         }
         diagnostics.push({ code: 'relationship-baseline-repair', fields: repairScope.relationshipBaselineFields, recovered,
+            ...(repairScope.relationshipStageInitIds.length && { stages: repairScope.relationshipStageInitIds }),
             ...(attempt.error && { reason: attempt.error }) });
     }
     return parsed?.ok ? result('accepted', { parsed, ...((parsed.elapsedEvidence ?? elapsedEvidence) && { elapsedEvidence: parsed.elapsedEvidence ?? elapsedEvidence }), evaluatedRoles: scoped.map(({ characterId, modules }) => ({

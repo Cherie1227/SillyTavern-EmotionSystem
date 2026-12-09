@@ -1,8 +1,8 @@
 import { validRelationshipValue } from '../domain/relationship/values.js';
 import { sharesRelationshipEvidence, isRelationshipChangeEvidence } from '../domain/relationship/evidence.js';
-import { nonempty, isRecord, ownerNames } from './response-evidence.js';
+import { nonempty, isRecord, ownerNames, uniqueSourceQuote } from './response-evidence.js';
 import { relationshipSource } from './relationship.js';
-import { isOwnedPlayerEntry } from './relationship-effect-basis.js';
+import { isOwnedPlayerEntry, relationshipEvidenceContext, relationshipListItem } from './relationship-effect-basis.js';
 export { sharesRelationshipEvidence };
 
 // Recognize clear contradictions in familiar constructions. These expressions
@@ -74,6 +74,17 @@ function directionsIn(text, field, actor, player, impliedActor) {
     return findings;
 }
 
+function ownedEntryDirections(text, field, owner, player) {
+    const findings = new Set();
+    for (const [i, term] of vocabulary[field].entries()) {
+        if (term && new RegExp('^' + player + '\\s*[,，:：、]\\s*(?:' + owner + '|自己)?(?:最)?'
+            + modifier + '(?:' + term + ')的[^，。；;:：?!？！]+[。.]?$', 'u').test(text.trim())) {
+            findings.add([1,-1,0][i]);
+        }
+    }
+    return findings;
+}
+
 const identity = /^(?:\s*(?:与|和|跟|同|是|为|互为|と|は|が|の|です|だ|である|and|are|is|a|an|the|two|双方|两人|关系|是的|已经|正式|多年的?|稳定的?|关系是|[：:,.，。!\s]))*(?:恋人|情侣|夫妻|伴侣|配偶|好友|朋友|伙伴|亲密|亲近|熟识|陌生人?|仇敌|同事|挚友|前任|夫婦|恋人同士|友達|enemies|lovers|friends|spouses|married|a couple)(?:了|です|だ|である|关系|[。.!\s])*$/iu;
 const immediateAct = /约(?:好|了|见)?|邀请|去接|接送|打电话|发微信|发消息|交给|归还|递给|握手|握了握手|打招呼|道谢|很生气|很愤怒|邀約|誘った|招待した|\b(?:invited|greeted|picked up|sent a message|got angry)\b/iu;
 const durable = /一向|始终|素来|总是|多年|每次|从来|一直|每回|只有|只敢|唯一|常说|习惯|平日|まいにち|いつも|ずっと|以前から|昔から|\b(?:always|only|regularly|habitually|for years|longstanding)\b/iu;
@@ -84,8 +95,9 @@ function nominatedWitness(raw, quote) {
     const witness = {};
     for (const key of ['actorQuote', 'targetQuote', 'predicateQuote']) {
         if (raw[key] === undefined) continue;
-        if (!nonempty(raw[key]) || !quote.includes(raw[key])) return null;
-        witness[key] = raw[key];
+        const original = nonempty(raw[key]) && (quote.includes(raw[key]) ? raw[key] : uniqueSourceQuote(quote, raw[key]));
+        if (!original) return null;
+        witness[key] = original;
     }
     // The explanation is advisory. Only verbatim, verified spans enter the archive.
     return witness;
@@ -94,13 +106,14 @@ function nominatedWitness(raw, quote) {
 /** Recheck the quote against its complete sentence, including omitted negations and qualifiers. */
 function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     const field = raw?.field, value = raw?.value;
-    const reject = () => context.report('unverified-relationship-baseline', { characterId, fields: [field] });
+    const reject = (reason = 'assertion') => context.report('unverified-relationship-baseline', { characterId, fields: [field], reason });
     if (!validRelationshipValue(field, value) || (context.relationshipBaselineFields
         && !context.relationshipBaselineFields[characterId]?.includes(field)) || (raw.targetId !== undefined && raw.targetId !== targetId)
         || (raw.characterId !== undefined && raw.characterId !== characterId)) return reject();
     const source = relationshipSource(raw, characterId, targetId, context);
-    if (!source) return reject();
+    if (!source) return reject('quotation');
     const { evidence, text } = source;
+    if (raw.quote !== evidence.quote) raw = { ...raw, quote: evidence.quote };
     const start = evidence.passageStart ?? text.indexOf(raw.quote);
     let left = start, right = start + raw.quote.length;
     while (left && !end.test(text[left - 1])) left--;
@@ -130,14 +143,8 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     const impliedActor = actorHeading || (card && (!previous || ownHeading || ownDescription
         || (raw.materialIndex < primary.length && directedClause)));
     const ownEntry = card && isOwnedPlayerEntry({text,evidence},characterId,targetId,context);
-    const rosterSigns = new Set();
-    if (ownEntry) {
-        for (const [i, term] of vocabulary[field].entries()) {
-            if (term && new RegExp('^' + player + '\\s*[,，:：、]\\s*(?:' + roleName + '|自己)?(?:最)?'
-                + modifier + '(?:' + term + ')的[^，。；;:：?!？！]+[。.]?$', 'u').test(scope.trim()))
-                rosterSigns.add([1,-1,0][i]);
-        }
-    }
+    const rosterFact = ownEntry && relationshipListItem(raw.quote);
+    const rosterSigns = rosterFact ? ownedEntryDirections(rosterFact, field, roleName, player) : new Set();
     // If the owner is supplied by the card itself, a model may copy the owner's
     // name or the predicate into actorQuote. A grounded roster reading still stands.
     let supplied = raw.fieldEvidence;
@@ -152,7 +159,7 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
         supplied = rest;
     }
     const witness = nominatedWitness(supplied, raw.quote);
-    if (!witness) return reject();
+    if (!witness) return reject('witness');
     const hasActor = new RegExp(actor, 'iu'), hasPlayer = new RegExp(player, 'iu');
     // A long nomination may contain several separately numbered assertions.
     // Attach the nominated predicate to its own complete semicolon-delimited
@@ -167,16 +174,18 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     const pronoun = /^(?:他|她|TA|对方|我|你|私|彼|彼女|相手|I|me|you|she|he|her|him|they|them)$/iu;
     const others = [...context.roles, ...context.knownTargets].filter(r => r.characterId !== characterId && r.characterId !== targetId);
     const containsOther = part => others.some(r => new RegExp(names(r.characterId, context), 'iu').test(part));
-    const pairAntecedent = new RegExp(roleName, 'iu').test(antecedent) && hasPlayer.test(antecedent)
-        && !containsOther(antecedent) && !containsOther(scope);
-    // A nomination may bind pronouns to the named pair in the immediately
-    // preceding sentence, without claiming a gender from an avatar or name.
-    const resolvedActor = pairAntecedent && pronoun.test(witness.actorQuote ?? '');
-    const resolvedTarget = pairAntecedent && pronoun.test(witness.targetQuote ?? '');
-    if (!(impliedActor || hasActor.test(raw.quote) || resolvedActor) || !(hasPlayer.test(raw.quote) || resolvedTarget)
+    const predicate = witness.predicateQuote ?? raw.quote;
+    const offset = raw.quote.indexOf(predicate);
+    const scene = offset >= 0 && offset === raw.quote.lastIndexOf(predicate)
+        ? relationshipEvidenceContext(source, { start: offset, end: offset + predicate.length }, characterId, context) : null;
+    const pairIn = text => new RegExp(roleName, 'iu').test(text) && hasPlayer.test(text) && !containsOther(text);
+    const namedPair = scene && (pairIn(scene.current) || pairIn(scene.previous + scene.current));
+    const resolvedActor = namedPair && pronoun.test(witness.actorQuote ?? '');
+    const resolvedTarget = namedPair && pronoun.test(witness.targetQuote ?? '');
+    if (!(impliedActor || ownEntry || hasActor.test(raw.quote) || resolvedActor) || !(hasPlayer.test(raw.quote) || resolvedTarget)
         || (witness.actorQuote && !hasActor.test(witness.actorQuote) && !pronoun.test(witness.actorQuote))
         || (witness.targetQuote && !hasPlayer.test(witness.targetQuote) && !pronoun.test(witness.targetQuote))
-        || (witness.actorQuote && witness.actorQuote === witness.targetQuote)) return reject();
+        || (witness.actorQuote && witness.actorQuote === witness.targetQuote)) return reject('attribution');
     // In a cited passage an author counter can sit beside an independent
     // qualitative statement. Discard only a complete numeric clause. Keep
     // qualifiers, negatives and conditions attached to any remaining prose.
@@ -198,8 +207,10 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
             || /^[^，。；;：:]*?(?:否认|编造|声称|猜测)[，,:：“「]/u.test(scope.trim())) return reject();
         const independent = scope.split(/[，,；;。.!！\n]/u).map(x => x.trim()).filter(clause => clause
             && !nonFact.test(clause) && !/[？?]/u.test(clause) && raw.quote.includes(clause)
-            && hasActor.test(clause) && hasPlayer.test(clause) && (!witness.predicateQuote || clause.includes(witness.predicateQuote)));
-        if (independent.length !== 1 || /[？?]\s*$/u.test(scope)) return reject();
+            && ((hasActor.test(clause) && hasPlayer.test(clause)) || (namedPair && witness.predicateQuote
+                && (hasActor.test(clause) || resolvedActor) && (hasPlayer.test(clause) || resolvedTarget)))
+            && (!witness.predicateQuote || clause.includes(witness.predicateQuote)));
+        if (independent.length !== 1 || (!witness.predicateQuote && /[？?]\s*$/u.test(scope))) return reject();
         scope = independent[0];
     }
     if (/(?:这一刻|刚才|一时间|一时之间|那一瞬|当下|刹那|因此|于是|从这一刻起|\b(?:at that moment|for an instant|suddenly)\b)/iu.test(scope)
@@ -216,10 +227,10 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
         // co-occurrence of both names cannot verify any of the six dimensions.
         if (!nonempty(raw.fieldEvidence?.reason) || !nonempty(witness.predicateQuote)
             || !nonempty(witness.targetQuote) || (!impliedActor && !nonempty(witness.actorQuote))
-            || [witness.actorQuote,witness.targetQuote].includes(witness.predicateQuote)) return reject();
+            || [witness.actorQuote,witness.targetQuote].includes(witness.predicateQuote)) return reject('witness');
     }
     if (!direct.size && third && (!witness.predicateQuote || !(actorHeading || hasActor.test(witness.actorQuote ?? '')) || !hasPlayer.test(witness.targetQuote ?? '')
-        || containsOther(passage))) return reject();
+        || containsOther(passage))) return reject('attribution');
     const withoutPair = passage.replace(pair, '');
     if (!withoutPair.replace(/(?:[与跟和同、\s，。：:,.&]|and\b)+/giu, '') || identity.test(withoutPair) || identity.test(raw.quote.replace(pair, ''))
         || (!direct.size && new RegExp(player + '的(?:老师|父母|亲人|衣服|朋友|同事|妹妹|弟弟|姐姐|哥哥)', 'u').test(passage))) return reject();
@@ -228,20 +239,24 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     // Specific evidence for a different native field cannot fill a missing
     // one. Unfamiliar wording and language remain the judge's semantic task.
     if (!direct.size && Object.keys(vocabulary).some(other => other !== field
-        && directionsIn(passage, other, actor, player, impliedActor).size)) return reject();
+        && (directionsIn(passage, other, actor, player, impliedActor).size
+            || (rosterFact && ownedEntryDirections(rosterFact, other, roleName, player).size)))) return reject();
     return { field, value, source: raw.source, ...evidence, ...(Object.keys(witness).length && { fieldEvidence: witness }) };
 }
 
 export function readRelationshipBaseline(raw, characterId, targetId, context) {
     if (raw?.supportingEvidence === undefined) return readBaselineFact(raw, characterId, targetId, context, false);
     const reject = () => context.report('unverified-relationship-support', { characterId, fields: [raw.field] });
-    if (!isRecord(raw) || !nonempty(raw.quote) || !Array.isArray(raw.supportingEvidence)) return reject();
+    if (!isRecord(raw) || !nonempty(raw.quote)) return reject();
+    if (!Array.isArray(raw.supportingEvidence)) {
+        reject();
+        return readBaselineFact(raw, characterId, targetId, context, false);
+    }
     const supporting = [];
     for (const item of raw.supportingEvidence) {
-        if (!isRecord(item)) return reject();
-        const verified = readBaselineFact({ ...item, field: raw.field, value: raw.value }, characterId, targetId, context, false);
-        if (!verified) return reject();
-        if (!supporting.some(prior => sharesRelationshipEvidence(prior, verified))) supporting.push(verified);
+        const verified = isRecord(item)
+            ? readBaselineFact({ ...item, field: raw.field, value: raw.value }, characterId, targetId, context, false) : reject();
+        if (verified && !supporting.some(prior => sharesRelationshipEvidence(prior, verified))) supporting.push(verified);
     }
     // A separate substantiated, owner-bound attitude can explain an otherwise
     // ambiguous act. A repeated quote about the very same act cannot.

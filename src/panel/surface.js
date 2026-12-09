@@ -85,7 +85,7 @@ export function mountPanelSurface(content, settingsHost, { moduleDir, version, g
         });
         observer.observe(doc.body, { childList: true });
     }
-    return { refresh: dashboard.refresh, syncJudging: dashboard.syncJudging };
+    return { refresh: dashboard.refresh, syncJudging: dashboard.syncJudging, requestInputsChanged: dashboard.requestInputsChanged };
 }
 
 export function bindPanelViews(content) {

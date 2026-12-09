@@ -1,6 +1,6 @@
 import { reduceEmotionAndRealtime } from './emotion-and-realtime.js';
 import { advanceEmotionCandidates, emotionReviewVotes } from './emotion/candidates.js';
-import { reduceDesireTurn } from './desire/index.js';
+import { CURRENT_DESIRE_CAUSAL_VERSION, reduceDesireTurn } from './desire/index.js';
 import { desirePresentation } from './desire/values.js';
 import { CURRENT_DESIRE_TIMING_VERSION } from './desire/deadline-timing.js';
 import { opportunityClosed } from './desire/opportunity.js';
@@ -11,7 +11,7 @@ import { CURRENT_RELATIONSHIP_INPUT_VERSION } from './relationship/values.js';
 import { relationshipPersonalityCandidates, relationshipReviewVotes } from './relationship/candidates.js';
 import { matchesPersonalityContext } from './relationship/context.js';
 import { sceneActuallyOccurs } from './personality/scene.js';
-import { mergeAuthorReadings, reduceAuthorRelationshipTurn } from './author-relationship.js';
+import { authorEntriesWithDeclarations, mergeAuthorReadings, reduceAuthorRelationshipTurn } from './author-relationship.js';
 import { resolveStoryClock } from './time/index.js';
 import { buildTurnInjection } from './injection/index.js';
 import { attributeTurnEvidence } from './turn-evidence.js';
@@ -78,8 +78,8 @@ export function prepareTurnFrame(previous, frame, timing) {
     }
     return { ...frame, roles, desireTimingVersion: frame.desireTimingVersion ?? CURRENT_DESIRE_TIMING_VERSION,
         ...(frame.bootstrapVersion && { desireGoalVersion: frame.desireGoalVersion ?? 2,
-            desireCausalTimingVersion: frame.desireCausalTimingVersion ?? 1,
-            personalityTimingVersion: frame.personalityTimingVersion ?? 1 }),
+            desireCausalTimingVersion: frame.desireCausalTimingVersion ?? CURRENT_DESIRE_CAUSAL_VERSION,
+            personalityTimingVersion: frame.personalityTimingVersion ?? 1, turnEvidenceVersion: frame.turnEvidenceVersion ?? 1 }),
         relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION, relationshipTimingVersion: frame.relationshipTimingVersion ?? 1,
         relationshipBaselineFields, relationshipStageInitIds, ...(emotionSources.length && { emotionSources }),
         ...(Object.keys(personalityContexts).length && { personalityContexts }),
@@ -174,6 +174,7 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
             const restoredDesire = restored.get(characterId)?.has('desire');
             const inputs = desireEnabled ? rows(sections, 'desire', characterId) : [];
             const desireTimingVersion = timingVersionFor(frame, 'desire', characterId);
+            const desireCausalVersion = timingVersionFor(frame, 'desireCausal', characterId);
             const result = reduceDesireTurn(prior?.desire, { characterId, currentUserId, current: frame.current, desireTimingVersion,
                 authorStatus: desireEnabled && enabled('relationship')
                     ? relationshipStatuses.find(status => status.characterId === characterId)?.author : undefined,
@@ -183,7 +184,7 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
                 previousMinute: desireEnabled && !restoredDesire ? previous?.clock?.end : null, storyMinute,
                 deltaMinutes: restoredDesire ? 0 : delta, observationComplete: evaluated('desire') && Boolean(sections.desire),
                 desires: inputs.flatMap(row => row.desires ?? []), inferredCandidates: inputs.flatMap(row => row.inferredCandidates ?? []),
-                causalEvidence: timingVersionFor(frame, 'desireCausal', characterId) === 1 || inputs.some(row => row.causalEvidenceVersion === 1),
+                causalEvidence: desireCausalVersion >= 1 || inputs.some(row => row.causalEvidenceVersion === 1), desireCausalVersion,
                 goalCorrections: inputs.flatMap(row => row.goalCorrections ?? []),
                 emotionRoots: character.emotion?.roots, emotionEvents: desireEnabled ? next.events : [], previousPersonality: prior?.personality,
                 consumedKeys: prior?.desireKeys });
@@ -202,13 +203,15 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
                 ? rows(sections, 'relationship', characterId).filter(row => row.targetId === currentUserId) : [];
             const mapped = modules.includes('relationship')
                 ? reduceAuthorRelationshipTurn(prior?.authorRelationship?.state, { characterId, currentUserId, turnId,
-                    storyMinute, ledgerEntries: frame.ledgerEntries, ledgerReadings, current: frame.current,
+                    storyMinute, ledgerEntries: authorEntriesWithDeclarations(frame.ledgerEntries ?? [], presentation,
+                        characterId, currentUserId, prior?.authorRelationship?.state), ledgerReadings, current: frame.current,
+                    authorScale: frame.authorScale === true || Boolean(presentation?.authorRules?.length),
                     authorBaseline: relationshipStatuses.find(row => row.characterId === characterId)?.authorBaseline,
                     bootstrapCoverage: frame.bootstrapCoverage })
                 : { fields: {}, mappedFields: [], ...prior?.authorRelationship, diagnostics: [], changes: [] };
             diagnostics.push(...mapped.diagnostics);
             if (mapped.mappedFields.length || mapped.state?.entries.length) character.authorRelationship = {
-                state: mapped.state, fields: mapped.fields, mappedFields: mapped.mappedFields };
+                state: mapped.state, fields: mapped.fields, mappedFields: mapped.mappedFields, ...(mapped.authorScale && { authorScale: true }) };
             else delete character.authorRelationship;
             const initialization = pair.find(row => row.initialization)?.initialization;
             const effects = relationshipEffects(pair, profiles, frame.personalityAnchorValueVersion)

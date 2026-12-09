@@ -26,6 +26,14 @@ test('未建档角色的明确署名不归给卡主，只有明确别名或本�
     assert.deepEqual(roleProfileMaterials([{ text:mainText, sharedBook:true }], mine, people), []);
 });
 
+test('作者规则中的嵌套指标名称保留，明确标成另一角色档案的资料隔离', () => {
+    const people = [{characterId:actor,characterName:'贺川'},{characterId:'nan.png',characterName:'沈南'}];
+    const rules = '关系指标：\n  first:\n    name: 潮痕\n    range: 0～160\n  second:\n    name: 星火\n    range: 0～100';
+    const block = rules + '\n人物档案：沈南\n   name: 沈南\n另一位角色。';
+    const actual = roleProfileMaterials([block],people[0],people,{authorRules:true});
+    assert.equal(actual.join('').trim(),rules);
+});
+
 test('只读取当前玩家人设，切换头像与旧人设描述冲突时使用已绑定的玩家档案', () => {
     const ctx = { name1:'顾瑾', userAvatar:'jin.png', powerUserSettings:{
         persona_description:'旧头像不该保留的假内容',

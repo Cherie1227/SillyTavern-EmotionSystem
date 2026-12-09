@@ -8,9 +8,8 @@
  * 因为每多一层子目录相对路径就要多一个 `..`，算错时浏览器只说"加载失败: [object Event]"。
  */
 
-import { extension_settings, getContext } from '../../../extensions.js';
-import { saveSettings, saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt,
-    extension_prompt_types, extension_prompt_roles } from '../../../../script.js';
+import * as extensions from '../../../extensions.js';
+import * as tavern from '../../../../script.js';
 import { eventSource, event_types } from '../../../../scripts/events.js';
 
 import { bindSt } from './src/st.js';
@@ -37,12 +36,18 @@ import { bindDiagnosticCopy, chatDiagnostics } from './src/panel/diagnostics.js'
 import { createChatArchive } from './src/platform/chat-archive.js';
 import { createExtensionUpdater } from './src/platform/extension-update.js';
 import { makeGuard } from './src/platform/context.js';
+import { createRequestInputs } from './src/platform/request-inputs.js';
 import { createTurnRuntime } from './src/platform/turn-runtime.js';
 import { createVitalProjection } from './src/platform/turn-vitals.js';
 import { publishTurnInjection } from './src/platform/injection.js';
 import { settleTurn } from './src/domain/turn.js';
 import { installEventHooks, turnEventHandlers } from './src/platform/events.js';
+import { waitForVeridisReply } from './src/platform/reply-finalization.js';
 import { associatedWorldbookNames, createWorldbookRoleImporter, loadCharacterAuthorSources, loadPersonaMaterial, readWorldbookRoles } from './src/platform/role-import.js';
+
+const { saveSettings, saveSettingsDebounced, setExtensionPrompt, getRequestHeaders, generateQuietPrompt,
+    extension_prompt_types, extension_prompt_roles } = tavern;
+const { extension_settings, getContext } = extensions;
 
 bindSt({
     getContext,
@@ -57,6 +62,25 @@ bindSt({
 const MODULE_DIR = new URL('.', import.meta.url);
 const LOG_LIMIT = 200;
 const readWorldbookHost = () => import('../../../../scripts/world-info.js').catch(() => null);
+
+function waitForInstalledRewrite(target) {
+    const id = extensions.extensionNames?.find(name => /^third-party\/veridis-rewrite$/iu.test(name));
+    if (!id || extension_settings.disabledExtensions?.includes(id)) return null;
+    const root = new URL('../../' + id + '/src/', MODULE_DIR);
+    return waitForVeridisReply(async () => {
+        try {
+            const [generation, rewrite] = await Promise.all([
+                import(new URL('host/generationLifecycle.js', root)),
+                import(new URL('aiRewrite/state.js', root)),
+            ]);
+            const lifecycle = generation.generationLifecycle, state = rewrite.aiRewriteState;
+            return typeof lifecycle?.getActive === 'function' && typeof lifecycle?.getSession === 'function' && state
+                ? { lifecycle, state } : null;
+        } catch {
+            return null;
+        }
+    }, target);
+}
 
 /** 面板控件 → 设置字段。checkbox 用 checked，其余用 value。 */
 const BINDINGS = [
@@ -93,6 +117,31 @@ const BINDINGS = [
 
 let cfg = null;
 let liveRuntime = null;
+let personaModule;
+let notifyRequestInputs;
+const requestInputs = createRequestInputs();
+
+function currentAvatar(context) {
+    return context.userAvatar || context.user_avatar || personaModule?.user_avatar;
+}
+
+function requestInputOwner() {
+    const context = getContext();
+    const actor = context.characters?.[context.characterId]?.avatar ?? context.characterId;
+    return JSON.stringify([context.groupId, actor, context.chatId, currentAvatar(context) ?? context.name1]);
+}
+
+function observeRequest() {
+    const owner = requestInputOwner();
+    return payload => {
+        requestInputs.record(owner, payload);
+        if (owner === requestInputOwner()) notifyRequestInputs?.();
+    };
+}
+
+function callObserved(config, messages, options) {
+    return callModel(config, messages, { ...options, onRequest:observeRequest() });
+}
 
 /** 模型搜索词。不落盘——它只是当下的过滤器，下次进来重新开始 */
 let modelQuery = '';
@@ -283,7 +332,7 @@ async function fetchModelList(now = Date.now, config = cfg, rethrow = false) {
     showModelFetchBusy(true);
     log('info', `拉取模型表：${normalizeBase(request.apiUrl) || '(未填地址)'}`);
     try {
-        const result = await fetchModels(request);
+        const result = await fetchModels(request, { onRequest:observeRequest() });
         if (activeModelFetch !== request) return;
         const cache = { endpoint: result.base, fetchedAt: now(), ids: result.ids };
         const cacheSaved = sameModelConnection(request, cfg);
@@ -407,10 +456,10 @@ function listJudgementParticipants(importedRoles = readWorldbookRoles()) {
 }
 
 async function testApiConnection(config) {
-    return callModel(config, [
+    return callObserved(config, [
         { role: 'system', content: 'You are a terse test endpoint. Reply with exactly: OK' },
         { role: 'user', content: 'ping' },
-    ], { timeoutMs: 60_000 });
+    ], { timeoutMs: 60_000, stage:'connection-test' });
 }
 
 async function testApi() {
@@ -484,14 +533,14 @@ async function mount() {
         saveRules: rules => persist({ preprocessRules: rules }),
     });
     bindJudgePrompt(wrapper, { getConfig: () => cfg, patchConfig: persist });
-    const personas = import('../../../../scripts/personas.js').catch(() => null);
+    const personas = import('../../../../scripts/personas.js').then(module => { personaModule = module; }).catch(() => {});
     const getCurrentUserId = async () => {
-        const persona = await personas;
-        const context = getContext();
-        const avatar = context.userAvatar || context.user_avatar || persona?.user_avatar;
+        await personas;
+        const avatar = currentAvatar(getContext());
         return avatar ? 'persona:' + avatar : null;
     };
-    const archive = createChatArchive({ getContext, getGuard: makeGuard, rulesVersion: 'four-modules-v2-d8.1', reduce: settleTurn });
+    const archive = createChatArchive({ getContext, getGuard: makeGuard, rulesVersion: 'four-modules-v2-d8.1', reduce: settleTurn,
+        isHostSaving: () => tavern.isChatSaving === true });
     bindDiagnosticCopy(wrapper, async () => {
         const guard = makeGuard();
         const view = await archive.open({ currentUserId: await getCurrentUserId() });
@@ -523,6 +572,7 @@ async function mount() {
         makeRuntime(options) {
             liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
                 getRoles: () => participantRows(listJudgementParticipants()),
+                call:callObserved,
                 getWorldbookSources,
                 getPlayerProfile: (context, id) => loadPersonaMaterial(context, id, name => loadWorldbook(name, context)),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
@@ -535,7 +585,7 @@ async function mount() {
     });
     const vitalProjection = createVitalProjection();
     const importer = createWorldbookRoleImporter({
-        review: createMaterialReviewer(() => cfg, callModel),
+        review: createMaterialReviewer(() => cfg, callObserved),
         async getAssociatedBooks(context) {
             const worldbook = await readWorldbookHost();
             return associatedWorldbookNames(context, {
@@ -568,6 +618,8 @@ async function mount() {
         // Manual judgement includes the panel's initialization and result flow;
         // the low-level turn runtime deliberately does not expose runManual.
         importer, runtime: judgementPanel.runtime, runManual: judgementPanel.runManual, updater,
+        listRequestInputs: () => requestInputs.list(requestInputOwner()),
+        readRequestInput: id => requestInputs.read(requestInputOwner(), id),
         fetchModelList: patch => fetchModelList(Date.now, dashboardConfigWithPatch(cfg, patch), true),
         testConnection: async patch => {
             const result = await testApiConnection(dashboardConfigWithPatch(cfg, patch));
@@ -581,6 +633,7 @@ async function mount() {
         onJudge: characterId => judgementPanel.runLatest(characterId),
         onCancel: () => liveRuntime?.cancel(),
     });
+    notifyRequestInputs = dashboard.requestInputsChanged;
     // The settings dialog and the separate master toggle are now in the document.
     bindInputs();
     const rolePanel = bindWorldbookRolePanel(wrapper, {
@@ -592,6 +645,7 @@ async function mount() {
         },
     });
     const resetChatViews = () => {
+        notifyRequestInputs(true);
         inputPanel.clearPreview();
         rolePanel.reset();
         judgementPanel.resetChat();
@@ -605,14 +659,15 @@ async function mount() {
         liveRuntime.clearInjection();
         return liveRuntime.refresh();
     };
-    installEventHooks(turnEventHandlers({
+    installEventHooks({ ...turnEventHandlers({
         runtime: liveRuntime, getContext, getCurrentUserId, getConfig: () => cfg, resetChat: resetChatViews,
         onHistoryChanged: invalidatePreviews, report: error => log('warn', error.message),
+        waitForRewrite: waitForInstalledRewrite,
         onGeneration() {
             judgementPanel.invalidate();
             return liveRuntime.refresh({ forGeneration: true });
         },
-    }));
+    }), PERSONA_CHANGED: () => notifyRequestInputs(true) });
     void liveRuntime.refresh().catch(error => log('warn', error.message));
     paint();
     redrawMatrix();

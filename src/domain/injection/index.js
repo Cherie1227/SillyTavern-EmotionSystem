@@ -1,6 +1,7 @@
 import { p } from '../params/index.js';
 import { findPresentRoleIds, selectRoleQuota } from '../roles/index.js';
 import { fromAbsMinutes } from '../time/index.js';
+import { relationshipRankingFields } from '../relationship/index.js';
 import { characterNodes, compareNodes } from './characters.js';
 import { buildGuides } from './guides.js';
 import { injectionLimit } from './limits.js';
@@ -156,17 +157,8 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
     const names = injectionNames(roles, currentUserId, currentUserName);
     const participants = roles.filter(role => !role.paused && role.trackingEnabled !== false);
     const refs = new Set(current.map(msg => msg.messageRef).filter(Boolean));
-    const getRelationship = (id, target) => {
-        const who = known.get(id);
-        const relation = who?.relationship;
-        const author = who?.authorRelationship;
-        const values = { ...(relation?.targetId === target && (relation.characterId === undefined || relation.characterId === id) ? relation.fields : {}) };
-        if (author?.state?.targetId === target && author.state.characterId === id) {
-            for (const field of author.mappedFields) delete values[field];
-            Object.assign(values, author.fields);
-        }
-        return { characterId: id, targetId: target, values };
-    };
+    const getRelationship = (id, target) => ({ characterId: id, targetId: target,
+        values: relationshipRankingFields(known.get(id), id, target) });
     const quota = selectRoleQuota({
         roles: participants, direction: 'inject', limit: settings.injectionRoleLimit ?? p('P-INJ-01'), currentUserId, getRelationship,
         presentIds: findPresentRoleIds({ roles, currentMessages: current }),
@@ -179,10 +171,12 @@ export function buildTurnInjection({ characters, previousCharacters, roles = [],
             if (id === currentUserId || !currentUserId) return false;
             const pair = row?.relationship;
             const author = row?.authorRelationship?.state;
+            const stage = row?.relationshipPresentation?.author;
             return (pair?.targetId === currentUserId && (pair.characterId === undefined || pair.characterId === id)
                 && Object.entries(pair.fields ?? {}).some(([field, value]) => Number.isFinite(value) && !pair.unobservedFields?.includes(field)))
                 || (author?.targetId === currentUserId && author.characterId === id
-                    && author.entries?.some(entry => entry.field && entry.stageName && !entry.stageAmbiguous));
+                    && author.entries?.some(entry => entry.field && entry.stageName && !entry.stageAmbiguous))
+                || (stage?.targetId === currentUserId && stage.characterId === id && printable(stage.stageName));
         },
     });
     for (const code of ['skippedNotPresent', 'truncatedByQuota']) {

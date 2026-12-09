@@ -119,6 +119,13 @@ function rosterSection(frame, stage, focus, historical) {
     }
     if (!frame.cardOnlyInitialization) roster.elapsedGuide = '仅本楼叙事实际向前推进、能从最后一条正文核对确切时长时，可在顶层报 elapsed:{actual:true,messageRef,quote,durationQuote,transitionQuote}。quote 完整逐字保留限定语；durationQuote 是明确时长原词，transitionQuote 引能看出该段时间确已过去的表述。约定、回忆、持续的旧状态以及“很久”不报。';
     if (stage === 'detail' && !frame.cardOnlyInitialization) {
+        const allowed = new Set((focus ?? roles).map(role => role.characterId));
+        const readouts = rows(frame.authorReadouts).filter(row => allowed.has(row.characterId));
+        if (readouts.length) roster.currentAuthorReadouts = readouts.map(({ characterId, stageName, key, rawText, messageRef, quote }) =>
+            ({ characterId, targetId: frame.currentUserId, key, stageName, rawText, messageRef, quote }));
+        const priorStages = rows(frame.authorStagesBefore).filter(row => allowed.has(row.characterId) && row.targetId === frame.currentUserId);
+        if (priorStages.length) roster.authorStagesBefore = priorStages;
+        roster.authorReadoutGuide = '作者阶段和状态栏是读数。authorStagesBefore 是该人物对上一条已核实的阶段。用事实发生时已核实的阶段理解适用作者条款，楼末阶段变化不可追溯到全楼。独立正文中的动作、感受和实际后果才提供观察证据。引文包含状态栏时，用 factQuote 逐字摘出正文中真正发生的部分。';
         const active = focus ?? roles;
         if (frame.loadEnabled !== false && active.some(role => role.modules.includes('state'))) {
             roster.recoveryGuide = '仅该角色确已睡足醒来或确已结束造成负荷的场景时，可报 state 的 recovery:{kind:"sleep"或"scene",actual:true,actorQuote,completedQuote,stress?,fatigue?,messageRef,quote}。actorQuote 为原文中的本人姓名或别名，completedQuote 引本楼已完成且实际缓解的事实。睡眠的压力/疲劳回落量分别在 40–60、70–100；场景结束为 8–15、3–5。按原文恢复程度在区间取数，各轴独立，同一恢复不再报负 delta。小睡未休息好、打算休息或仅经过八小时都不足以认定睡足。';
@@ -131,7 +138,7 @@ function rosterSection(frame, stage, focus, historical) {
         if (active.some(role => role.modules.includes('emotion'))) {
             const actors = new Set(active.filter(role => role.modules.includes('emotion')).map(role => role.characterId));
             if (frame.emotionSources?.length) roster.emotionSources = frame.emotionSources.filter(row => actors.has(row.characterId));
-            roster.occurrenceGuide = '区分发生时点。仅转述、回顾或延续同一事实时省略本轮加分；若提名，填 occurrence:"recalled"。emotionSources 中同一事项有新进展或被修复时，previousEvidenceId 指回同一人物、根、对象的旧记录。再次刺激旧事项须填 occurrence:"reaction"（新的实际反应）或 "new"（重新发生），并用 factQuote 逐字引出本楼新动作或新感受。多个模块需要同一长句时分别在完整 quote 中填 factQuote，逐字摘取能独立支持各自判断的事件。';
+            roster.occurrenceGuide = '区分发生时点。仅转述、回顾或延续同一事实时省略本轮加分；若提名，填 occurrence:"recalled"。emotionSources 中同一事项有新进展或被修复时，previousEvidenceId 指回同一人物、根、对象的旧记录。再次刺激旧事项须填 occurrence:"reaction"（新的实际反应）或 "new"（重新发生），并用 factQuote 逐字引出本楼新动作或新感受。多个模块引用同一长句，或一句同时有新刺激和缓解时，在各自的 factQuote 摘出独立支持该笔变化的最短完整原文。';
         }
         const relationshipActors = active.filter(role => role.modules.includes('relationship'));
         if (relationshipActors.length) {
@@ -258,6 +265,7 @@ function rosterSection(frame, stage, focus, historical) {
         if (stage === 'detail') roster.relationshipInitialization += ' 原文直接陈述目前的相处深度时可给 stageBasis.stated=true，若从交往行为推断深度则省略。';
         if (stage === 'detail' && frame.relationshipBasisVersion === 1) roster.relationshipBaselines += ' 为每种没有直接点名的长期态度附 fieldEvidence，包括 actorQuote、targetQuote、predicateQuote、reason。predicateQuote 逐字引出该维度的态度或有选择性的投入，reason 说明它如何支持这个方向与程度。仅并列两人的姓名、共同看钟等中性动作没有方向性。';
         if (stage === 'detail') roster.relationshipInitialization += ' stageBasis:{owner,target,fact,indicator,reason,observed:true}：owner、target 为双方原称谓（卡中可用 {{char}}/{{user}}），fact 是有归属的完整事实分句，indicator 从其中摘取直接说明关系程度的表述或体现相处深度的事实，reason 解释它支持哪个阶段。各阶段均可由一句充分的原文认定。';
+        if (stage === 'detail') roster.relationshipInitialization += ' 若另一段原文清楚点明同一具体往来的双方，可加 stageBasis.reference:{source,quote,detail,reason,messageRef 或 materialIndex 或 originRef} 澄清本段的指代。detail 是两个出处均逐字包含的具体往来细节，reason 说明为什么指向同一对人物。fact 或 indicator 与 quote 相同可省略。';
         const background = frame.confirmedBackground;
         if (!frame.cardOnlyInitialization && background?.targetId === frame.currentUserId
             && roster.relationshipInitIds.includes(background.characterId) && isText(background.originRef) && isText(background.text)
@@ -274,6 +282,9 @@ function rosterSection(frame, stage, focus, historical) {
         if (historical.length) {
             roster.bootstrapCitation = 'bootstrapHistory 为本次建档许可的历史正文。其中 sourceKind=animaSlice 是本聊天切片，可直接作为接入时的历史依据。关系起点及逐项 baselines 可写 source="history" 并引用其中的 messageRef 和原句。按前后顺序查找是否已结束、被否定、属于第三人或源自同一事件。历史引文只能建档，不是当轮 effects 或其他模块的本轮观察。';
             roster.bootstrapCitation += ' 标有 relationshipEligible=false 的旧玩家记录不能提供当前人物对的关系证据。一个字段综合多份独立材料时，可在主引文之外附 supportingEvidence:[{source,messageRef 或 materialIndex,quote,fieldEvidence?}]，各引文必须指向同一人物对和同一态度。数字仅存于主项。';
+            if (historical.some(row => row.relationshipBackgroundFor)) {
+                roster.bootstrapCitation += ' 玩家勾选的切片标有 relationshipBackgroundFor，优先核对指定角色与当前玩家的关系，仍以切片原句及后续事实为准。';
+            }
         }
     }
     if (stage === 'detail' && detailRelationshipRoles.size && isText(frame.currentUserId)) {
@@ -373,8 +384,9 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
         ...SYSTEM_PREFIX,
         userMessage(roster),
         userMessage({ contextOnly: true, context, ...(animaRecall && {animaRecall}), ...(history.length && { bootstrapHistory: history.map(
-            ({ messageRef, messageIndex, speaker, speakerId, isUser, text, relationshipEligible, sourceKind, sliceId }) =>
+            ({ messageRef, messageIndex, speaker, speakerId, isUser, text, relationshipEligible, sourceKind, sliceId, relationshipBackgroundFor }) =>
                 ({ messageRef, messageIndex, speaker, speakerId, isUser, text, ...(sourceKind && {sourceKind,sliceId}),
+                    ...(relationshipBackgroundFor && { relationshipBackgroundFor }),
                     ...(relationshipEligible === false && { relationshipEligible: false }) })) }) }),
         userMessage({ current }),
     ]);

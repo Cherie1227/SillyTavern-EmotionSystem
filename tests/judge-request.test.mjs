@@ -58,6 +58,31 @@ test('建档只复核一次原本有提名但引据不合的关系字段，保�
     assert.equal(empty.calls, 1);
 });
 
+test('建档复核只补回被拒的通用熟悉度，其他字段原样保留', async () => {
+    const f = fixture();
+    Object.assign(f, { allowRelationshipBaselineRepair:true, allowRelationshipInitialization:true,
+        relationshipInitIds:['actor-1'], relationshipStageInitIds:['actor-1'] });
+    const quote = '简舟和林澄已经相识多年。';
+    const like = '简舟一向喜欢林澄。';
+    f.roles[0].materials = [quote + like];
+    const init = { source:'card', materialIndex:0, stage:2, position:0.6 };
+    const nominations = (initialization, value) => detail({ relationship:{ characters:[{
+        characterId:'actor-1', targetId:'player-1', initialization, effects:[],
+        baselines:[{ source:'card', materialIndex:0, field:'liking', value, quote:like }],
+    }] } });
+    const run = await runJudgement(f, { mode:'single', call: async (messages, { stage }) => {
+        if (stage === 'detail') return nominations({ ...init, quote:'不在资料中的描述' }, 37);
+        assert.equal(stage, 'baseline-repair');
+        assert.deepEqual(JSON.parse(messages.at(-3).content).relationshipStageInitIds, ['actor-1']);
+        return nominations({ ...init, quote }, 82);
+    } });
+    assert.equal(run.status, 'accepted');
+    assert.equal(run.calls, 2);
+    const [row] = run.parsed.sections.relationship.characters;
+    assert.equal(row.initialization?.stage, 2);
+    assert.deepEqual(row.baselines.map(item => item.value), [37]);
+});
+
 test('短开场仅在明确许可时用卡建档；空侦察不能跳过已授权事项', async () => {
     const f = fixture();
     Object.assign(f, { cardOnlyInitialization: true, allowRelationshipInitialization: true, relationshipInitIds: ['actor-1'],

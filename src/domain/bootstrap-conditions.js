@@ -5,6 +5,7 @@ import { DESIRE_ROOT_CATEGORIES } from './desire/emotion-links.js';
 import { sha256 } from './history/digest.js';
 import { restoreRealtimeOpening } from './realtime/index.js';
 import { createPrivateEvidenceCheck } from './private-evidence.js';
+import { authorEvidenceSpans, overlapsAuthorReadout } from './author-evidence.js';
 
 const supported = ['emotion', 'desire', 'state'];
 const list = value => Array.isArray(value) ? value : [];
@@ -42,9 +43,10 @@ function evidence(frame, role, ref, allowCurrent = false) {
         const names = [role.name,role.characterId,...(role.aliases ?? [])].filter(Boolean);
         if (!names.some(name => quote.includes(name))) return null;
     }
-    if (frame.canUsePrivateEvidence) {
+    if (frame.canUsePrivateEvidence || frame.authorEvidenceSpans) {
         for (let at = source.text.indexOf(quote); at >= 0; at = source.text.indexOf(quote, at + quote.length)) {
-            if (!frame.canUsePrivateEvidence(role.characterId,source,at,at + quote.length)) return null;
+            if (overlapsAuthorReadout(frame.authorEvidenceSpans, ref.messageRef, at, at + quote.length)
+                || frame.canUsePrivateEvidence?.(role.characterId,source,at,at + quote.length) === false) return null;
         }
     }
     return { messageRef: source.messageRef, quote, messageIndex: source.messageIndex,
@@ -99,7 +101,8 @@ function readOpening(kind, row, frame, role) {
 }
 
 export function normalizeOpening(raw, frame, { recheckStored = false } = {}) {
-    frame = { ...frame, canUsePrivateEvidence: createPrivateEvidenceCheck(frame) };
+    frame = { ...frame, canUsePrivateEvidence: createPrivateEvidenceCheck(frame),
+        authorEvidenceSpans: frame.authorEvidenceSpans ?? authorEvidenceSpans(frame) };
     const result = [];
     for (const role of frame.roles) {
         const allowed = list(frame.openingActors?.[role.characterId]);

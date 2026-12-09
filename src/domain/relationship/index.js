@@ -69,7 +69,7 @@ export function unobservedRelationshipFields(state, author) {
         : Object.keys(retainedFields(state?.restoredFields ?? state?.fields ?? state?.values)));
     for (const entry of state?.entries ?? []) if (entry.kind === 'baseline' || entry.delta !== 0) known.add(entry.field);
     for (const field of author?.mappedFields ?? []) {
-        if (validRelationshipValue(field, author.fields?.[field])) known.add(field);
+        if (author.authorScale ? Number.isFinite(author.fields?.[field]) : validRelationshipValue(field, author.fields?.[field])) known.add(field);
         else known.delete(field);
     }
     return RELATIONSHIP_FIELDS.filter(field => !known.has(field));
@@ -78,9 +78,22 @@ export function unobservedRelationshipFields(state, author) {
 export function withMappedRelationshipFields(nativeFields, author) {
     const fields = { ...nativeFields };
     for (const field of author?.mappedFields ?? []) {
-        if (RELATIONSHIP_FIELDS.includes(field)) fields[field] = validRelationshipValue(field, author.fields?.[field]) ? author.fields[field] : 0;
+        if (!RELATIONSHIP_FIELDS.includes(field)) continue;
+        if (author.authorScale) {
+            if (Number.isFinite(author.fields?.[field])) fields[field] = author.fields[field];
+            else delete fields[field];
+        } else fields[field] = validRelationshipValue(field, author.fields?.[field]) ? author.fields[field] : 0;
     }
     return fields;
+}
+
+export function relationshipRankingFields(character, characterId, targetId) {
+    const pair = character?.relationship;
+    const author = character?.authorRelationship;
+    const values = pair?.targetId === targetId && (!pair.characterId || pair.characterId === characterId) ? pair.fields : {};
+    if (author?.state?.characterId !== characterId || author.state.targetId !== targetId) return values;
+    if (author.authorScale) return retainedFields(values, author.mappedFields);
+    return { ...values, ...author.fields };
 }
 
 /** A displayed relationship may omit the actor stored in the enclosing character key.

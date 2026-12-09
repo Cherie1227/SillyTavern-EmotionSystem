@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createDesire } from '../../src/domain/desire/records.js';
 import { prepareTurnFrame, settleTurn } from '../../src/domain/turn.js';
 import { parseJudgeResponse } from '../../src/judge/response.js';
+import { CURRENT_DESIRE_CAUSAL_VERSION, reduceDesireTurn } from '../../src/domain/desire/index.js';
 
 const actor = 'chen', player = 'lin', goal = '弄清朋友是否已经平安上岸';
 const role = { characterId: actor, name: '陈序', modules: ['desire', 'emotion'] };
@@ -78,6 +79,26 @@ test('21 语义能修正矩阵方向，强烈但无关的情绪不放大目标�
     const supported = urgency([emotion(feeling)], basis);
     assert.ok(supported > 10);
     assert.equal(urgency([emotion(feeling), emotion(unrelated)], basis), supported);
+});
+
+test('同一对象的焦虑不靠类别表提高紧迫，只有本楼愿望动机证据可以联动', () => {
+    const feeling = '陈序很担心林澄。', wanting = '他因此更想弄清朋友是否平安。';
+    const text = feeling + wanting;
+    const before = { desires:[{ ...record, drive:72, urgency:10 }] };
+    const ref = (quote, evidenceId) => ({ messageRef:'m', evidenceId, quote,
+        passageStart:text.indexOf(quote), passageEnd:text.indexOf(quote) + quote.length });
+    const emotion = ref(feeling, 'feeling');
+    const event = { ...emotion, rootId:'anxiety', characterId:actor, targetId:player, targetEvidence:emotion,
+        sourceId:'关心', sourceValue:64, previousSourceValue:0, operation:'stimulus', phase:'currentObservation' };
+    const options = { characterId:actor, currentUserId:player, causalEvidence:true,
+        current:[{ messageRef:'m', text, speakerId:actor }], emotionEvents:[event], emotionRoots:{}, deltaMinutes:0 };
+    const claim = { id:record.id, goalEvidence:emotion };
+    const urgency = (version, extra = {}) => reduceDesireTurn(before, { ...options,
+        desireCausalVersion:version, desires:[{ ...claim, ...extra }] }).state.desires[0].urgency;
+    assert.ok(urgency(1) > 10);
+    assert.equal(urgency(CURRENT_DESIRE_CAUSAL_VERSION), 10);
+    assert.ok(urgency(CURRENT_DESIRE_CAUSAL_VERSION, { emotionMotive: { rootId:'anxiety', direction:1, emotion,
+        intent:ref(wanting, 'wanting') } }) > 10);
 });
 
 test('直接情绪和欲望后果提到同一个感受，只扣一次；另一独立原因仍可计分', () => {

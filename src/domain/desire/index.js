@@ -12,6 +12,8 @@ import { decisionDeadline, hasPendingDeadline, isExplicitRefusal } from './oppor
 import { conditionChangeKey, pendingOpportunityPlan, settleOpportunityPlan } from './opportunity-plan.js';
 import { ageDesire, baseUrgencyFor, computeImpulse, decideWindow, updateDrive, updateUrgency, urgencyFloor, waitingForOpening } from './values.js';
 
+export const CURRENT_DESIRE_CAUSAL_VERSION = 2;
+
 function supportRoots(desire, roots) {
     return Object.values(roots).filter(root =>
         effectiveLink(root.rootId, desire.rootCategory) === 1
@@ -45,6 +47,7 @@ function motiveEvents(desire, observations, frame) {
             && overlaps(event, motive.emotion) && frame.locateEvidence(motive.intent));
         const directions = new Set(explicit.map(motive => motive.direction));
         if (directions.size > 1 || (explicit.length && event.targetId && event.targetId !== desire.target)) continue;
+        if (!explicit.length && frame.desireCausalVersion >= CURRENT_DESIRE_CAUSAL_VERSION) continue;
         const linked = targetMatches && observations.some(row => overlaps(event, row.goalEvidence ?? row));
         if (!ownQueue && !explicit.length && !linked) continue;
         const direction = explicit[0]?.direction ?? effectiveLink(event.rootId, desire.rootCategory);
@@ -93,18 +96,25 @@ function addInferences(records, frame) {
     }
 }
 
-function newInputs(desire, observations, paired, feedback, consumed, locateEvidence) {
+function newInputs(desire, observations, paired, feedback, consumed, frame) {
     const feedbackEvidence = new Set(feedback.filter(event => event.kind === 'action' || event.kind === 'outcome')
         .map(event => event.outcome?.evidenceId ?? event.evidenceId));
     const driveEvents = observations.flatMap(({ driveDelta }) => {
-        const position = locateEvidence(driveDelta);
+        const position = frame.locateEvidence(driveDelta);
         return position ? [{ driveDelta, ...position }] : [];
     }).sort(compareDesireEvidencePosition);
     const goals = new Map();
+    const contradictory = new Set();
     for (const { driveDelta: event } of driveEvents) {
         if (feedbackEvidence.has(event.evidenceId)) continue;
         const key = JSON.stringify([desire.id, 'goal', event.evidenceId]);
-        if (!consumed.has(key) && !goals.has(key)) goals.set(key, event);
+        if (consumed.has(key) || contradictory.has(key)) continue;
+        const prior = goals.get(key);
+        if (!prior) goals.set(key, event);
+        else if (frame.desireCausalVersion >= CURRENT_DESIRE_CAUSAL_VERSION && prior.direction !== event.direction) {
+            contradictory.add(key);
+            goals.delete(key);
+        }
     }
     const urgencyKey = event => JSON.stringify([desire.id, 'urgency', event.evidenceId]);
     const causeKeys = [...goals.values(), ...paired].map(urgencyKey).filter(key => !consumed.has(key));
@@ -175,7 +185,7 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
     const replaced = scheduled && Number.isSafeInteger(frame.storyMinute) && frame.storyMinute >= desire.motivation.lastAction.dueMinute
         && (fulfilled || observed.some(event => supersedesAppointment(event, desire, consumed)));
     const events = replaced ? observed.filter(event => event.signal?.origin !== 'clock') : observed;
-    const { goals, causeKeys, independentCause } = newInputs(desire, observations, paired, events, consumed, frame.locateEvidence);
+    const { goals, causeKeys, independentCause } = newInputs(desire, observations, paired, events, consumed, frame);
     const mentions = observations.flatMap(row => [row, row.readinessEvidence, row.responseEvidence, row.silenceEvidence])
         .filter(evidence => frame.locateEvidence(evidence))
         .map(evidence => JSON.stringify([desire.id, 'mention', evidence.evidenceId]));
@@ -261,7 +271,8 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
 export function reduceDesireTurn(previous, {
     characterId, currentUserId, currentUserName, roleMaterials, authorStatus, current = [], desires = [], inferredCandidates = [], goalCorrections = [],
     deltaMinutes, previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled = true,
-    observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality, causalEvidence = false,
+    observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
+    causalEvidence = false, desireCausalVersion = 0,
 }) {
     const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, restoreDesire(desire)]));
     const records = new Map(existing);
@@ -276,7 +287,8 @@ export function reduceDesireTurn(previous, {
     const alreadyObserved = observedTurn !== null && consumed.has(observedTurn);
     const queuedFeedback = [];
     const frame = {
-        characterId, currentUserId, currentUserName, roleMaterials, authorStatus, queuedReactions: queuedFeedback, causalEvidence,
+        characterId, currentUserId, currentUserName, roleMaterials, authorStatus, queuedReactions: queuedFeedback,
+        causalEvidence, desireCausalVersion,
         locateEvidence: locateCurrentDesireEvidence(current),
         inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes, previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled,
         observationComplete: observedTurn !== null && !alreadyObserved, emotionRoots, emotionEvents,

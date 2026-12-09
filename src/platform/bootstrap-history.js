@@ -154,7 +154,8 @@ function sliceHistory(options, memory, cutoff) {
     const animaFacts = actor?.modules.includes('relationship') ? history
         .filter(row => row.relationshipEligible !== false && row.subjectId === actor.characterId && turn.frame.currentUserName && row.text.includes(turn.frame.currentUserName))
         .map(row => ({characterId: actor.characterId, targetId: turn.frame.currentUserId, collection,
-            sliceId: row.sliceId, messageRef: row.messageRef, messageIndex: row.messageIndex, text: row.text})) : [];
+            sliceId: row.sliceId, messageRef: row.messageRef, messageIndex: row.messageIndex, text: row.text,
+            ...(row.startFloor !== undefined && { startFloor: row.startFloor, endFloor: row.endFloor })})) : [];
     return { history, animaFacts, coverage: {mode:'anima', cutoff, floors:[],
         anima:{status:memory.status, source:memory.source ?? null, items:memory.items.length, accepted:history.length}},
         guard:{ chatId:context.chatId, collection, summarized:last, batch:lastBatch, personaScope:sha256(JSON.stringify(scope)) } };
@@ -206,4 +207,14 @@ export function matchesAnimaBackground(fact, sourceBundle) {
     return sourceBundle?.animaFacts?.some(option => [
         'characterId','targetId','collection','sliceId','messageIndex','messageRef','text',
     ].every(key => fact[key] === option[key])) ?? false;
+}
+
+export function markAnimaBackgrounds(bundle, selection, currentUserId) {
+    if (!selection || selection.targetId !== currentUserId || !Array.isArray(selection.refs) ||
+        !selection.refs.length || bundle?.coverage?.mode !== 'anima') return bundle?.history ?? [];
+    const refs = new Set(selection.refs);
+    const matches = new Set((bundle.animaFacts ?? []).filter(fact => fact.targetId === currentUserId &&
+        fact.characterId === selection.characterId && refs.has(fact.messageRef)).map(fact => fact.messageRef));
+    return bundle.history.map(row => matches.has(row.messageRef)
+        ? { ...row, relationshipBackgroundFor: selection.characterId } : row);
 }

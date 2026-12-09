@@ -62,7 +62,13 @@ export function restorePersonality(previous) {
     return { ...previous, facets };
 }
 
-function collectAnchors(anchors, characterId, diagnostics) {
+function anchorReference(anchor) {
+    return { evidenceId: anchor.evidenceId, quote: anchor.quote,
+        ...(isText(anchor.messageRef) && { messageRef: anchor.messageRef }),
+        ...(Number.isSafeInteger(anchor.materialIndex) && { materialIndex: anchor.materialIndex }) };
+}
+
+function collectAnchors(anchors, characterId, diagnostics, keyFor = anchor => anchor.code) {
     const grouped = new Map();
     for (const anchor of anchors) {
         if ((anchor?.characterId !== undefined && anchor.characterId !== characterId)
@@ -72,16 +78,21 @@ function collectAnchors(anchors, characterId, diagnostics) {
             || (anchor.stability !== undefined && !tiers.has(anchor.stability))
             || (anchor.scope !== undefined && !['shared', 'conditional'].includes(anchor.scope))
             || !isText(anchor.evidenceId) || !isText(anchor.quote)) continue;
-        const previous = grouped.get(anchor.code);
-        if (previous === null) continue;
+        const key = keyFor(anchor);
+        const group = grouped.get(key);
+        if (group === null) continue;
+        const previous = group?.anchor;
         if (previous && (previous.level !== anchor.level || previous.value !== anchor.value || previous.stability !== anchor.stability
             || previous.baselineSource !== anchor.baselineSource || previous.direction !== anchor.direction
             || (previous.scope ?? 'shared') !== (anchor.scope ?? 'shared'))) {
-            grouped.set(anchor.code, null);
+            grouped.set(key, null);
             diagnostics.push({ code: 'conflicting-personality-anchors', facet: anchor.code });
-        } else grouped.set(anchor.code, anchor);
+        } else if (group) {
+            if (anchor.evidenceId !== previous.evidenceId) group.support.set(anchor.evidenceId, anchorReference(anchor));
+        } else grouped.set(key, { anchor, support: new Map() });
     }
-    return grouped;
+    return new Map([...grouped].filter(([, group]) => group).map(([key, { anchor, support }]) => [key,
+        support.size ? { ...anchor, supportingEvidence: [...support.values()] } : anchor]));
 }
 
 function initialLevel(anchor) {
@@ -105,9 +116,8 @@ function applyAnchor(facet, anchor) {
     return {
         ...facet, level, baseline, current, stability, scope: anchor.scope ?? 'shared',
         baselineSource: anchor.level === null && anchor.baselineSource !== 'story' ? 'unknown' : anchor.baselineSource,
-        anchorEvidence: { evidenceId: anchor.evidenceId, quote: anchor.quote,
-            ...(isText(anchor.messageRef) && { messageRef: anchor.messageRef }),
-            ...(Number.isSafeInteger(anchor.materialIndex) ? { materialIndex: anchor.materialIndex } : {}) },
+        anchorEvidence: { ...anchorReference(anchor),
+            ...(anchor.supportingEvidence?.length && { supportingEvidence: anchor.supportingEvidence }) },
     };
 }
 
@@ -181,17 +191,13 @@ export function reducePersonalityTurn(previous, {
     const diagnostics = [];
     const hasSelector = anchor => anchor?.scope === 'conditional' && (isText(anchor.targetId) || isText(anchor.contextId));
     const acceptedAnchors = collectAnchors(anchors.filter(anchor => !hasSelector(anchor)), characterId, diagnostics);
-    const profiles = new Map((previous?.relationshipProfiles ?? []).map(profile => [
-        JSON.stringify([profile.code, profile.targetId, profile.contextId]), profile,
-    ]));
-    for (const anchor of anchors.filter(hasSelector)) {
-        const directional = anchor.level === null && anchor.code <= '29' && [-1, 1].includes(anchor.direction);
-        if (anchor.baselineSource !== 'card' || (!isLevel(anchor.level) && !directional) || !isText(anchor.quote)
-            || (anchor.value !== undefined && !readAnchorValue(anchor, 1))
-            || !isText(anchor.evidenceId) || !Object.hasOwn(volatility, anchor.code)
-            || (anchor.characterId !== undefined && anchor.characterId !== characterId)
-            || (isText(anchor.targetId) && isText(anchor.contextId))) continue;
-        const key = JSON.stringify([anchor.code, anchor.targetId, anchor.contextId]);
+    const profileKey = item => JSON.stringify([item.code, item.targetId, item.contextId]);
+    const profiles = new Map((previous?.relationshipProfiles ?? []).map(profile => [profileKey(profile), profile]));
+    const scoped = anchors.filter(anchor => hasSelector(anchor) && anchor.baselineSource === 'card'
+        && !(isText(anchor.targetId) && isText(anchor.contextId)) && (isLevel(anchor.level)
+            || (anchor.level === null && anchor.code <= '29' && [-1, 1].includes(anchor.direction))));
+    for (const [key, anchor] of collectAnchors(scoped, characterId, diagnostics, profileKey)) {
+        const directional = anchor.level === null;
         const saved = profiles.get(key);
         if (saved) {
             if (directional && isLevel(saved.level)) continue;

@@ -53,6 +53,34 @@ export function mergeAuthorReadings(current, modelReadings, relationshipStatuses
     return readings;
 }
 
+/** Model-assisted declarations have already been checked against a role's
+ * bound material. A configured declaration can explicitly resolve ambiguity. */
+export function authorEntriesWithDeclarations(configured, status, characterId, targetId, previous) {
+    if (status?.authorEnabled !== true || status.characterId !== characterId || !targetId) return configured;
+    const manual = configured.filter(row => row.characterId === characterId && row.targetId === targetId);
+    const owns = row => RELATIONSHIP_FIELDS.includes(row?.field) && row.field !== 'resentment' && text(row.key)
+        && !manual.some(entry => entry.key === row.key || entry.mapsTo === row.field);
+    const declarations = Array.isArray(status.authorRules) ? status.authorRules : [];
+    const candidates = declarations.filter(row => owns(row) && text(row.sourceId) && text(row.meaningQuote)
+        && text(row.definitionQuote) && row.definitionQuote.includes(row.meaningQuote));
+    if ((status.authorUnavailable || status.authorSourceIncomplete) && previous?.characterId === characterId && previous.targetId === targetId) {
+        for (const row of previous.entries ?? []) {
+            if (!owns(row) || !row.declarationSource || candidates.some(item => item.field === row.field || item.key === row.key)) continue;
+            candidates.push({ key:row.key, field:row.field, range:row.range, initial:row.declarationInitial,
+                sourceId:row.declarationSource, definitionQuote:row.declarationQuote, retained: true });
+        }
+    }
+    const proposed = [...new Set(candidates.map(row => row.field))].flatMap(field => {
+        const entries = candidates.filter(row => row.field === field);
+        const prior = previous?.entries?.find(row => row.field === field && row.declarationSource);
+        const row = entries.length === 1 ? entries[0] : entries.find(item =>
+            item.key === prior?.key && item.sourceId === prior.declarationSource && item.definitionQuote === prior.declarationQuote);
+        return row ? [{ characterId, targetId, key: row.key, mapsTo: field, range: row.range,
+            declarationSource: row.sourceId, declarationQuote: row.definitionQuote, initial: row.initial, retained: row.retained }] : [];
+    });
+    return [...configured, ...proposed];
+}
+
 function authorRange(entry, stages) {
     if (entry.range !== undefined) {
         if (!Array.isArray(entry.range) || entry.range.length !== 2 || !entry.range.every(finite)
@@ -94,6 +122,7 @@ function definitions(entries, characterId, targetId, diagnostics) {
         const comparison = [field, stages.map(s => [s.name, s.from, s.to]), bands, range, Boolean(entry.inverted)];
         // Keep the original serialized basis for previously recorded entries with no floor.
         if (floorIndex >= 0) comparison.push(entry.stageFloorAfter);
+        if (entry.declarationSource) comparison.push(entry.declarationSource, entry.declarationQuote, entry.initial);
         byKey.set(entry.key, { ...entry, field, stages, range, bands, basis: JSON.stringify(comparison), floorIndex });
         if (field !== undefined) fields.add(field);
     }
@@ -120,7 +149,7 @@ export function validateAuthorEntries(entries) {
     }
 }
 
-function settle(entry, prior, reading, message, turnId, turnStartValue, diagnostics) {
+function settle(entry, prior, reading, message, turnId, turnStartValue, diagnostics, authorScale) {
     if (prior?.lastEvidenceId === reading.evidenceId || (prior && !prior.scaleMismatch && finite(entry.frozenAt) && prior.value === entry.frozenAt)) return null;
     let value = prior?.value;
     let ledgerViolation = prior?.ledgerViolation ?? 0;
@@ -138,9 +167,14 @@ function settle(entry, prior, reading, message, turnId, turnStartValue, diagnost
         value = amount.value;
         if (amount.denominator !== undefined && entry.range && amount.denominator !== entry.range[1]) {
             diagnostics.push({ code: 'author-reading-scale-mismatch', key: entry.key });
+            if (authorScale) return null;
             return { current: { key: entry.key, field: entry.field, basis: entry.basis, ledgerViolation, ledgerOverride,
                 value, rawText: reading.rawText, denominator: amount.denominator, scaleMismatch: true, band: null, stageName: null,
                 ...origin }, afterBand: null };
+        }
+        if (entry.declarationSource && entry.range && (value < entry.range[0] || value > entry.range[1])) {
+            diagnostics.push({ code: 'author-reading-outside-range', key: entry.key });
+            return null;
         }
         // Direct override authorizations come from the validated command source, never from the model response.
         if (message.isUser && reading.directOverride === true) ledgerOverride++;
@@ -168,6 +202,11 @@ function settle(entry, prior, reading, message, turnId, turnStartValue, diagnost
         ...(finite(value) && { value }), stageName: stage?.name ?? prior?.stageName ?? null,
         ...(amount && { rawText: reading.rawText }), ...(amount?.denominator !== undefined && { denominator: amount.denominator }),
         ...(amount && amount.denominator === undefined && (amount.unit ?? reading.unit) === '%' && { unit: '%' }),
+        ...(amount && finite(reading.reportedDelta) && (!finite(turnStartValue) || value - turnStartValue === reading.reportedDelta)
+            && { reportedDelta: reading.reportedDelta }),
+        ...(entry.range && { range: entry.range }),
+        ...(entry.declarationSource && { declarationSource: entry.declarationSource, declarationQuote: entry.declarationQuote,
+            ...(entry.initial && { declarationInitial: entry.initial }) }),
         ...(text(reading.stageName) && { rawStageName: reading.stageName }),
         ...(text(stage?.behavior) && { behavior: stage.behavior }),
         band: stage ? afterBand : prior?.band ?? null,
@@ -180,7 +219,7 @@ function settle(entry, prior, reading, message, turnId, turnStartValue, diagnost
 /** §9.3.1 / §10.7.5. Input readings have already passed owner, key, value and quotation validation. */
 export function reduceAuthorRelationshipTurn(previous, {
     characterId, currentUserId, turnId, storyMinute, ledgerEntries = [], ledgerReadings = [], current = [],
-    authorBaseline = [], bootstrapCoverage,
+    authorBaseline = [], bootstrapCoverage, authorScale = false,
 }) {
     const diagnostics = [];
     const changes = [];
@@ -197,7 +236,14 @@ export function reduceAuthorRelationshipTurn(previous, {
     for (const entry of mappings.values()) {
         let row = previous?.entries.find(item => item.key === entry.key && item.basis === entry.basis);
         // Preserve the actual order of source messages even if the model returns readings in reverse order.
-        const readings = applied ? [] : ledgerReadings.filter(r => r?.characterId === characterId && r.key === entry.key);
+        const readings = applied || entry.retained ? [] : ledgerReadings.filter(r => r?.characterId === characterId && r.key === entry.key);
+        const first = current.at(-1);
+        if (!row && !applied && !readings.length && entry.initial && first?.messageIndex === 0 && first.speakerId === characterId) {
+            const { rawText, quote } = entry.initial;
+            const reading = { rawText, quote, evidenceId: sha256(JSON.stringify([characterId, currentUserId, entry.declarationSource, quote, entry.key])) };
+            const seed = settle(entry, null, reading, first, turnId, undefined, diagnostics, authorScale);
+            if (seed) row = { ...seed.current, origin:'card', sourceId:entry.declarationSource, messageIndex:0 };
+        }
         if (!row && !applied && !readings.length) {
             const earlier = authorBaseline.filter(r => r?.characterId === characterId && r.targetId === currentUserId
                 && r.key === entry.key && r.origin === 'history' && text(r.sourceId) && text(r.quote) && text(r.messageRef)
@@ -211,7 +257,7 @@ export function reduceAuthorRelationshipTurn(previous, {
                     r.passageStart, r.passageEnd) === r.evidenceId);
             if (earlier.length === 1) {
                 const [reading] = earlier;
-                const seed = settle(entry, null, reading, { isUser: false }, turnId, undefined, diagnostics);
+                const seed = settle(entry, null, reading, { isUser: false }, turnId, undefined, diagnostics, authorScale);
                 if (seed) row = { ...seed.current, origin: 'history', messageIndex: reading.messageIndex,
                     messageRef: reading.messageRef, sourceId: reading.sourceId };
             }
@@ -223,7 +269,7 @@ export function reduceAuthorRelationshipTurn(previous, {
                 if (!text(reading.evidenceId) || !text(reading.messageRef) || !text(reading.quote)
                     || !msg.text?.includes(reading.quote) || seen.has(reading.evidenceId)) continue;
                 seen.add(reading.evidenceId);
-                const result = settle(entry, row, reading, msg, turnId, turnStartValue, diagnostics);
+                const result = settle(entry, row, reading, msg, turnId, turnStartValue, diagnostics, authorScale);
                 if (!result) continue;
                 const { afterBand } = result;
                 if (entry.field && band(row?.band) && band(afterBand) && row.band !== afterBand) {
@@ -242,6 +288,10 @@ export function reduceAuthorRelationshipTurn(previous, {
         if (!row) continue;
         state.entries.push(row);
         if (!entry.field) continue;
+        if (authorScale) {
+            if (finite(row.value) && !row.scaleMismatch) fields[entry.field] = row.value;
+            continue;
+        }
         if (row.scaleMismatch || (row.denominator !== undefined && !entry.range)) {
             incompatible.add(entry.field);
             if (!entry.range) diagnostics.push({ code: 'missing-author-projection-range', key: entry.key });
@@ -256,5 +306,6 @@ export function reduceAuthorRelationshipTurn(previous, {
         }
     }
     state.turnId = turnId;
-    return { state, fields, mappedFields: [...mappings.values()].map(entry => entry.field).filter(field => field && !incompatible.has(field)), changes, diagnostics };
+    return { state, fields, ...(authorScale && { authorScale: true }),
+        mappedFields: [...mappings.values()].map(entry => entry.field).filter(field => field && !incompatible.has(field)), changes, diagnostics };
 }

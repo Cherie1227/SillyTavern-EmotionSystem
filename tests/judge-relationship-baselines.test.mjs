@@ -166,6 +166,91 @@ test('综合旧楼与当轮证据时保留核准出处，一段证据被过滤�
     assert.deepEqual(readings(parse({ ...f, bootstrapHistory: [] }, [row([basis])])), []);
 });
 
+test('失效的辅助引文不撤销可以独立成立的关系初值', () => {
+    const primary = '许秋一向喜欢林澄。';
+    const retained = '许秋一直很珍惜林澄。';
+    const evidence = [{source:'history',messageRef:'valid',quote:retained},
+        {source:'history',messageRef:'not-in-chat',quote:'不存在的来源'}];
+    const result = parse(frame(primary,{bootstrapHistory:[{messageRef:'valid',messageIndex:1,speakerId:actor,text:retained}]}),
+        [row([{ ...input('liking', 36, primary), supportingEvidence:evidence }])]);
+    assert.deepEqual(readings(result).map(reading=>[reading.value,reading.quote,reading.supportingEvidence.map(item=>item.quote)]),
+        [[36, primary, [retained]]]);
+    assert.ok(result.diagnostics.some(item=>item.code==='unverified-relationship-baseline'));
+});
+
+test('通用熟悉度的引文独立明示阶段时，附带的复述不会使其失效', () => {
+    const quote = '许秋和林澄是熟人。';
+    const initialization = { source:'current', messageRef:'m', quote, stage:2, position:0.4,
+        stageBasis:{ owner:'许秋',target:'林澄',observed:true,fact:quote,indicator:'长期认识',reason:'两人明确是熟人。' } };
+    const result = nomination => parse(frame(quote), [row([], {initialization:nomination})]).sections.relationship.characters[0];
+    assert.equal(result(initialization).initialization.stage, 2);
+    assert.equal(result({ ...initialization,stageBasis:{ ...initialization.stageBasis,target:'另一位玩家' } }).initialization, undefined);
+});
+
+test('好感可借紧邻具名叙述解析双人指代，其他角色进入当前叙述后须有独立归属', () => {
+    const quote = '他始终把她放在心上，也曾设想不再见面。';
+    const evidence = { actorQuote:'他', targetQuote:'她', predicateQuote:'始终把她放在心上',
+        reason:'这一分句写已有的偏爱，后半句写过往设想。' };
+    const check = text => readings(parse(frame(text, {relationshipBasisVersion:1}), [
+        row([{ ...input('liking',35,quote), fieldEvidence:evidence }]),
+    ]));
+    assert.equal(check('许秋与林澄一起离开工坊。' + quote)[0]?.value, 35);
+    assert.deepEqual(check('许秋与林澄一起离开工坊。叶可刚回来，' + quote), []);
+});
+
+test('熟悉度可引用完整事实分句及紧邻归属，摘要与超出送审范围的指代无效', () => {
+    const quote = '他们每天都把材料一同搬回工作台';
+    const text = '许秋与林澄一起停下。熄灯后，' + quote + '，早已熟悉上下工的时刻。';
+    const initialization = { source:'current',messageRef:'m',quote,stage:2,position:0.4,
+        stageBasis:{ owner:'许秋',target:'林澄',observed:true,fact:quote,
+            indicator:'每天都把材料一同搬回工作台',reason:'同一对人在多日实际共同收工。' } };
+    const read = (f, nomination = initialization) => parse(f,[row([], {initialization:nomination})])
+        .sections.relationship.characters[0]?.initialization;
+    assert.equal(read(frame(text))?.stage, 2);
+    assert.equal(read(frame(text),{ ...initialization, stageBasis:{ ...initialization.stageBasis, indicator:'两人长期合作' } }),undefined);
+    const [current] = frame(text).current;
+    assert.equal(read(frame(text, {current:[{ ...current, excerpts:[quote] }]})),undefined);
+});
+
+test('熟悉度可用另一条已获准的原文澄清同一往来的指代，保留两处出处', () => {
+    const quote = '最近确实经常同他沿着岸堤遛狗。';
+    const past = '许秋和林澄当天刚在岸堤遛狗。';
+    const f = frame(quote, { bootstrapHistory:[{messageRef:'o',messageIndex:1,speakerId:actor,text:past}] });
+    const reference = {source:'history',messageRef:'o',quote:past,detail:'岸堤遛狗',reason:'两处说的是这对人物反复参与的同一活动。'};
+    const initialization = {source:'current',messageRef:'m',quote,stage:2,position:0.45,
+        stageBasis:{owner:'许秋',target:'林澄',observed:true,reason:'角色与玩家已有经常来往的事实。',reference}};
+    const read = (source, nomination=initialization) =>
+        parse(source,[row([], {initialization:nomination})]).sections.relationship.characters[0]?.initialization;
+    assert.equal(read(f)?.stageBasis.reference.messageRef,'o');
+    assert.equal(read({...f,bootstrapHistory:[]}),undefined);
+    assert.equal(read(f,{...initialization,stageBasis:{...initialization.stageBasis,reference:{...reference,detail:'另一件事'}}}),undefined);
+});
+
+test('角色条目明确表述珍视时建好感，身份与该形容不能单独证实信任', () => {
+    const entry = '{{user}}，最珍视的弟子兼继承人';
+    const proof = { source:'card', materialIndex:0, quote:entry, fieldEvidence:{targetQuote:'{{user}}',
+        predicateQuote:'最珍视的弟子兼继承人',reason:'称为继承人，推断有较高信任。'} };
+    const f = frame('天气晴朗。', { relationshipBasisVersion:1 });
+    f.roles[0].materials = [entry];
+    const result = parse(f, [row([{ ...proof, field:'liking', value:75 }, { ...proof, field:'trust', value:75 }])]);
+    assert.deepEqual(readings(result).map(item=>[item.field,item.value]), [['liking',75]]);
+    assert.ok(result.diagnostics.some(item=>item.code==='unverified-relationship-baseline'&&item.fields?.includes('trust')));
+});
+
+test('独占角色档案里的完整玩家条目采纳已有好感，通用资料和截断条目沿原规则复核', () => {
+    const quote = '{{user}}，最珍视的学生';
+    const text = '工作：抄录远方来信\n与玩家的关系：\n  - "' + quote + '"\n其他设定：天气已转晴。';
+    const nomination = {field:'liking',value:72,source:'card',materialIndex:0,quote,
+        fieldEvidence:{actorQuote:'许秋',targetQuote:'{{user}}',predicateQuote:'最珍视',reason:'角色自己的资料明确写出珍视。'}};
+    const source = frame('许秋坐在书桌旁。');
+    const read = (material, shared, value = nomination) => readings(parse({...source,roles:[{...source.roles[0],materials:[material],
+        ...(shared && {baselineOnlyMaterialIndexes:[0]})}]},[row([value])]));
+    assert.equal(read(text,false)[0]?.value,72);
+    assert.deepEqual(read(text,true),[]);
+    assert.deepEqual(read(text,false,{...nomination,quote:'{{user}}，最珍视的'}),[]);
+    assert.deepEqual(read(text,false,{...nomination,field:'trust'}),[]);
+});
+
 test('六项原有态度逐项归属、保留区间内数值，积怨和英文都可单独取证', () => {
     const facts = [
         input('liking', 34.7, '许秋一直很喜欢林澄。'), input('trust', -42.3, '许秋对林澄一向心存戒备。'),

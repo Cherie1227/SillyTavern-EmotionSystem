@@ -9,7 +9,8 @@ import { parseJudgeResponse } from '../src/judge/response.js';
 import { createChatArchive } from '../src/platform/chat-archive.js';
 import { authorEntriesForTurn } from '../src/settings.js';
 import { buildTurnInjection } from '../src/domain/injection/index.js';
-import { bootstrapAuthorStatuses } from '../src/platform/bootstrap-author.js';
+import { authorStagesBefore, bootstrapAuthorStatuses, prepareTurnAuthorStatuses } from '../src/platform/bootstrap-author.js';
+import { buildJudgeRequest } from '../src/judge/request.js';
 import { reduceAuthorRelationshipTurn } from '../src/domain/author-relationship.js';
 
 const characterId = 'actor';
@@ -34,6 +35,30 @@ const frame = {
 const read = (activeText, overrides = {}, sources = [source]) => readAuthorStatus({
     ...frame, current: [current(filterJudgeText(activeText).text)], ...overrides,
 }, { sources, activeText });
+
+test('作者阶段和登记读数只能作为作者状态，真实反应仍能单独计分', () => {
+    const plain = '当前关系阶段：拉扯。';
+    const narrative = '小叶看见列车取消，有些担心赶不上与小程的约定。';
+    const markup = plain + '\n' + narrative + '\n' + played;
+    const text = filterJudgeText(markup).text;
+    const input = { ...frame, roles: [{ ...frame.roles[0], modules: ['emotion', 'relationship'] }],
+        current: [{ messageRef:'u', speakerId:player, isUser:true, text:plain }, current(text)],
+        ledgerEntries: [{ characterId, targetId: player, key:'当前关系阶段', kind:'stage', stages:[{ name:'拉扯' }] }] };
+    const [author] = readAuthorStatus(input, { sources:[source], activeText:markup });
+    const reading = author.readings.find(row => row.key === '攻略值');
+    const stimulus = (quote, factQuote) => ({ rootId:'anxiety',
+        stimulus: [{ sourceId:quote, strength:40, messageRef:'m', quote, factQuote }] });
+    const response = {
+        emotion: { characters:[{ characterId, roots:[stimulus(plain), stimulus(reading.quote),
+            stimulus(plain + '\n' + narrative, narrative)] }] },
+        external: { ledgerReadings:[{ characterId, messageRef:'u', key:'当前关系阶段', stageName:'拉扯', quote:plain }] },
+    };
+    const result = parseJudgeResponse(JSON.stringify(response), { ...input, authorReadouts:author.readings });
+    const roots = result.sections.emotion.characters[0].roots;
+    assert.deepEqual(roots.flatMap(row => row.stimulus.map(value => value.factQuote)), [narrative]);
+    assert.equal(result.diagnostics.filter(row => row.code === 'author-readout-is-not-an-observation').length, 2);
+    assert.equal(result.sections.external.ledgerReadings[0].stageName, '拉扯');
+});
 
 test('建档恢复最后一个可证的作者值，保持历史出处；当前相同或冲突的格子不会重复映射', () => {
     const reply = { mes: '小叶走向车站，查看电子屏上的到站时间。' };
@@ -86,11 +111,18 @@ test('普通下一楼只继承同一玩家和同一作者规则的上楼快照�
     const carry = opts => bootstrapAuthorStatuses({chat:[]},second,{...options,previousStatuses,...opts}).get(characterId);
     assert.equal(carry({}).author.readings.find(row => row.key === '攻略值').rawText,'27%');
     assert.equal(carry({}).authorBaseline,undefined);
+    const stagesBefore = authorStagesBefore(second.frame, [source], previousStatuses, {});
+    assert.deepEqual(stagesBefore.map(row=>[row.stageName,row.messageIndex]), [['拉扯',0]]);
+    assert.deepEqual(authorStagesBefore(second.frame, [{ ...source, stages:['新作者规则'] }], previousStatuses, {}), []);
+    const request = buildJudgeRequest({ ...second.frame, authorStagesBefore:[...stagesBefore,
+        { ...stagesBefore[0], targetId:'other' }] });
+    assert.deepEqual(JSON.parse(request.at(-3).content).authorStagesBefore, stagesBefore);
     assert.equal(carry({enabled:false}),undefined);
     assert.equal(carry({sources:[{...source,stages:['其他规则']}]}),undefined);
     assert.equal(carry({preprocessRules:[{mode:'exclude',format:'tag',pattern:'details'}]}),undefined);
     second.frame.currentUserId = 'other';
     assert.equal(carry({}),undefined);
+    assert.deepEqual(authorStagesBefore(second.frame, [source], previousStatuses, {}), []);
 });
 
 test('D8 real turn input carries a verified author cell through settlement without requiring a model to repeat it（R-X-12）', () => {
@@ -135,6 +167,49 @@ test('D8 real turn input carries a verified author cell through settlement witho
     } });
     assert.ok(conflict.diagnostics.some(row => row.code === 'conflicting-author-readings'));
     assert.deepEqual(conflict.characters[characterId].authorRelationship.state.entries, []);
+});
+
+test('自动接管保留 760/1000，停止通用好感计分并按作者阶段注入', () => {
+    const metric = '潮痕衡量小叶对小程由衷的喜爱，作者刻度为 0 至 1000，开场潮痕为 75。';
+    const materials = [{id:'rule',title:'关系规则',text:'关系阶段依次为纸船、过渡、星港。'}, {id:'score',title:'',text:metric}];
+    const authorPlan = {i:0, plan:{scopeQuote:'关系规则',orderQuote:materials[0].text,names:['纸船','过渡','星港'],reason:'作者定义的顺序。'}};
+    const authorMetric = {i:1,metrics:[{key:'潮痕',field:'liking',definitionQuote:metric,meaningQuote:'小叶对小程由衷的喜爱',
+        reason:'原文明确度量好感。',range:{min:0,max:1000,quote:'0 至 1000'},initial:{rawText:'75',quote:'开场潮痕为 75'}}]};
+    const assess = (prior, markup, messageIndex, proposed = []) => {
+        const text = filterJudgeText(markup).text;
+        const authorityFrame = {...frame,authorScale:true,bootstrapVersion:1,relationshipInputVersion:2,roles:[{...frame.roles[0],modules:['relationship']}],
+            current:[{...current(text),messageIndex,messageRef:'m' + messageIndex}]};
+        const decision = prepareTurnAuthorStatuses({}, {frame:authorityFrame,authorMarkup:markup},
+            [{characterId,materials}],true,{collectReview:true});
+        const statuses = decision.finish([{characterId,complete:true,rows:[authorPlan,authorMetric],readouts:proposed}],[characterId]);
+        return settleTurn(prior,{frame:authorityFrame,relationshipStatuses:statuses,sections:{relationship:{characters:[{
+            characterId,targetId:player, baselines:[{field:'liking',value:40,source:'current',quote:'不能当作者读数'}],effects:[],
+        }]}}});
+    };
+    const initial = assess(undefined,'小叶把借来的几本书放回窗旁架子，又低头核对从图书馆带回来的旧信。',0);
+    assert.equal(initial.characters[characterId].relationship.fields.liking,75);
+    const status = '小叶【航向:过渡】\n小叶 潮痕760/1000';
+    const next = assess(initial,status,1,[
+        {key:'航向',kind:'stage',rawText:'过渡',quote:'小叶【航向:过渡】',reason:'当前阶段。'},
+        {key:'潮痕',kind:'number',rawText:'760/1000',quote:'小叶 潮痕760/1000',reason:'本楼原值。'},
+    ]);
+    const actor = next.characters[characterId];
+    assert.equal(actor.relationship.fields.liking,760);
+    assert.equal(actor.authorRelationship.state.entries[0].denominator,1000);
+    assert.equal(actor.relationshipPresentation.author.stageName,'过渡');
+    assert.ok(!actor.relationshipState.entries.some(row=>row.field==='liking'));
+    const injection = buildTurnInjection({characters:next.characters,currentUserId:player,currentUserName:'小程',current:[],
+        roles:[{characterId,role:'char',characterName:'小叶',modules:{relation:{inject:true}}}]});
+    assert.ok(injection.xml.includes('过渡'));
+    assert.ok(!injection.xml.includes('760'));
+    const later = {...frame,authorScale:true,bootstrapVersion:1,relationshipInputVersion:2,roles:[{...frame.roles[0],modules:['relationship']}],
+        current:[{...current('小叶整理书架。'),messageRef:'m2',messageIndex:2}]};
+    const statuses = prepareTurnAuthorStatuses({}, {frame:later,authorMarkup:later.current[0].text},
+        [{characterId,unavailable:true}],true,{previousStatuses:[actor.relationshipPresentation]});
+    const paused = settleTurn(next,{frame:later,relationshipStatuses:statuses}).characters[characterId];
+    assert.equal(paused.relationship.fields.liking,760);
+    assert.equal(paused.relationshipPresentation.author.stageName,'过渡');
+    assert.deepEqual(paused.relationship.changes,[]);
 });
 
 test('从门槛前分支按本支读数回退，父分支重载按已锁阶段注入作者行为与关系（R-STOR-07、R-X-13、R-INJ-13、§10.7.6 第12项）', async () => {

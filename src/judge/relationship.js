@@ -1,6 +1,6 @@
 import { sha256 } from '../domain/history/digest.js';
-import { backgroundProvenance, exactEvidence, isRecord, nonempty, ownerNames } from './response-evidence.js';
-import { independentRelationshipSupport, readOpenRelationshipFact, verifiedPairBasis } from './relationship-effect-basis.js';
+import { backgroundProvenance, exactEvidence, isRecord, nonempty, ownerNames, restoreQuoteFormatting, uniqueSourceQuote } from './response-evidence.js';
+import { independentRelationshipSupport, readOpenRelationshipFact, relationshipPairBasisIssue } from './relationship-effect-basis.js';
 import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
 
 const grades = new Set(['daily', 'light', 'meaningful', 'major', 'decisive']);
@@ -401,6 +401,7 @@ export function relationshipSource(raw, characterId, targetId, context, { curren
         const role = context.roles.find(item => item.characterId === characterId);
         const materials = relationshipMaterialsOf(role);
         text = Number.isSafeInteger(raw.materialIndex) ? materials[raw.materialIndex] : null;
+        raw = restoreQuoteFormatting(raw, text);
         if (!text || !text.includes(raw.quote) || text.indexOf(raw.quote) !== text.lastIndexOf(raw.quote)) return null;
         evidence = { materialIndex: raw.materialIndex, quote: raw.quote, evidenceId: sha256(JSON.stringify([
             'relationship-material', characterId, targetId, raw.materialIndex, text, raw.quote,
@@ -420,6 +421,7 @@ export function relationshipSource(raw, characterId, targetId, context, { curren
     } else if (['current', 'history'].includes(raw.source) && !Object.hasOwn(raw, 'materialIndex')) {
         const messages = raw.source === 'history' ? context.bootstrapByRef : context.current;
         if (!messages?.has(raw.messageRef) || (raw.source === 'history' && messages.get(raw.messageRef)?.relationshipEligible === false)) return null;
+        raw = restoreQuoteFormatting(raw, messages.get(raw.messageRef)?.text);
         evidence = exactEvidence(raw, { ...context, current: messages, characterId });
         if (!evidence) return null;
         text = messages.get(evidence.messageRef).text;
@@ -434,28 +436,36 @@ export function relationshipSource(raw, characterId, targetId, context, { curren
 
 export function readRelationshipInitialization(raw, characterId, targetId, context) {
     if (raw === undefined) return null;
-    const invalid = () => context.report('unverified-relationship-initialization');
+    const invalid = (reason = 'assertion') => context.report('unverified-relationship-initialization', { characterId, reason });
     if (!isRecord(raw) || !Number.isInteger(raw.stage) || raw.stage < 0 || raw.stage > 4
         || !Number.isFinite(raw.position) || raw.position < 0 || raw.position > 1
         || (context.relationshipStageInitIds && !context.relationshipStageInitIds.includes(characterId))) return invalid();
     const source = relationshipSource(raw, characterId, targetId, context);
-    if (!source) return invalid();
+    if (!source) return invalid('quotation');
     const { text, evidence } = source;
     const card = raw.source === 'card';
-    const located = locate(text, raw.quote, evidence.passageStart);
+    const located = locate(text, evidence.quote, evidence.passageStart);
     const explicit = located && stageMatches(raw.stage, characterId, targetId, located.sentence, card, context);
     if (raw.stageBasis?.observed === false ||
         (nonempty(raw.stageBasis?.owner) && ![...ownerNames(characterId,context), ...(raw.source === 'card' ? ['{{char}}'] : [])].includes(raw.stageBasis.owner)) ||
-        (nonempty(raw.stageBasis?.target) && ![...ownerNames(targetId,context), ...(raw.source === 'card' ? ['{{user}}'] : [])].includes(raw.stageBasis.target))) return invalid();
-    if (isRecord(raw.stageBasis) && nonempty(raw.stageBasis.fact) && nonempty(raw.stageBasis.indicator)) {
-        const basis = raw.stageBasis;
-        if (!verifiedPairBasis(basis, source, characterId, targetId, context, raw.source === 'card')) return invalid();
+        (nonempty(raw.stageBasis?.target) && ![...ownerNames(targetId,context), ...(raw.source === 'card' ? ['{{user}}'] : [])].includes(raw.stageBasis.target))) return invalid('attribution');
+    const fact = uniqueSourceQuote(evidence.quote, raw.stageBasis?.fact ?? evidence.quote);
+    const indicator = fact && uniqueSourceQuote(fact, raw.stageBasis?.indicator ?? fact);
+    const basis = fact && indicator ? { ...raw.stageBasis, fact, indicator } : raw.stageBasis;
+    const reference = basis?.reference;
+    const detail = fact && uniqueSourceQuote(fact, reference?.detail);
+    const candidate = detail && /\p{L}/u.test(detail) && nonempty(reference?.reason) && nonempty(reference.quote)
+        && reference.quote.includes(detail) ? relationshipSource(reference, characterId, targetId, context) : null;
+    const linked = candidate && (!reference.evidenceId || reference.evidenceId === candidate.evidence.evidenceId) ? candidate : null;
+    const issue = relationshipPairBasisIssue(basis, source, characterId, targetId, context, card, true, linked?.evidence);
+    if (!issue) {
         return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence,
             ...(!explicit && basis.stated !== true && { basis: 'interaction' }),
             stageBasis: { owner: basis.owner, target: basis.target, observed: true, fact: basis.fact, indicator: basis.indicator,
-                reason: basis.reason } };
+                reason: basis.reason, ...(linked && { reference: { source: reference.source, detail,
+                    reason: reference.reason, ...linked.evidence } }) } };
     }
-    if (!explicit && !narrativeStageMatches(raw.stage, characterId, targetId, text, evidence, card, context)) return invalid();
+    if (!explicit && !narrativeStageMatches(raw.stage, characterId, targetId, text, evidence, card, context)) return invalid(issue);
     return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence, ...(!explicit && { basis: 'interaction' }) };
 }
 

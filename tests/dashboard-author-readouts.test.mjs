@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { primaryRelationshipLedger, relationshipReadouts } from '../dashboard/author-readouts.js';
+import { authorRelationshipField, primaryRelationshipLedger, relationshipReadouts } from '../dashboard/author-readouts.js';
 import { relationshipStateLabel } from '../src/panel/relationship-state-label.js';
 import { readRelationshipStatus } from '../src/judge/relationship-status.js';
 
@@ -30,6 +30,15 @@ test('作者规则冻结后保留实际入账值及单位，选择当前阶段�
     assert.deepEqual(relationshipReadouts({ readings }, saved, defined, 'actor', 'player'),
         [{ key:'温度', amount:'35', suffix:'%', fromCurrent:false }]);
     assert.equal(primaryRelationshipLedger(readings, saved, defined, '重逢'), '另一套');
+});
+
+test('接管后的刻度、单位和档位来自作者，未知范围仍显示原始读数', () => {
+    const author = { authorScale:true, mappedFields:['liking'] };
+    assert.deepEqual(authorRelationshipField(author,'liking',{range:[0,1000],stageName:'相契'},760),
+        {label:'760',level:'相契',range:[0,1000],rangeLabel:'0 至 1000',position:0.76});
+    assert.deepEqual(authorRelationshipField(author,'liking',{unit:'%'},0),
+        {label:'0%',level:null,range:null,rangeLabel:'',position:null});
+    assert.equal(authorRelationshipField(author,'trust',{},76),null);
 });
 
 test('关系页和判定卡保留当下称谓和标准身份，旧记录及后来的离婚照常显示', () => {

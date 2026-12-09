@@ -148,26 +148,29 @@ export async function loadCharacterAuthorSources(context, roles, { settings, loa
         const linkedBooks = reads.flatMap(result => result.status === 'fulfilled' && result.value.entries ? [result.value] : []);
         const actor = people.find(person => person.characterId === card.avatar);
         const rawMaterials = authorReviewMaterials(card, linkedBooks);
-        const materials = includeProfiles && actor ? rawMaterials.flatMap(material => {
+        const roleMaterials = options => actor ? rawMaterials.flatMap(material => {
             const [origin, book, field] = JSON.parse(material.id);
             const common = origin === 'worldbook' && bookOwners.get(book)?.size > 1;
-            return roleProfileMaterials([{ ...material, sharedBook: common }], actor, people).map((text, part, spans) => ({
+            return roleProfileMaterials([{ ...material, sharedBook: common }], actor, people, options).map((text, part, spans) => ({
                 ...material, text, field: origin === 'card-field' ? field : undefined,
                 id: spans.length === 1 ? material.id : JSON.stringify([material.id, part]),
             }));
         }) : rawMaterials;
+        const materials = roleMaterials({ authorRules: true });
+        const profiles = includeProfiles ? roleMaterials() : [];
         const source = relationship.has(card.avatar) ? registerAuthorMaterials(card.avatar,
             materials.map(({ id:sourceId, title, text }) => ({ sourceId, title, text })), context.name1) : null;
         const result = includeMaterials || includeProfiles ? { ...source, characterId:card.avatar,
             ...(includeMaterials && relationship.has(card.avatar) && { materials }),
             ...(includeProfiles && actor && {
-                profiles: [...new Set(materials.filter(record => record.field !== 'scenario').map(({ text }) => text))],
-                baselineOnly: [...new Set(materials.filter(record => !record.field).map(({ text }) => text))],
-                relationshipProfiles: materials.filter(record => record.field === 'scenario').map(({ text }) => text),
+                profiles: [...new Set(profiles.filter(record => record.field !== 'scenario').map(({ text }) => text))],
+                baselineOnly: [...new Set(profiles.filter(record => !record.field).map(({ text }) => text))],
+                relationshipProfiles: profiles.filter(record => record.field === 'scenario').map(({ text }) => text),
             }),
         } : source;
-        if (linkedBooks.length < reads.length && !source?.stages?.length && !source?.stageConflict) {
-            return { ...result, characterId:card.avatar, unavailable:true };
+        if (linkedBooks.length < reads.length) {
+            return { ...result, characterId:card.avatar,
+                ...(materials.length ? { incomplete: true } : { unavailable: true }) };
         }
         return result;
     }));

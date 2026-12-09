@@ -68,6 +68,7 @@ test('ordered stage definition is registered even if the card uses no status tem
         content: '【任务期 → 动摇期】的转换条件\n【任务期】\n【动摇期】\n【谋划期】\n【确定期】',
     })), {
         characterId: 'actor.png', templates: [], stages: ['任务期', '动摇期', '谋划期', '确定期'],
+        stageSources: [JSON.stringify(['card','actor.png','10'])],
     });
     assert.equal(collectAuthorLedgerSources(card({ ...stageRule, comment: '通用任务步骤' })), null);
 });

@@ -142,7 +142,7 @@ export async function replayArchive(active, reduce, head) {
     return state;
 }
 
-export async function appendArchive(aligned, { input, summary, state, presentation, currentUserId, rulesVersion, hotLimit }) {
+export async function appendArchive(aligned, { input, summary, state, presentation, currentUserId, rulesVersion, hotLimit, judgedAt }) {
     if (!Number.isSafeInteger(hotLimit) || hotLimit < 1) throw new Error('invalid-archive-window');
     const position = aligned.index.entries.length - 1;
     const entry = aligned.index.entries[position];
@@ -158,6 +158,7 @@ export async function appendArchive(aligned, { input, summary, state, presentati
         ...(checkpoint && { checkpoint: copy(state) }) };
     const stateDigest = sha256(JSON.stringify(state));
     const row = { id, messageId, variant, prefix, currentUserId, rulesVersion, previousId, checkpoint, payload,
+        ...(Number.isFinite(judgedAt) && { judgedAt }),
         ...(input.frame?.bootstrapVersion && { reviewVisibility: aligned.visibility[position] }),
         ...(summary !== undefined && { summaryDigest: sha256(JSON.stringify(summary)) }),
         ...(presentation && { presentationDigest: sha256(JSON.stringify(presentation)) }),

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { turnEventHandlers } from '../src/platform/events.js';
 import { replyRecall } from '../src/platform/anima-recall.js';
+import { claimReplyFinalization, waitForVeridisReply } from '../src/platform/reply-finalization.js';
 import { buildJudgeRequest } from '../src/judge/request.js';
 import { buildJudgeTurn } from '../src/platform/judge-turn.js';
 import { runJudgement } from '../src/judge/run.js';
@@ -12,12 +13,12 @@ const template = '<recalledMemories>固定说明\n{{chatHistory}}</recalledMemor
 const past = '远行之前他托人寄过一张车票。';
 const recent = '双方约定在山脚见面。';
 const today = '林深看见雨从窗外落下，想起当时没有赶到车站，此刻感到内疚。';
-function fixture() {
+function fixture(options = {}) {
     const context = {chatId:'聊天一',characterId:'1',chatMetadata:{world_info:'本聊天书'},chat:[],
         extensionSettings:{anima_memory_system:{rag:{injection_settings:{template}}}}};
     const runtime = {run:async () => {},refresh() {},pending() {}};
     const live = turnEventHandlers({getContext:()=>context,getCurrentUserId:async ()=>'persona:a',
-        getConfig:()=>({enabled:true}),runtime,onGeneration(){},onHistoryChanged(){},resetChat(){},report:assert.fail});
+        getConfig:()=>({enabled:true}),runtime,onGeneration(){},onHistoryChanged(){},resetChat(){},report:assert.fail,...options});
     const entry = (a,b,world='本聊天书') => Object.freeze({comment:entryName,world,
         content:template.replace('{{chatHistory}}',a).replace('{{recent_history}}',b)});
     return {context,live,entry};
@@ -117,6 +118,67 @@ test('只快照主模型实际收到的召回段，原条目删除后重判与�
     message.mes = today;
     message.extra = message.swipe_info[0].extra;
     assert.deepEqual(replyRecall(context,0,'persona:a'),{immediateHistory:recent});
+});
+
+test('等待实际改写后手动与自动共用同一回复，保留原召回，原生改字后只更新该变体', async () => {
+    let finish;
+    const runs = [];
+    const pending = new Promise(resolve => { finish = resolve; });
+    const { context, live, entry } = fixture({
+        waitForRewrite: () => pending,
+        runtime: { run: async () => runs.push(context.chat.at(-1).mes), refresh() {}, pending() {} },
+    });
+    await live.GENERATION_STARTED('normal',{},false);
+    const active = entry(past, recent);
+    live.WORLD_INFO_ACTIVATED([active]);
+    live.CHAT_COMPLETION_PROMPT_READY({ chat: [{ role:'system', content:active.content }] });
+    const reply = { name:'林深', mes:today, swipe_id:0, swipes:[today,'另一变体'], swipe_info:[{ extra:{} },{ extra:{} }] };
+    context.chat.push(reply);
+    live.MESSAGE_RECEIVED(0, 'normal');
+    live.MESSAGE_RECEIVED(0, 'normal');
+    const manual = claimReplyFinalization(reply);
+    assert.ok(manual);
+    assert.deepEqual(runs, []);
+    reply.mes = today.replace('窗外', '屋檐');
+    reply.swipes[0] = reply.mes;
+    finish(true);
+    assert.equal(await manual, true);
+    assert.deepEqual(runs, []);
+    assert.deepEqual(replyRecall(context, 0, 'persona:a'), { recalledMemories:past, immediateHistory:recent });
+    reply.mes = reply.mes.replace('屋檐', '檐下');
+    reply.swipes[0] = reply.mes;
+    assert.equal(replyRecall(context, 0, 'persona:a'), null);
+    await live.MESSAGE_EDITED(0);
+    assert.deepEqual(replyRecall(context, 0, 'persona:a'), { recalledMemories:past, immediateHistory:recent });
+    reply.swipe_id = 1;
+    await live.MESSAGE_EDITED(0);
+    assert.equal(replyRecall(context, 0, 'persona:a'), null);
+});
+
+test('等待改写队列真实完成，另一楼或其他聊天的任务不会阻塞；终止后可继续', async () => {
+    const message = { name:'林深', mes:today };
+    const chat = [message], controller = new AbortController();
+    const target = { chat, message, index:0, signal:controller.signal };
+    const session = { generationId:'g', chatRef:chat, messageRef:message, messageId:0,
+        finalSource:'message', phase:'direct', requestState:'succeeded' };
+    const lifecycle = { getActive:() => session, getSession:() => session };
+    const state = { pendingApply:{ task:{ generationId:'g', messageRef:message } } };
+    const load = async () => ({ lifecycle, state });
+    assert.equal(await waitForVeridisReply(load, { ...target, chat:[] }), false);
+    assert.equal(await waitForVeridisReply(load, { ...target, index:1 }), false);
+    let settled = false;
+    const ready = waitForVeridisReply(load, target).then(result => { settled = true; return result; });
+    await Promise.resolve();
+    assert.equal(settled, false);
+    delete state.pendingApply;
+    assert.equal(await ready, true);
+    session.requestState = 'cancelled';
+    state.runningTask = { generationId:'g', messageRef:message };
+    assert.equal(await waitForVeridisReply(load, target), true);
+    delete state.runningTask;
+    session.phase = 'cancelled';
+    assert.equal(await waitForVeridisReply(load, target), false);
+    assert.equal(await waitForVeridisReply(async () => null, target), false);
 });
 
 test('接入楼很短时仍可用切片建档，短楼不领取当轮观察证据', async () => {

@@ -151,6 +151,12 @@ function relationshipNodes(c, previous, currentUserId, currentUserName) {
         && c.authorRelationship.state.characterId === c.characterId ? c.authorRelationship : null;
     const mapped = new Set(author?.mappedFields ?? []);
     const nodes = [];
+    const currentStage = c.relationshipPresentation?.author;
+    if (currentStage?.targetId === currentUserId && currentStage.characterId === c.characterId
+        && printable(currentStage.stageName) && !/\p{Decimal_Number}/u.test(currentStage.stageName)) {
+        nodes.push({ part: 'relationship', id: 'stage', target: currentUserId, score: 0,
+            xml: node('relationship', { target: currentUserName, field: 'stage', level: currentStage.stageName }) });
+    }
     for (const field of RELATIONSHIP_FIELDS) {
         const alternate = mapped.has(field);
         if (!alternate && native?.unobservedFields?.includes(field)) continue;
@@ -161,10 +167,13 @@ function relationshipNodes(c, previous, currentUserId, currentUserName) {
         const prior = previous?.relationship?.targetId === currentUserId && !previous.relationship.unobservedFields?.includes(field)
             ? previous.relationship.fields?.[field] : undefined;
         const xml = node('relationship', { target: currentUserName, field, level, trend: alternate ? null : trend(value, prior) });
-        nodes.push({ part: 'relationship', id: field, target: currentUserId, score: finite(value) ? Math.abs(value) : 0,
+        nodes.push({ part: 'relationship', id: field, target: currentUserId,
+            score: alternate && author.authorScale ? 0 : finite(value) ? Math.abs(value) : 0,
             fresh: native?.changes?.some(e => e.field === field && e.kind === 'event'), xml });
     }
-    return nodes.sort(compareNodes).slice(0, p('P-INJ-03'));
+    const stage = nodes.find(item => item.id === 'stage');
+    return [...(stage ? [stage] : []), ...nodes.filter(item => item !== stage).sort(compareNodes)]
+        .slice(0, p('P-INJ-03'));
 }
 
 function personalityNodes(c, previous) {

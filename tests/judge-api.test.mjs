@@ -43,6 +43,31 @@ test('CUSTOM 判定使用基础地址、应用专用鉴权与每次实际输出�
     assert.deepEqual(result.usage, { total_tokens: 3 });
 });
 
+test('OpenAI 官方连接使用实际输出限额，转发 GPT-6.2 推理参数且保留其他端点参数', async t => {
+    const posted = [];
+    const inspected = [];
+    mockHost(t, async (_url, init) => {
+        posted.push(JSON.parse(init.body));
+        return completion('{}', 'stop');
+    });
+    const official = { ...config, apiUrl:'https://api.openai.com/v1' };
+    for (const cfg of [{ ...official, model:'gpt-6.2-sol' }, { ...official, model:'gpt-4.1' },
+        { ...config, model:'gpt-6.2-sol', apiUrl:'https://api.openai.com.proxy.example/v1', stream:true }]) {
+        await callDirect(cfg, messages, { maxTokens:1600, onRequest: row => inspected.push(row.input) });
+    }
+    assert.equal(posted.length, 3);
+    assert.deepEqual(JSON.parse(posted[0].custom_include_body), { max_completion_tokens:1600, reasoning_effort:'low' });
+    assert.equal(posted[0].max_tokens, undefined);
+    assert.equal(posted[0].temperature, undefined);
+    assert.equal(inspected[0].reasoning_effort, 'low');
+    assert.equal(inspected[0].max_completion_tokens, 1600);
+    assert.equal(posted[1].max_completion_tokens, 1600);
+    assert.equal(posted[1].temperature, 0.3);
+    assert.equal(posted[2].max_tokens, 1600);
+    assert.equal(posted[2].custom_include_body, undefined);
+    assert.equal(posted[2].stream, true);
+});
+
 test('模型列表复用同一 CUSTOM 地址和鉴权，宿主成功时直连兜底不运行（判定调用契约 §5.5 连接，自包含用例 R-TST-05）', async t => {
     const fetch = mockHost(t, async (url, init) => {
         assert.equal(url, statusPath);
@@ -140,6 +165,17 @@ function byteResponse(text, { chunkSize = 1, close = true, onCancel, contentType
         cancel: onCancel,
     }), { headers: contentType ? { 'content-type': contentType } : {} });
 }
+
+test('分段正文按次序组装，流式和非流都只使用正文分段', async t => {
+    const content = [{ type:'text', text:'{"state":' }, { type:'thinking', text:'仅推理' },
+        { type:'text', text:'{}}' }];
+    const replies = [completion(content, 'stop'), byteResponse(pack(delta(content, 'stop')) + 'data: [DONE]\n\n'),
+        completion([{ type:'thinking', text:'仅推理' }], 'stop')];
+    mockHost(t, async () => replies.shift());
+    assert.equal((await callDirect(config, messages)).content, '{"state":{}}');
+    assert.equal((await callDirect({ ...config, stream:true }, messages)).content, '{"state":{}}');
+    await assert.rejects(callDirect(config, messages), { kind:'parse' });
+});
 
 test('流式回包按 UTF-8、CR/LF/CRLF、跨行数据和候选序号复原，保留终止帧后的用量', async t => {
     const events = '\uFEFF: heartbeat\r\nid: 2\r\n\r\n'

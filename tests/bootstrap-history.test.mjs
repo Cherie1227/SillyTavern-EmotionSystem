@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
 import { buildJudgeTurn } from '../src/platform/judge-turn.js';
-import { readBootstrapHistory, isBootstrapHistoryCurrent, matchesAnimaBackground, listAnimaBackgrounds, historicalPersonaId } from '../src/platform/bootstrap-history.js';
+import { readBootstrapHistory, isBootstrapHistoryCurrent, matchesAnimaBackground, listAnimaBackgrounds, historicalPersonaId, markAnimaBackgrounds } from '../src/platform/bootstrap-history.js';
 import { readAnimaMemories } from '../src/platform/anima-memory.js';
 
 const bookName = '春夏_-_2026-11';
@@ -127,6 +127,22 @@ test('当前聊天全量切片直接建档；不读取历史正文或召回容�
     assert.equal(isBootstrapHistoryCurrent(result, options), true);
     options.context.chatMetadata.anima_last_summarized_id++;
     assert.equal(isBootstrapHistoryCurrent(result,options),false);
+});
+
+test('可同时指定多条关系背景，未选切片仍保留，旧玩家资料不能成为当前人物对的背景', async () => {
+    const options = { ...scenario(), useAnima: true, fetchImpl: async url => url.endsWith('/export_collection')
+        ? new Response(null, { status: 404 })
+        : bm25([summary, '林深对小青说明自行回家的安排。', '林深将小青借给他的书放回书架。'].map(
+            (text, index) => ({ text, batch_id: index + 1, index: (index + 1) + '_1' }))) };
+    const source = await readBootstrapHistory(options);
+    const refs = [source.animaFacts[0].messageRef, source.animaFacts[2].messageRef];
+    const choice = { characterId: 'lin', targetId: 'u', refs };
+    const selected = markAnimaBackgrounds(source, choice, 'u');
+    assert.deepEqual(selected.map(row => row.relationshipBackgroundFor ?? null), ['lin', null, 'lin']);
+    assert.deepEqual(selected.map(row => row.text), source.history.map(row => row.text));
+    assert.deepEqual(markAnimaBackgrounds(source, { ...choice, refs: [] }, 'u'), source.history);
+    assert.deepEqual(markAnimaBackgrounds(source, choice, '另一个人'), source.history);
+    assert.deepEqual(markAnimaBackgrounds(source, { ...choice, characterId: 'other' }, 'u'), source.history);
 });
 
 test('历史原楼隐藏时可引用本聊天切片，未定日期的手工范围、未来及其他聊天均排除', async () => {

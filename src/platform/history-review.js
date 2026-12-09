@@ -23,6 +23,7 @@ export function historyReviewBatches(rows) {
             }
             batch.push({ messageRef: row.messageRef, speaker: row.speaker, isUser: row.isUser,
                 ...(row.speakerId && { speakerId: row.speakerId }),
+                ...(row.relationshipBackgroundFor && { relationshipBackgroundFor: row.relationshipBackgroundFor }),
                 ...(row.relationshipEligible === false && { relationshipEligible: false }), start, text });
             length += text.length;
             if (start + text.length === row.text.length) break;
@@ -82,6 +83,7 @@ function passages(ranges, originals) {
         }
         for (const [start, end] of merged) result.push({ messageRef, speaker: row.speaker, isUser: row.isUser,
             ...(row.speakerId && { speakerId: row.speakerId }),
+            ...(row.relationshipBackgroundFor && { relationshipBackgroundFor: row.relationshipBackgroundFor }),
             ...(row.relationshipEligible === false && { relationshipEligible: false }), start, text: row.text.slice(start, end) });
     }
     return result;
@@ -99,6 +101,8 @@ export async function reviewHistory(rows, { call, roles, knownTargets, player, c
         config.maxTokens, config.judgePromptPrefix]));
     const batchKeys = batches.map(batch => sha256(JSON.stringify(batch)));
     const slot = 'emov2:review:' + sha256(JSON.stringify(scope));
+    const prompt = rows.some(row => row.relationshipBackgroundFor) ? instructions
+        + ' 标有 relationshipBackgroundFor 的 Anima 切片是玩家希望重点参考的关系背景，优先保留对应角色与当前玩家有关的原句以及后来对这些事实的更正。' : instructions;
     let completed = 0, saved = [];
     try {
         const cached = JSON.parse(storage?.getItem(slot) ?? 'null');
@@ -118,7 +122,7 @@ export async function reviewHistory(rows, { call, roles, knownTargets, player, c
         const sources = [...passages(saved, originals), ...batches[completed]];
         const messages = [
             ...(config.judgePromptPrefix?.trim() ? [{ role: 'system', content: config.judgePromptPrefix }] : []),
-            { role: 'system', content: instructions },
+            { role: 'system', content: prompt },
             { role: 'user', content: JSON.stringify({ roles, player, sources: sources.map(({ start, ...row }) => row) }) },
         ];
         const wire = encode(messages);

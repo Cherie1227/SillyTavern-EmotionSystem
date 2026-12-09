@@ -168,6 +168,47 @@ test('T-INT-05 shared passage has one primary fact, separate actors and position
     assert.deepEqual(settleTurn(undefined, { ...turn, sections: accepted.sections }), state);
 });
 
+test('明确的当轮事实可分别作用于两个模块，仍排除同一来源的相反情绪变化', () => {
+    const fact = '许秋有条不紊地整理物品，看到东西一件件归位便笑了。';
+    const turn = input(undefined, 'one-fact', fact);
+    turn.frame.turnEvidenceVersion = 1;
+    const proof = { quote:fact, factQuote:fact, messageRef:'one-fact' };
+    const stimulus = { ...proof, sourceId:'物品归位', strength:50 };
+    const raw = {
+        personality:{ characters:[{ characterId, observations:[{ ...proof, code:'17', direction:1, sourceType:'present', contextId:'整理' }] }] },
+        emotion:{ characters:[{ characterId, roots:[{ rootId:'joy', stimulus:[stimulus] }] }] },
+    };
+    const parsed = parseJudgeResponse(JSON.stringify(raw), turn.frame);
+    assert.deepEqual(parsed.diagnostics, []);
+    const settled = settleTurn(undefined, { ...turn, sections:parsed.sections });
+    assert.equal(settled.evidenceAtoms.length, 1);
+    assert.ok(settled.characters[characterId].emotion.roots.joy.value > 0);
+    raw.emotion.characters[0].roots[0].repair = [stimulus];
+    const conflict = parseJudgeResponse(JSON.stringify(raw), turn.frame);
+    assert.deepEqual(conflict.sections.emotion.characters[0].roots, []);
+    assert.ok(conflict.diagnostics.some(row => row.code === 'conflicting-emotion-observation'));
+    assert.equal(conflict.sections.personality.characters[0].observations.length, 1);
+});
+
+test('同一段正文同时写出缓和与新的焦虑时，两笔独立变化均保留', () => {
+    const repair = '他看到对方放下刀，心里少了些慌乱';
+    const stimulus = '那句迟迟没有得到回答的问题，却让他更焦躁';
+    const quote = repair + '。' + stimulus + '。';
+    const turn = input(undefined, 'mixed-emotion', quote);
+    turn.frame.turnEvidenceVersion = 1;
+    const proof = { quote, messageRef:'mixed-emotion', sourceId:'这次对峙' };
+    for (const exact of [true, false]) {
+        const root = { rootId:'anxiety', stimulus:[{ ...proof, strength:55, ...(exact && {factQuote:stimulus}) }],
+            repair:[{ ...proof, strength:25, ...(exact && {factQuote:repair}) }] };
+        const parsed = parseJudgeResponse(JSON.stringify({emotion:{characters:[{characterId, roots:[root]}]}}), turn.frame);
+        const [reading] = parsed.sections.emotion.characters[0].roots;
+        assert.equal(reading.stimulus.length, 1);
+        assert.equal(reading.repair.length, 1);
+        const settled = settleTurn(undefined, { ...turn, sections:parsed.sections });
+        assert.ok(settled.characters[characterId].emotion.roots.anxiety.value > 0);
+    }
+});
+
 test('T-INT-13 a removed actor keeps its values, ages at the actual clock and receives no new observations（R-X-19）', () => {
     const base = input(undefined, 'base', stages + quote);
     const fact = { messageRef: 'base', quote };
