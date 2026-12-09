@@ -176,6 +176,29 @@ test('显式 DONE 可以在 HTTP 仍开着时结束；有结束原因且干净 E
     assert.equal((await callDirect(streamConfig, messages)).content, '保留');
 });
 
+test('重判收到合法结束原因后，保持连接的流仍可完成并保留尾部用量', { timeout: 3000 }, async t => {
+    const text = '她终于坐下来，闭上眼睛深吸一口气，缓缓把门口的背包放下。';
+    const frame = { roles: [{ characterId: 'a', modules: ['state'] }], current: [{ messageRef: 'floor', text }] };
+    const valid = '{"state":{"characters":[]}}';
+    let cancelled = 0;
+    const response = byteResponse(pack(delta(valid, 'stop')) + pack({ choices: [], usage: { total_tokens: 28 } }),
+        { close: false, onCancel: () => cancelled++ });
+    const fetch = mockHost(t, async () => response);
+    let completion;
+    const judgement = await runJudgement(frame, {
+        mode: 'single', trigger: 'manual', timeoutMs: 0, isCurrent: () => true,
+        call: async (messages, options) => {
+            completion = await callDirect(streamConfig, messages, options);
+            return completion;
+        },
+    });
+    assert.equal(judgement.status, 'accepted');
+    assert.deepEqual(completion.usage, { total_tokens: 28 });
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(cancelled, 1);
+    assert.equal(response.body.locked, false);
+});
+
 test('供应商忽略 stream 时沿用 JSON 响应；非流式请求也能识别实际的 SSE 类型', async t => {
     const queue = [
         byteResponse(' \n' + JSON.stringify({ choices: [{ message: { content: '照常返回🍃', reasoning_content: '私有' }, finish_reason: 'stop' }] }), { contentType: 'application/json' }),

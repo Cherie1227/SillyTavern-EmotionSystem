@@ -138,6 +138,34 @@ test('正式判定为“一周后”单独推进时钟，无新观察、无模�
     assert.deepEqual((await runtime.refresh()).state, after.state);
 });
 
+test('判定实际开始、保存结束和取消时报告最新忙碌状态，旧回复不会清掉新判定状态', async () => {
+    const activity = [];
+    const requests = [];
+    const { runtime, archive } = setup({
+        onActivityChange: () => activity.push(Boolean(runtime.pending())),
+        call: () => new Promise(resolve => requests.push(resolve)),
+    });
+    const selectedIds = new Set([roster[0]]);
+    const begin = () => runtime.run({ trigger: 'manual', selectedIds });
+    const completed = { content: JSON.stringify({}) };
+    const first = begin();
+    assert.deepEqual(activity, [true]);
+    while (!requests.length) await new Promise(resolve => setImmediate(resolve));
+    runtime.cancel();
+    assert.deepEqual(activity, [true, false]);
+
+    const next = begin();
+    requests[0](completed);
+    assert.equal((await first).status, 'stale');
+    assert.equal(runtime.pending(), next);
+    assert.deepEqual(activity, [true, false, true]);
+    while (requests.length < 2) await new Promise(resolve => setImmediate(resolve));
+    requests[1](completed);
+    assert.equal((await next).status, 'accepted');
+    assert.equal((await archive.open({ currentUserId: player })).known, true);
+    assert.deepEqual(activity, [true, false, true, false]);
+});
+
 test('手动重判中一名角色的错分区不能覆盖已有读数，同区其他角色照常更新（R-X-20）', async () => {
     const { runtime, archive, setPayload } = setup();
     await runtime.initialize('fromNow', roster);

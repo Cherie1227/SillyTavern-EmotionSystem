@@ -527,6 +527,7 @@ async function mount() {
                 getPlayerProfile: (context, id) => loadPersonaMaterial(context, id, name => loadWorldbook(name, context)),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
                 ...options,
+                onActivityChange() { dashboard?.syncJudging(); },
                 onView(view, vitals) { options.onView?.(view, vitals); void dashboard?.refresh(); },
                 onResult(result, turn, payload, trigger) { options.onResult?.(result, turn, payload, trigger); void dashboard?.refresh(); } });
             return liveRuntime;
@@ -575,6 +576,7 @@ async function mount() {
     });
     const dashboard = mountPanelSurface(wrapper, host, {
         moduleDir: MODULE_DIR, version, getSnapshot,
+        getBusy: () => Boolean(liveRuntime?.pending()),
         onRequest: commands.handle,
         onJudge: characterId => judgementPanel.runLatest(characterId),
         onCancel: () => liveRuntime?.cancel(),

@@ -229,7 +229,7 @@ test('manual judge requests expose pending state, reject duplicates, and always 
     receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: 'manual-2', roster: ['broken'] });
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(messages.some(message => message.requestId === 'manual-2' && message.ok === false && message.message === '模型暂时不可用'));
-    assert.deepEqual(messages.filter(message => message.type === 'judging').map(message => message.busy), [true, false, true, false]);
+    assert.deepEqual(messages.filter(message => message.type === 'judging').map(message => message.busy), [false, true, false, true, false]);
 });
 
 test('an old cancelled judgement cannot mark its replacement as finished', async t => {
@@ -257,4 +257,48 @@ test('an old cancelled judgement cannot mark its replacement as finished', async
     pending[1]({ result: { status: 'accepted' } });
     await flush();
     assert.equal(messages.filter(row => row.type === 'judging').at(-1).busy, false);
+});
+
+test('a slow archive snapshot cannot bring back the spinner after an automatic judgement settles', async t => {
+    let runtimeBusy = true, readSnapshot;
+    const { board, ready, messages } = fixture(t, () => {
+        const snapshot = { busy: runtimeBusy, result: 'saved' };
+        return new Promise(resolve => { readSnapshot = () => resolve(snapshot); });
+    }, undefined, { getBusy: () => runtimeBusy });
+    board.open();
+    ready();
+    await Promise.resolve();
+    assert.equal(messages.at(-1).busy, true);
+
+    runtimeBusy = false;
+    board.syncJudging();
+    assert.equal(messages.at(-1).busy, false);
+    readSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(messages.at(-1).snapshot, { busy: false, result: 'saved' });
+});
+
+test('a fresh pending judgement stays busy across snapshot delivery and reopening', async t => {
+    let finish;
+    const { board, dialog, ready, receive, messages } = fixture(t, async () => ({ busy: false }), undefined, {
+        getBusy: () => false,
+        onRequest: () => new Promise(resolve => { finish = resolve; }),
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    board.open();
+    ready();
+    receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: 'rejudge' });
+    await flush();
+    assert.equal(messages.filter(message => message.type === 'snapshot').at(-1).snapshot.busy, true);
+    dialog.close();
+    board.open();
+    ready();
+    await flush();
+    assert.equal(messages.filter(message => message.type === 'judging').at(-1).busy, true);
+    assert.equal(messages.filter(message => message.type === 'snapshot').at(-1).snapshot.busy, true);
+    finish({ result: { status: 'accepted' } });
+    await flush();
+    assert.equal(messages.filter(message => message.requestId === 'rejudge').at(-1).result.status, 'accepted');
+    assert.equal(messages.filter(message => message.type === 'judging').at(-1).busy, false);
+    assert.equal(messages.filter(message => message.type === 'snapshot').at(-1).snapshot.busy, false);
 });

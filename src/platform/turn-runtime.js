@@ -189,7 +189,7 @@ export function mergeJudgedTurn(prior, fresh, rejectedStateFields) {
 export function createTurnRuntime({ archive, getContext, getConfig, getRoles, getCurrentUserId, getGuard,
     authorStatuses = async () => [], getWorldbookSources, getPlayerProfile = currentPersonaMaterial,
     call = callDirect, publish, onView = () => {}, onResult = () => {},
-    onBootstrapProgress, readHistory = readBootstrapHistory }) {
+    onActivityChange = () => {}, onBootstrapProgress, readHistory = readBootstrapHistory }) {
     let active = null;
     let refreshGeneration = 0;
     const vitals = createVitalProjection();
@@ -209,8 +209,10 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
     }
     function invalidated() {
         refreshGeneration++;
-        active?.controller.abort();
+        if (!active) return;
+        active.controller.abort();
         active = null;
+        onActivityChange();
     }
     async function refresh({ forGeneration = false } = {}) {
         const generation = ++refreshGeneration;
@@ -517,7 +519,12 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 if (controller.signal.aborted || error?.message === 'archive-stale') return { status: 'stale' };
                 throw error;
             })
-            .finally(() => { if (active === operation) active = null; });
+            .finally(() => {
+                if (active !== operation) return;
+                active = null;
+                onActivityChange();
+            });
+        onActivityChange();
         return operation.promise;
     }
     return { run, refresh, initialize, setRoster, listAnimaBackgrounds, pending: () => active?.promise, cancel: invalidated, clearInjection: () => inject('') };

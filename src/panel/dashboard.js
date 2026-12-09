@@ -23,7 +23,7 @@ function clearLegacyEmbeddedDraft() {
 }
 
 /** The immersive UI is a same-origin, static part of this extension. */
-export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCancel, onOpenSettings, onRequest }) {
+export function mountDashboard({ moduleDir, version, getSnapshot, getBusy, onJudge, onCancel, onOpenSettings, onRequest }) {
     clearLegacyEmbeddedDraft();
     const doc = document;
     const dialog = doc.createElement('dialog');
@@ -56,19 +56,28 @@ export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCan
     let reading;
     let refreshGeneration = 0;
     let lastRoleSettings;
+    let announcedBusy;
     let focusReturn;
     function send(type, payload = {}) {
         frame.contentWindow?.postMessage({ ...payload, source: CHANNEL, type }, window.location.origin);
     }
+    const busyNow = () => Boolean(activeJudge || getBusy?.());
+    function syncJudging(force = false) {
+        if (!ready) return;
+        const busy = busyNow();
+        if (!force && announcedBusy === busy) return;
+        announcedBusy = busy;
+        send('judging', { busy });
+    }
     function startJudging() {
         activeJudge = Symbol();
-        send('judging', { busy: true });
+        syncJudging();
         return activeJudge;
     }
     function endJudging(token) {
         if (token !== activeJudge) return;
         activeJudge = undefined;
-        send('judging', { busy: false });
+        syncJudging();
     }
     const visible = () => !destroyed && dialog.open && !doc.hidden && !covered;
     const canRead = () => ready && visible();
@@ -104,7 +113,10 @@ export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCan
                         if (canRead() && generation === refreshGeneration) {
                             const roles = snapshot?.roleStore;
                             lastRoleSettings = roles?.globalInjection ? roleSettingsKey(roles.globalInjection, roles.overrides) : undefined;
-                            send('snapshot', { snapshot });
+                            // Archive reads may arrive after the judgement starts or settles.
+                            // The transport's current state is authoritative at dispatch.
+                            send('snapshot', { snapshot: snapshot && typeof snapshot === 'object'
+                                ? { ...snapshot, busy: busyNow() } : snapshot });
                         }
                     } catch (error) {
                         if (canRead() && generation === refreshGeneration) send('notice', { message: `状态暂未读取 · ${error.message}` });
@@ -135,6 +147,7 @@ export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCan
             ready = true;
             loading.hidden = true;
             updateVisibility();
+            syncJudging(true);
             // Installation metadata is available even when the chat archive cannot be read.
             void Promise.resolve(version).then(value => {
                 if (!destroyed && typeof value === 'string' && value.trim()) send('version', { version: value.trim() });
@@ -209,6 +222,7 @@ export function mountDashboard({ moduleDir, version, getSnapshot, onJudge, onCan
             void refresh();
         },
         refresh,
+        syncJudging,
         setCovered(value) {
             if (value === covered) return;
             covered = value;

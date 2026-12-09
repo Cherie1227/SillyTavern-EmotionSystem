@@ -1,6 +1,10 @@
 /** Return an ordinary completion payload only when this request's SSE stream is complete. */
 export class StreamFormatError extends Error {}
 
+// A relay may leave the connection open after a valid final choice. Allow a
+// short window for the optional usage and DONE frames before closing the body.
+const FINISHED_STREAM_TAIL_MS = 1000;
+
 class CompletionEvents {
     content = [];
     usage = null;
@@ -123,6 +127,7 @@ export async function readCompletionBody(response, signal) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let eof = false;
+    let tailTimer;
     const cancel = () => { reader.cancel().catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
@@ -136,9 +141,13 @@ export async function readCompletionBody(response, signal) {
                 break;
             }
             consume(decoder.decode(chunk.value, { stream: true }));
+            if (events.finishReason && !events.done && tailTimer === undefined) {
+                tailTimer = setTimeout(cancel, FINISHED_STREAM_TAIL_MS);
+            }
         }
         return result();
     } finally {
+        clearTimeout(tailTimer);
         signal.removeEventListener('abort', cancel);
         // cancel() is idempotent. Also close a body obtained after the signal had already fired.
         if (!eof) cancel();
