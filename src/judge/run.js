@@ -5,6 +5,7 @@ import { JUDGE_MODULES, parseJudgeResponse } from './response.js';
 import { readJudgeJson, stripJudgeResponseEnvelope } from './response-json.js';
 import { buildRelationshipRepairRequest, mergeRelationshipRepair, relationshipRepairFrame } from './relationship-repair.js';
 import { createWireMessageRefs } from './wire-message-refs.js';
+import { elapsedObservation } from '../domain/time/index.js';
 
 const SCOUT_MAX_TOKENS = 200;
 const FAILED_FINISH_REASONS = new Set(['content_filter', 'tool_calls', 'function_call']);
@@ -69,7 +70,7 @@ function parseScout(content, roles, diagnostics) {
     if (envelope.changed) diagnostics.push({ code: 'format-violation', stage: 'scout' });
     const root = readJudgeJson(content, false);
     const candidates = root?.members.get('candidates');
-    if (!Array.isArray(candidates) || root.members.size !== 1 || root.duplicateKeys.size) return null;
+    if (!Array.isArray(candidates) || [...root.members.keys()].some(key => key !== 'candidates' && key !== 'elapsed') || root.duplicateKeys.size) return null;
 
     const allowed = new Map(roles.map(role => [role.characterId, role.modules]));
     const chosen = new Map();
@@ -138,10 +139,12 @@ export async function runJudgement(frame, {
     if (blocked) return result(blocked);
 
     const input = structuredClone(frame ?? {});
-    const snapshot = freezeFrame({ ...input, cardOnlyInitialization: input.cardOnlyInitialization === true, roles: normalizeRoles(input) });
-    if (!validCurrent(snapshot.current)) return result('skipped', { reason: 'invalid-current' });
+    const sliceOnly = input.sliceOnlyInitialization === true && input.bootstrapHistory?.some(row => row.sourceKind === 'animaSlice');
+    const snapshot = freezeFrame({ ...input, cardOnlyInitialization: input.cardOnlyInitialization === true, roles: normalizeRoles(input),
+        ...(sliceOnly && {current:input.current?.map(row => ({...row,text:''})), ledgerEntries:[]}) });
+    if (!validCurrent(input.current)) return result('skipped', { reason: 'invalid-current' });
     const newest = snapshot.current.at(-1);
-    if (newest.isUser || (!snapshot.cardOnlyInitialization && (snapshot.hasMinimumBody === false || [...newest.text].length < MIN_JUDGE_BODY_LENGTH))) {
+    if (newest.isUser || (!sliceOnly && !snapshot.cardOnlyInitialization && (snapshot.hasMinimumBody === false || [...newest.text].length < MIN_JUDGE_BODY_LENGTH))) {
         return result('skipped', { reason: 'ineligible-body' });
     }
     if (!snapshot.roles.length) return result('skipped', { reason: 'empty-roster' });
@@ -170,7 +173,7 @@ export async function runJudgement(frame, {
         }
     }
 
-    let focus;
+    let focus, elapsedEvidence;
     if (trigger === 'automatic' && mode === 'two-stage') {
         const scout = await send('scout');
         if (scout.blocked) return result(scout.blocked);
@@ -181,8 +184,10 @@ export async function runJudgement(frame, {
         }
         focus = parseScout(scout.response?.content, snapshot.roles, diagnostics);
         if (!focus) return result('failed', { reason: 'invalid-scout', stage: 'scout' });
+        const scoutTime = readJudgeJson(scout.response.content, false, scout.resolveRef)?.members.get('elapsed');
+        if (!snapshot.cardOnlyInitialization) elapsedEvidence = elapsedObservation(scoutTime, newest);
         focus = includeBootstrapFocus(focus, snapshot);
-        if (!focus.length) return result('no-change');
+        if (!focus.length) return result('no-change', elapsedEvidence ? { elapsedEvidence } : {});
     }
 
     const detail = await send('detail', focus);
@@ -213,7 +218,7 @@ export async function runJudgement(frame, {
         diagnostics.push({ code: 'relationship-baseline-repair', fields: repairScope.relationshipBaselineFields, recovered,
             ...(attempt.error && { reason: attempt.error }) });
     }
-    return parsed?.ok ? result('accepted', { parsed, evaluatedRoles: scoped.map(({ characterId, modules }) => ({
+    return parsed?.ok ? result('accepted', { parsed, ...((parsed.elapsedEvidence ?? elapsedEvidence) && { elapsedEvidence: parsed.elapsedEvidence ?? elapsedEvidence }), evaluatedRoles: scoped.map(({ characterId, modules }) => ({
         characterId, modules: modules.filter(key => !parsed.failedCharacterSections?.some(row => row.characterId === characterId && row.section === key)),
     })) })
         : result('failed', { reason: 'invalid-detail', stage: 'detail', parsed });

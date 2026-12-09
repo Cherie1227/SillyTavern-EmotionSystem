@@ -2,6 +2,7 @@ import { conditionForm, hasTimeReference } from '../domain/desire/opportunity.js
 import { normalizeOpportunityPlan } from '../domain/desire/opportunity-plan.js';
 import { hasDeferralEvidence } from './desire-action.js';
 import { ownsDecision } from './desire-goal.js';
+import { desireDecision } from './desire-decision.js';
 import { exactEvidence, ownerNames } from './response-evidence.js';
 
 const sentenceEnd = /[。！？!?；;\n]/u;
@@ -52,8 +53,26 @@ function verifiesCondition(raw, evidence, goal, context) {
     const message = context.current.get(evidence.messageRef);
     const sentence = sentenceOf(evidence, message);
     if (unasserted.test(sentence) || /尚待|正在等待|仍在等|等.{1,24}再/u.test(sentence)) return false;
+    const basis = raw.factBasis;
+    let semantic = false;
+    if (basis) {
+        if (basis.actuality !== undefined && basis.actuality !== 'observed') return false;
+        if (basis.status !== undefined && basis.status !== raw.status) return false;
+        if (basis.actuality === 'observed' && basis.status === raw.status
+            && [basis.requiredSubject, basis.actualSubject, basis.actualState, basis.reason].every(s => typeof s === 'string' && s.trim())) {
+            if (!raw.conditionQuote.includes(basis.requiredSubject) || !evidence.quote.includes(basis.actualSubject)
+                || !evidence.quote.includes(basis.actualState) || basis.reason === basis.actualState) return false;
+            const people = new Set([context.characterId, context.currentUserId, ...context.knownTargets.map(row => row.characterId)]);
+            const named = text => [...people].filter(id => id && ownerNames(id, context).some(name => text.includes(name)));
+            const before = named(basis.requiredSubject), now = named(basis.actualSubject);
+            if (before.length && now.length && !before.some(id => now.includes(id))) return false;
+            // The full assertion includes modality and polarity which a selected predicate alone may omit.
+            if (sentence.trim() !== evidence.quote.normalize('NFKC').trim()) return false;
+            semantic = true;
+        }
+    }
     const required = factParts(raw.conditionQuote,context.characterId,goal.target,context);
-    if (required.negative > 1 || !required.forms[0] || required.forms[0].includes('∅')) return false;
+    if (required.negative > 1 || !required.forms[0] || required.forms[0].includes('∅')) return semantic;
     const cited = evidence.quote.normalize('NFKC');
     const start = sentence.indexOf(cited);
     if (start < 0 || sentence.indexOf(cited, start + 1) >= 0) return false;
@@ -83,7 +102,7 @@ function verifiesCondition(raw, evidence, goal, context) {
         lastCited = statusOf(excerpt) === status;
     }
     // A clipped fragment cannot reverse the polarity or attribute another speaker's assertion to this character.
-    return lastCited && lastStatus === raw.status;
+    return lastStatus ? lastCited && lastStatus === raw.status : semantic;
 }
 
 function verifiesCancellation(evidence, goal, context) {
@@ -139,7 +158,8 @@ export function normalizeDesireOpportunity(result, raw, context) {
     }
     if (raw.cancelOpportunity !== undefined) {
         const proof = active(raw.cancelOpportunity) && exactEvidence(raw.cancelOpportunity,context);
-        if (proof && verifiesCancellation(proof,goal,context)) result.cancelOpportunity = { actionRef:goal.lastActionRef, ...proof };
+        if (proof && (desireDecision(raw.cancelOpportunity, 'appointment', proof, goal, context)
+            ?? verifiesCancellation(proof,goal,context))) result.cancelOpportunity = { actionRef:goal.lastActionRef, ...proof };
         else context.report('unverified-desire-opportunity-cancellation');
     }
 }

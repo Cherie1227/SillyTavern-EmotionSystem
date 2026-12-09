@@ -1,5 +1,6 @@
 import { prepareWorldbookRole, worldbookImportCandidates, worldbookRoleRows } from '../domain/roles/worldbook.js';
-import { collectAuthorLedgerSources } from './author-ledger.js';
+import { authorReviewMaterials, isRecallMaterial, registerAuthorMaterials } from './author-ledger.js';
+import { roleProfileMaterials } from '../input/profile-materials.js';
 import { chatMetadata, ctx, makeGuard, readRoot, ROOT_KEY } from './context.js';
 
 const ROLE_KEY = 'worldbookRoles';
@@ -23,7 +24,7 @@ function activeCards(context) {
 const strings = (values) => Array.isArray(values) ? values.map(value => typeof value === 'string' ? value.trim() : '').filter(Boolean) : [];
 
 function primaryWorldbook(card) {
-    return strings([card.data?.extensions?.world])[0];
+    return strings([card.data?.extensions?.world, card.extensions?.world])[0];
 }
 
 export function characterWorldbookNames(card, settings = {}) {
@@ -44,6 +45,61 @@ export function associatedWorldbookNames(context, settings = context.worldInfoSe
     ]))];
 }
 
+function currentPersona(context, currentUserId) {
+    if (typeof currentUserId !== 'string' || !currentUserId.startsWith('persona:')) return null;
+    const avatar = currentUserId.slice('persona:'.length);
+    if (!avatar) return null;
+    const settings = context.powerUserSettings;
+    const persona = settings?.persona_descriptions?.[avatar];
+    const activeAvatar = context.userAvatar ?? context.user_avatar;
+    const granted = !activeAvatar || activeAvatar === avatar;
+    return {
+        description: persona?.description ?? (granted ? settings?.persona_description : undefined),
+        book: persona?.lorebook ?? (granted ? settings?.persona_description_lorebook : undefined),
+    };
+}
+
+export function currentPersonaMaterial(context, currentUserId) {
+    const description = currentPersona(context, currentUserId)?.description;
+    if (typeof description !== 'string' || !description.trim()) return null;
+    return { playerId: currentUserId, name: context.name1, description };
+}
+
+export async function loadPersonaMaterial(context, currentUserId, loadBook) {
+    const [book] = strings([currentPersona(context, currentUserId)?.book]);
+    const profile = currentPersonaMaterial(context, currentUserId);
+    if (!book) return profile;
+    const data = await Promise.resolve().then(() => loadBook(book)).catch(() => null);
+    const materials = new Set(Object.values(data?.entries ?? {}).flatMap(entry => {
+        if (entry?.constant !== true || entry.enabled === false || entry.disable || entry.disabled
+            || typeof entry.content !== 'string' || !entry.content.trim()
+            || isRecallMaterial(entry.comment ?? entry.title ?? '', entry.content, entry.sourceType)) return [];
+        return [entry.content];
+    }));
+    return materials.size ? { playerId: currentUserId, name: context.name1, ...profile, materials: [...materials] } : profile;
+}
+
+export function attachWorldbookMaterials(roles, sources) {
+    const byActor = new Map(sources?.map(source => [source.characterId, source]));
+    return roles.map(role => {
+        const source = byActor.get(role.characterId);
+        if (!source?.profiles?.length && !source?.relationshipProfiles?.length) return role;
+        const previous = role.materials ?? [];
+        const additions = (source.profiles ?? []).filter(text => !previous.includes(text));
+        const baselineOnly = new Set(source.baselineOnly);
+        const baselineOnlyMaterialIndexes = additions.flatMap((text, index) =>
+            baselineOnly.has(text) ? [previous.length + index] : []);
+        const relationshipMaterials = role.modules.includes('relationship')
+            ? [...new Set([...(role.relationshipMaterials ?? []), ...(source.relationshipProfiles ?? [])])] : [];
+        return {
+            ...role,
+            materials: [...previous, ...additions],
+            ...(baselineOnlyMaterialIndexes.length && { baselineOnlyMaterialIndexes }),
+            ...(relationshipMaterials.length && { relationshipMaterials }),
+        };
+    });
+}
+
 function embeddedBookName(card) {
     const [name] = strings([card.data?.character_book?.name]);
     const identity = card.name || card.data?.name || card.avatar;
@@ -51,18 +107,36 @@ function embeddedBookName(card) {
 }
 
 /** Author status belongs to the owner card, not a shared/global lore book. */
-export async function loadCharacterAuthorSources(context, roles, { settings, loadBook, getContext, isCurrent, signal }) {
-    const selected = new Set(roles.filter(role => role.modules.includes('relationship')).map(role => role.characterId));
+export async function loadCharacterAuthorSources(context, roles, { settings, loadBook, getContext, isCurrent, signal,
+    includeMaterials = false, includeProfiles = false }) {
+    const relationship = new Set(roles.filter(role => role.modules.includes('relationship')).map(role => role.characterId));
+    const selected = new Set(roles.filter(role => relationship.has(role.characterId)
+        || (includeProfiles && role.modules.includes('personality'))).map(role => role.characterId));
     const bookReads = new Map();
     const active = () => !signal.aborted && isCurrent();
     const work = activeCardEntries(context).filter(([, card]) => selected.has(card.avatar));
-    const results = await Promise.allSettled(work.map(async ([index, card]) => {
+    const cards = await Promise.allSettled(work.map(async ([index, card]) => {
         if (card.shallow === true && typeof context.unshallowCharacter === 'function') {
             await context.unshallowCharacter(String(index));
             if (!active()) return null;
             card = activeCards(getContext()).find(item => item.avatar === card.avatar);
             if (!card) return null;
         }
+        return card;
+    }));
+    if (!active()) return [];
+    const bookOwners = new Map();
+    const people = sourceCharacters(getContext(), roles);
+    if (includeProfiles) for (const card of activeCards(getContext())) {
+        for (const name of characterWorldbookNames(card, settings)) {
+            if (!bookOwners.has(name)) bookOwners.set(name, new Set());
+            bookOwners.get(name).add(card.avatar);
+        }
+    }
+    const results = await Promise.allSettled(cards.map(async (item, index) => {
+        if (item.status === 'rejected') return { characterId: work[index][1].avatar, unavailable: true };
+        const card = item.value;
+        if (!card) return null;
         const pending = characterWorldbookNames(card, settings).map(name => {
             if (!bookReads.has(name)) {
                 bookReads.set(name, Promise.resolve().then(() => loadBook(name)).then(book => ({ name, entries: book?.entries })));
@@ -72,11 +146,30 @@ export async function loadCharacterAuthorSources(context, roles, { settings, loa
         const reads = await Promise.allSettled(pending);
         if (!active()) return null;
         const linkedBooks = reads.flatMap(result => result.status === 'fulfilled' && result.value.entries ? [result.value] : []);
-        const source = collectAuthorLedgerSources(card, { linkedBooks, currentUserName: context.name1 });
+        const actor = people.find(person => person.characterId === card.avatar);
+        const rawMaterials = authorReviewMaterials(card, linkedBooks);
+        const materials = includeProfiles && actor ? rawMaterials.flatMap(material => {
+            const [origin, book, field] = JSON.parse(material.id);
+            const common = origin === 'worldbook' && bookOwners.get(book)?.size > 1;
+            return roleProfileMaterials([{ ...material, sharedBook: common }], actor, people).map((text, part, spans) => ({
+                ...material, text, field: origin === 'card-field' ? field : undefined,
+                id: spans.length === 1 ? material.id : JSON.stringify([material.id, part]),
+            }));
+        }) : rawMaterials;
+        const source = relationship.has(card.avatar) ? registerAuthorMaterials(card.avatar,
+            materials.map(({ id:sourceId, title, text }) => ({ sourceId, title, text })), context.name1) : null;
+        const result = includeMaterials || includeProfiles ? { ...source, characterId:card.avatar,
+            ...(includeMaterials && relationship.has(card.avatar) && { materials }),
+            ...(includeProfiles && actor && {
+                profiles: [...new Set(materials.filter(record => record.field !== 'scenario').map(({ text }) => text))],
+                baselineOnly: [...new Set(materials.filter(record => !record.field).map(({ text }) => text))],
+                relationshipProfiles: materials.filter(record => record.field === 'scenario').map(({ text }) => text),
+            }),
+        } : source;
         if (linkedBooks.length < reads.length && !source?.stages?.length && !source?.stageConflict) {
-            return { ...source, characterId: card.avatar, unavailable: true };
+            return { ...result, characterId:card.avatar, unavailable:true };
         }
-        return source;
+        return result;
     }));
     if (!active()) return [];
     return results.flatMap((result, index) => result.status === 'rejected'
@@ -128,7 +221,7 @@ function sourceCharacters(context, knownCharacters) {
             characterId: card.avatar,
             characterName: card.name ?? card.data?.name,
             characterKind: 'char',
-            aliases: [card.data?.nickname, card.nickname],
+            aliases: [card.data?.name, card.name, card.data?.nickname, card.nickname],
         });
     }
     for (const role of knownCharacters) add(role);
@@ -160,6 +253,7 @@ export function createWorldbookRoleImporter({
     loadBook = (name, context) => context.loadWorldInfo(name),
     saveMetadata = (context) => context.saveMetadata(),
     getAssociatedBooks = () => [],
+    review,
 } = {}) {
     let pending = Promise.resolve();
 
@@ -187,7 +281,7 @@ export function createWorldbookRoleImporter({
         return activeCards(ctx()).find(active => active.avatar === card.avatar);
     }
 
-    async function list({ knownCharacters = [] } = {}) {
+    async function list({ knownCharacters = [], analyze = false } = {}) {
         const guard = makeGuard();
         const context = ctx();
         const books = await bookNames(context);
@@ -225,8 +319,15 @@ export function createWorldbookRoleImporter({
                 failedBooks.push(book);
             }
         });
+        const attendees = sourceCharacters(ctx(), knownCharacters);
+        const materials = entries.filter(entry => entry.canImport).map(entry => ({
+            id:entry.entryId, title:entry.title, text:entry.content,
+        }));
+        const interpretations = analyze && review ? await review('people', materials,
+            { player:ctx().name1, chat:ctx().chatId, cards:activeCards(ctx()).map(card => card.avatar) }, { isCurrent:guard.isValid }) : null;
+        verifyChat(guard);
         return {
-            entries: worldbookImportCandidates(entries, sourceCharacters(ctx(), knownCharacters), readWorldbookRoles()),
+            entries: worldbookImportCandidates(entries, attendees, readWorldbookRoles(), interpretations),
             books, loadedBooks, failedBooks,
         };
     }

@@ -1,4 +1,5 @@
 import { authorStatusPanels, authorValueSlot } from '../input/author-template.js';
+import { containsQuote, provedExclusion, validText } from '../judge/material-semantics.js';
 
 const stageHeading = /(?:关系.*(?:阶段|进展|发展|进程)|(?:感情|情感|恋爱).*(?:发展|阶段|进阶)|阶段.*(?:感情|情感|恋爱))/u;
 const stageOrdinal = '[一二三四五六七八九十\\d]+';
@@ -22,6 +23,11 @@ function validEntry(entry) {
         && typeof entry.content === 'string' && entry.content.trim();
 }
 
+export function isRecallMaterial(title, text, type) {
+    return type === 'anima-history' || type === 'anima-knowledge'
+        || /(?:ANIMA_(?:Chat_History|Knowledge)_Container|<\/?(?:recalledMemories|immediateHistory)\b)/iu.test(title + '\n' + text);
+}
+
 function collectEntries(card, linkedBooks) {
     const sources = [];
     function add(book, rows, embedded = false) {
@@ -31,6 +37,7 @@ function collectEntries(card, linkedBooks) {
             const sourceId = JSON.stringify([embedded ? 'card' : 'worldbook', book, String(entry.id ?? entry.uid ?? index)]);
             const title = [entry.comment, entry.title, entry.name]
                 .find(value => typeof value === 'string' && value.trim()) ?? '';
+            if (isRecallMaterial(title, entry.content, entry.sourceType)) continue;
             sources.push({ sourceId, title, text: entry.content });
         }
     }
@@ -46,6 +53,38 @@ function collectEntries(card, linkedBooks) {
         }
     }
     return sources;
+}
+
+/** Share the exact source identity and boundaries used for deterministic verification. */
+export function authorReviewMaterials(card, linkedBooks) {
+    return collectEntries(card, linkedBooks).map(({ sourceId:id, title, text }) => ({ id, title, text }));
+}
+
+function interpretedPlan(source, row) {
+    const proof = row?.plan;
+    const material = [source.title, source.text].join('\n');
+    if (provedExclusion(proof, material)) return null;
+    if (!proof || !validText(proof.reason) || !containsQuote(material, proof.scopeQuote)
+        || !containsQuote(source.text, proof.orderQuote) || !Array.isArray(proof.names) || proof.names.length < 2
+        || !proof.names.every(name => validText(name) && name.trim() === name && containsQuote(proof.orderQuote, name))
+        || new Set(proof.names).size !== proof.names.length) return undefined;
+    let offset = 0;
+    for (const name of proof.names) {
+        const index = proof.orderQuote.indexOf(name, offset);
+        if (index < 0) return undefined;
+        offset = index + name.length;
+    }
+    return { stages:proof.names };
+}
+
+function interpretedOpening(source, stages, row) {
+    const proof = row?.opening;
+    const material = [source.title, source.text].join('\n');
+    if (provedExclusion(proof, material)) return [];
+    if (!proof || !validText(proof.reason) || !containsQuote(material, proof.scopeQuote)
+        || !containsQuote(source.text, proof.quote) || !stages.includes(proof.name)
+        || !containsQuote(proof.quote, proof.name)) return undefined;
+    return [{ stage:proof.name, quote:proof.quote }];
 }
 
 function playerReference(currentUserName) {
@@ -143,12 +182,16 @@ function fieldsOf(source, stages, registered, scopedElsewhere) {
  * Collect only sources bound to the owning character. Status markup and rules
  * are treated as data. Values come from the active reply, never the templates.
  */
-export function collectAuthorLedgerSources(card, { linkedBooks = [], currentUserName } = {}) {
+export function collectAuthorLedgerSources(card, { linkedBooks = [], currentUserName, interpretations } = {}) {
     if (typeof card?.avatar !== 'string' || !card.avatar.trim()) return null;
-    const sources = collectEntries(card, linkedBooks);
+    return registerAuthorMaterials(card.avatar, collectEntries(card, linkedBooks), currentUserName, interpretations);
+}
+
+export function registerAuthorMaterials(characterId, sources, currentUserName, interpretations) {
     const directedAtPlayer = playerReference(currentUserName);
     const declarations = sources.flatMap(source => {
-        const declaration = declarationOf(source, directedAtPlayer);
+        const semantic = interpretedPlan(source, interpretations?.get(source.sourceId));
+        const declaration = semantic === undefined ? declarationOf(source, directedAtPlayer) : semantic;
         return declaration ? [{ ...declaration, sourceId: source.sourceId, text: source.text }] : [];
     });
     const stageSets = new Map(declarations.filter(item => item.stages)
@@ -170,12 +213,16 @@ export function collectAuthorLedgerSources(card, { linkedBooks = [], currentUser
     }
     if (!templates.length && !stages && !stageConflict) return null;
 
-    const relevant = stages ? [...declarations, ...templates.filter(template =>
-        template.fields.some(field => field.kind === 'stage'))] : [];
-    const initialSources = relevant.flatMap(({ text, sourceId }) => initialsOf(text, stages).map(row => ({ ...row, sourceId })));
+    const relevant = new Set([...declarations, ...templates.filter(template =>
+        template.fields.some(field => field.kind === 'stage'))].map(source => source.sourceId));
+    const initialSources = !stages ? [] : sources.flatMap(source => {
+        const semantic = interpretedOpening(source, stages, interpretations?.get(source.sourceId));
+        const rows = semantic ?? (relevant.has(source.sourceId) ? initialsOf(source.text, stages) : []);
+        return rows.map(row => ({ ...row, sourceId:source.sourceId }));
+    });
     const initials = new Set(initialSources.map(row => row.stage));
     return {
-        characterId: card.avatar, templates, ...(stages && { stages }),
+        characterId, templates, ...(stages && { stages }),
         ...(stageConflict && { stageConflict: true }),
         ...(initials.size === 1 && { initialStage: initialSources[0].stage, initialStageSource: initialSources[0] }),
     };

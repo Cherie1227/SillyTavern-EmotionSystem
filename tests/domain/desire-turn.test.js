@@ -31,12 +31,16 @@ function accepted(payload, current, desire) {
 
 test('different evidence grades within the same guidance range alter urgency, preserve drive and queue minor hope（R-ACT-07、R-ACT-13）', () => {
     const desire = existing();
+    const hope = '他盼着能赶上这次见面。';
+    const messages = [{ ...current[0], text: question + hope }];
     const run = actionImpact => {
         const section = accepted({ desire: wrap({ desires: [{
             id: desire.id, response: 'acted', actionImpact, responseEvidence: evidence(question),
-        }] }) }, current, desire);
+            reactions: [{ phase: 'action', operation: 'stimulus', rootId: 'hope', strength: 22,
+                goalMeaning: '有了见面的机会', causeQuote: '发消息问对方什么时候到家', ...evidence(hope) }],
+        }] }) }, messages, desire);
         return reduceDesireTurn({ desires: [desire] }, {
-            characterId, currentUserId, current, ...section.desire.characters[0],
+            characterId, currentUserId, current: messages, ...section.desire.characters[0],
         });
     };
     const first = run(12);
@@ -51,7 +55,7 @@ test('different evidence grades within the same guidance range alter urgency, pr
     assert.deepEqual(second.projections.map(item => [item.window, item.impulse]), [['waiting', 0]]);
     assert.equal(second.queuedFeedback[0].rootId, 'hope');
     assertNear(second.queuedFeedback[0].strength, 1.44);
-    assert.equal(second.queuedFeedback[0].quote, question);
+    assert.equal(second.queuedFeedback[0].quote, hope);
     assert.equal(second.queuedFeedback[0].targetId, undefined);
     assert.equal(second.state.relationship, undefined);
     const varied = run(23);
@@ -98,7 +102,7 @@ test('a manual preview calculates the numeric desire and leaves unrelated readin
     assert.equal(character.desire.desires[0].drive, 0);
     assert.equal(character.desire.desires[0].urgency, 10);
     assert.equal(character.desire.desires[0].motivation.response, 'acted');
-    assert.equal(character.pendingEmotionFeedback[0].rootId, 'hope');
+    assert.deepEqual(character.pendingEmotionFeedback, []);
     assert.deepEqual(Object.values(character.relationship.fields), [0, 0, 0, 0, 0, 0]);
     assert.deepEqual(character.relationship.changes, []);
 });

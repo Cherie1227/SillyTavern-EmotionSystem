@@ -1,6 +1,7 @@
 import { sha256 } from '../domain/history/digest.js';
 import { backgroundProvenance, bootstrapMessages, exactEvidence, indexCurrentMessages, nonempty, ownerNames } from './response-evidence.js';
-import { relationshipMaterialsOf } from './relationship.js';
+import { relationshipMaterialsOf, relationshipSource } from './relationship.js';
+import { verifiedPairBasis } from './relationship-effect-basis.js';
 
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const statementEnd = /[。！？.!?；;\r\n]/u;
@@ -399,6 +400,37 @@ function sourceFindings(text, read, evidence, acceptStatement) {
 
 const descriptiveLines = new Set(['acquaintance', 'friendship', 'cooperation']);
 
+// Source validation is shared with relationship initialization. A fresh current identity
+// can also change on any later floor, independently of the initialization switch.
+export function readIdentityEvidence(raw, characterId, targetId, context) {
+    if (!raw || !nonempty(raw.identity) || !nonempty(raw.line) || !nonempty(raw.label)
+        || [raw.identity, raw.line, raw.label].some(text => text !== text.trim() || /[<>\p{Cc}]/u.test(text))
+        || typeof raw.basis?.observed !== 'boolean') return null;
+    const source = relationshipSource(raw, characterId, targetId, context, { currentIdentity: true });
+    if (!verifiedPairBasis({ ...raw.basis, observed: true }, source, characterId, targetId, context, raw.source === 'card')) return null;
+    const line = Object.hasOwn(lines, raw.line) || raw.line === 'attitude' ? raw.line : 'card-role:' + raw.line;
+    const proof = source.evidence;
+    const status = { source: raw.source, ...proof, line, identity: raw.identity, label: raw.label,
+        semantic: true, sourcePosition: proof.passageStart ?? source.text.indexOf(proof.quote),
+        mode: 'affirmed', ...(raw.basis.observed === false && { suppressed: true }) };
+    if (raw.changeQuote !== undefined) {
+        if (!nonempty(raw.changeQuote) || !raw.basis.fact.includes(raw.changeQuote) || raw.source === 'card') return null;
+        status.mode = 'transition';
+    }
+    if (raw.basis.observed && raw.basis.reason.trim() === raw.basis.indicator.trim()) return null;
+    return status;
+}
+
+function withSemanticRows(lexical, readings, text) {
+    if (!readings.length) return lexical;
+    const start = row => row.sourcePosition ?? row.passageStart ?? text.indexOf(row.quote);
+    const overlaps = (a, b) => start(a) < start(b) + b.quote.length && start(b) < start(a) + a.quote.length;
+    const retained = lexical.filter(row => !readings.some(other => row.line === other.line && overlaps(row, other)));
+    const accepted = readings.filter(row => !row.suppressed && !readings.some(other => other !== row
+        && other.line === row.line && overlaps(row, other) && (other.suppressed || other.identity !== row.identity)));
+    return [...retained, ...accepted].sort((a, b) => start(a) - start(b));
+}
+
 function refines(row, previous) {
     return row.mode === 'refinement' && row.label !== previous.label && row.order > previous.order
         && (row.identity === previous.identity || descriptiveLines.has(row.line));
@@ -432,7 +464,7 @@ function applyFindings(states, findings, isCard) {
 }
 
 /** Project only relationship status asserted by the frozen pair's current story or own card. */
-export function readRelationshipStatus(frame, characterId, previous) {
+export function readRelationshipStatus(frame, characterId, previous, identities = []) {
     const targetId = frame?.currentUserId;
     if (!nonempty(characterId) || !nonempty(targetId) || characterId === targetId
         || characterId === '__user__' || targetId === '__user__') return null;
@@ -456,13 +488,19 @@ export function readRelationshipStatus(frame, characterId, previous) {
         ]))});
         const structured = cardRoleFindings(text,context,characterId,cardReader,evidence);
         const standard = sourceFindings(text,cardReader,evidence,structured.acceptStatement);
-        return [...standard,...structured.findings];
+        const saved = previous?.targetId === targetId && previous.characterId === characterId
+            ? (previous.states ?? []).filter(row => row.semantic && row.source === 'card' && row.materialIndex === materialIndex
+                && text.slice(row.sourcePosition, row.sourcePosition + row.quote.length) === row.quote) : [];
+        const fresh = identities.filter(row => row.source === 'card' && row.materialIndex === materialIndex);
+        return withSemanticRows([...standard, ...structured.findings],
+            [...saved.filter(row => !fresh.some(n => n.line === row.line)), ...fresh], text);
     });
     applyFindings(states, fromCard, true);
     if (previous?.characterId === characterId && previous.targetId === targetId && Array.isArray(previous.states)) {
         for (const status of previous.states) {
             if (status?.source === 'card' || !nonempty(status?.evidenceId) || !nonempty(status.quote)
-                || (!Object.hasOwn(lines, status.line) && status.line !== 'attitude')) continue;
+                || (!Object.hasOwn(lines, status.line) && status.line !== 'attitude'
+                    && !(status.semantic && status.line?.startsWith('card-role:')))) continue;
             const order = lines[status.line]?.findIndex(([identity, label]) => identity === status.identity && label === status.label);
             states.set(status.line, order >= 0 ? { ...status, order } : status);
         }
@@ -477,7 +515,8 @@ export function readRelationshipStatus(frame, characterId, previous) {
                     ...(note.animaFact ? [provenance] : []),
                 ])),
             }));
-            applyFindings(states, notes, false);
+            applyFindings(states, withSemanticRows(notes, identities.filter(row => row.source === 'userBackground'
+                && row.originRef === note.originRef), note.text), false);
         }
         const history = indexCurrentMessages(bootstrapMessages(frame).filter(row => row.relationshipEligible !== false));
         for (const message of [...history.values()].filter(Boolean).sort((a, b) => a.messageIndex - b.messageIndex)) {
@@ -485,15 +524,16 @@ export function readRelationshipStatus(frame, characterId, previous) {
                 const proof = exactEvidence({ messageRef: message.messageRef, quote }, { ...context, current: history, characterId });
                 return proof && { ...proof, source: 'history', messageIndex: message.messageIndex };
             });
-            applyFindings(states, findings.filter(row => !(states.get(row.line)?.messageIndex >= row.messageIndex)), false);
+            const rows = withSemanticRows(findings, identities.filter(row => row.source === 'history' && row.messageRef === message.messageRef), message.text);
+            applyFindings(states, rows.filter(row => !(states.get(row.line)?.messageIndex >= row.messageIndex)), false);
         }
     }
     const current = frame.cardOnlyInitialization === true ? [] : [...context.current.values()].filter(Boolean);
-    const fromStory = current.flatMap(message => sourceFindings(message.text, currentReader, quote => {
+    const fromStory = current.flatMap(message => withSemanticRows(sourceFindings(message.text, currentReader, quote => {
         const proof = exactEvidence({ messageRef: message.messageRef, quote }, context);
         return proof && { ...proof, source: 'current',
             ...(Number.isSafeInteger(message.messageIndex) && { messageIndex: message.messageIndex }) };
-    }));
+    }), identities.filter(row => row.source === 'current' && row.messageRef === message.messageRef), message.text));
     applyFindings(states, fromStory, false);
     return states.size ? {
         characterId, targetId, states: [...states.values()].map(({ mode, order, requires, ...status }) => status),

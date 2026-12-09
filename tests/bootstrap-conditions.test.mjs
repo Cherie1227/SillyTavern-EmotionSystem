@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeOpening } from '../src/domain/bootstrap-conditions.js';
+import { mergeOpening, normalizeOpening } from '../src/domain/bootstrap-conditions.js';
 import { settleTurn } from '../src/domain/turn.js';
 import { resolveStoryClock } from '../src/domain/time/index.js';
 
@@ -17,6 +17,19 @@ const claim = { characterId:id, emotion:[{ rootId:'anxiety',sourceId:'接人',va
         frustration:0,response:'acted',action:basis,basis,still }],
     state:[{field:'stress',value:40,basis,still},{field:'p',value:-28,basis,still},{field:'motion',value:0,basis,still}] };
 const normalize = (row, f=frame) => normalizeOpening({ characters:[row] }, f);
+
+test('接入时 PAD 和运动各按证据保留整数，同楼重核旧起点时保留原已存精度', () => {
+    const reading = (field, value) => ({ field, value, basis, still });
+    const proposed = { characterId: id, state: [reading('p', -12.5), reading('motion', 7.5),
+        reading('a', '偏低'), reading('d', -17), reading('stress', 8.5)] };
+    const fresh = normalize(proposed);
+    assert.deepEqual(fresh[0].state.map(({ field, value }) => [field, value]), [['d', -17], ['stress', 8.5]]);
+    const historic = [{ characterId: id, state: proposed.state.slice(0, 2) }];
+    const selected = new Map([[id, ['state']]]);
+    const retained = mergeOpening(historic, { frame, opening: fresh }, selected);
+    assert.deepEqual(retained[0].state.map(({ field, value }) => [field, value]),
+        [['p', -12.5], ['motion', 7.5], ['d', -17], ['stress', 8.5]]);
+});
 
 test('中途建档复原当下绝对值，历史等待不产生本轮行动，另一角色的旧时钟不会再扣一次', () => {
     const previous = { currentUserId, clock:resolveStoryClock(null,'时间：2026年11月2日 10:00'),

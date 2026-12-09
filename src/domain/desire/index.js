@@ -1,7 +1,7 @@
 import { p } from '../params/index.js';
 import { sha256 } from '../history/digest.js';
 import { EPS } from '../primitives/index.js';
-import { activationFor, effectiveLink, inferredActivationFor } from './emotion-links.js';
+import { activationFor, desireFamilyFor, effectiveLink, inferredActivationFor } from './emotion-links.js';
 import { applyDesireFeedback, describeDesireEmotionFeedback } from './feedback.js';
 import { compareDesireEvidencePosition, locateCurrentDesireEvidence, observedDesireFeedback } from './observed-feedback.js';
 import { createDesire, desireId, pairedEmotionEvents, restoreDesire } from './records.js';
@@ -23,6 +23,38 @@ function currentSupport(desire, characterId, events) {
     return pairedEmotionEvents(desire, characterId, events).filter(event =>
         event.operation === 'stimulus' && event.deltaValue > EPS
         && effectiveLink(event.rootId, desire.rootCategory) === 1);
+}
+
+function overlaps(left, right) {
+    if (!left || !right || !left.messageRef || left.messageRef !== right.messageRef) return false;
+    return left.evidenceId === right.evidenceId || (Number.isSafeInteger(left.passageStart)
+        && Number.isSafeInteger(right.passageStart) && left.passageStart < right.passageEnd && right.passageStart < left.passageEnd);
+}
+
+// A changed root can carry several causes and several desires may share a target.
+// Attribute only the event/source supported for this particular goal.
+function motiveEvents(desire, observations, frame) {
+    if (desireFamilyFor(desire.rootCategory) === 'dark') return [];
+    const events = [];
+    for (const event of frame.emotionEvents) {
+        if (event.characterId !== frame.characterId || !event.evidenceId) continue;
+        const ownQueue = event.phase === 'queuedFeedback' && desire.id && event.sourceId === desire.id;
+        if (!ownQueue && event.phase !== 'currentObservation') continue;
+        const targetMatches = desire.target && desire.target === event.targetId && event.targetEvidence?.evidenceId;
+        const explicit = observations.map(row => row.emotionMotive).filter(motive => motive?.rootId === event.rootId
+            && overlaps(event, motive.emotion) && frame.locateEvidence(motive.intent));
+        const directions = new Set(explicit.map(motive => motive.direction));
+        if (directions.size > 1 || (explicit.length && event.targetId && event.targetId !== desire.target)) continue;
+        const linked = targetMatches && observations.some(row => overlaps(event, row.goalEvidence ?? row));
+        if (!ownQueue && !explicit.length && !linked) continue;
+        const direction = explicit[0]?.direction ?? effectiveLink(event.rootId, desire.rootCategory);
+        if (!direction || !Number.isFinite(event.sourceValue)) continue;
+        if (event.operation === 'stimulus' && event.sourceValue <= event.previousSourceValue) continue;
+        events.push({ ...event, direction, strength: event.sourceValue,
+            relevance: frame.emotionRoots?.[event.rootId]?.sources?.find(source => source.sourceId === event.sourceId)?.relevanceApplied
+                ? 1 : event.relevance });
+    }
+    return events;
 }
 
 function groupObservations(characterId, rows, records) {
@@ -47,12 +79,16 @@ function addInferences(records, frame) {
     for (const candidate of frame.inferredCandidates) {
         const id = desireId(frame.characterId, candidate);
         if (!id || records.has(id) || [...records.values()].some(record => repeatsFulfilledGoal(record, candidate))) continue;
-        const supporting = currentSupport(candidate, frame.characterId, frame.emotionEvents);
+        const causes = frame.causalEvidence ? motiveEvents(candidate, [candidate], frame) : [];
+        const supporting = frame.causalEvidence ? causes.filter(event => event.operation === 'stimulus' && event.direction > 0)
+            : currentSupport(candidate, frame.characterId, frame.emotionEvents);
         if (!supporting.some(event => event.rootId === candidate.rootId)) continue;
-        const inferredFrom = supportRoots(candidate, frame.emotionRoots)
-            .filter(rootId => supporting.some(event => event.rootId === rootId));
-        const { activation } = inferredActivationFor(candidate, frame.emotionRoots);
-        const created = createDesire(frame.characterId, candidate, { inferredFrom, activation });
+        const inferredFrom = frame.causalEvidence ? supporting.map(event => event.rootId)
+            : supportRoots(candidate, frame.emotionRoots).filter(rootId => supporting.some(event => event.rootId === rootId));
+        const { activation } = frame.causalEvidence ? activationFor(candidate.rootCategory, causes)
+            : inferredActivationFor(candidate, frame.emotionRoots);
+        const created = createDesire(frame.characterId, candidate, { inferredFrom, activation,
+            ...(frame.causalEvidence && { verifiedRoot: candidate.rootId }) });
         if (created) records.set(id, created);
     }
 }
@@ -112,7 +148,7 @@ function supersedesAppointment(event, desire, consumed) {
         && !consumed.has(conditionChangeKey(event, desire.id));
     const evidence = event.outcome ?? event;
     if (consumed.has(JSON.stringify([evidence.evidenceId, desire.id, event.kind]))) return false;
-    if (event.kind === 'outcome') return evidence.status === 'failure' && isExplicitRefusal(evidence.quote);
+    if (event.kind === 'outcome') return evidence.status === 'failure' && (evidence.decisionRefused ?? isExplicitRefusal(evidence.quote));
     return event.kind === 'action' && event.reclassifiedFrom !== 'deferred'
         && (Object.hasOwn(event, 'opportunityPlan') || decisionDeadline(event.quote, event.storyMinute) !== null);
 }
@@ -126,7 +162,7 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
             impulse: 0, feedback: [],
         };
     }
-    const paired = pairedEmotionEvents(desire, frame.characterId, frame.emotionEvents, {
+    const paired = frame.causalEvidence ? motiveEvents(desire, observations, frame) : pairedEmotionEvents(desire, frame.characterId, frame.emotionEvents, {
         includeQueued: isExisting && desire.lifecycle === 'active',
     });
     const observed = observedDesireFeedback(desire, observations, frame);
@@ -161,7 +197,11 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
         const scheduledUrgency = deadlineUrgencyAt(desire.motivation.lastAction.timing, frame.storyMinute);
         if (scheduledUrgency !== null) next.urgency = Math.max(next.urgency, scheduledUrgency);
     }
-    if (next.inferred && frame.emotionRoots) {
+    if (next.inferred && frame.emotionRoots && frame.causalEvidence) {
+        const activeRoots = new Set(paired.filter(event => event.direction > 0 && event.operation === 'stimulus').map(event => event.rootId));
+        next.inferredFrom = [...new Set([...next.inferredFrom, ...activeRoots])]
+            .filter(id => frame.emotionRoots[id]?.sources?.some(source => !source.resolved && source.value > EPS));
+    } else if (next.inferred && frame.emotionRoots) {
         const newlySupported = currentSupport(next, frame.characterId, frame.emotionEvents).map(event => event.rootId);
         const sourced = new Set([...next.inferredFrom, ...newlySupported]);
         next.inferredFrom = supportRoots(next, frame.emotionRoots).filter(rootId => sourced.has(rootId));
@@ -182,12 +222,14 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
         next.drive = updateDrive(next.drive, goal.strength, goal.direction);
         consumed.add(key);
     }
-    const { activation } = next.inferred ? inferredActivationFor(next, frame.emotionRoots, paired)
+    const { activation } = frame.causalEvidence ? activationFor(next.rootCategory, paired)
+        : next.inferred ? inferredActivationFor(next, frame.emotionRoots, paired)
         : activationFor(next.rootCategory, roots);
     if (causeKeys.length) {
         // The goal's own emotional feedback has reached this calculation. Waiting
         // continues from the settled urgency and narrative time until a new external fact.
-        if (!waiting || independentCause) next.urgency = updateUrgency(next.urgency, next.drive, activation);
+        const supported = !frame.causalEvidence || goals.size || paired.some(event => event.direction > 0 && event.operation === 'stimulus');
+        if (supported && (!waiting || independentCause)) next.urgency = updateUrgency(next.urgency, next.drive, activation);
         for (const key of causeKeys) consumed.add(key);
     }
     const impulse = computeImpulse(activation, currentReadiness(observations, frame.locateEvidence));
@@ -219,7 +261,7 @@ function updateOneDesire(desire, observations, frame, roots, consumed, isExistin
 export function reduceDesireTurn(previous, {
     characterId, currentUserId, currentUserName, roleMaterials, authorStatus, current = [], desires = [], inferredCandidates = [], goalCorrections = [],
     deltaMinutes, previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled = true,
-    observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality,
+    observationComplete = false, emotionRoots, emotionEvents = [], consumedKeys = [], previousPersonality, causalEvidence = false,
 }) {
     const existing = new Map((previous?.desires ?? []).map(desire => [desire.id, restoreDesire(desire)]));
     const records = new Map(existing);
@@ -232,8 +274,10 @@ export function reduceDesireTurn(previous, {
     const consumed = new Set(consumedKeys);
     const observedTurn = observationComplete ? completionKey(characterId, current) : null;
     const alreadyObserved = observedTurn !== null && consumed.has(observedTurn);
+    const queuedFeedback = [];
     const frame = {
-        characterId, currentUserId, currentUserName, roleMaterials, authorStatus, locateEvidence: locateCurrentDesireEvidence(current),
+        characterId, currentUserId, currentUserName, roleMaterials, authorStatus, queuedReactions: queuedFeedback, causalEvidence,
+        locateEvidence: locateCurrentDesireEvidence(current),
         inferredCandidates, deltaMinutes: alreadyObserved ? 0 : deltaMinutes, previousMinute, storyMinute, desireTimingVersion, deadlineClockEnabled,
         observationComplete: observedTurn !== null && !alreadyObserved, emotionRoots, emotionEvents,
     };
@@ -242,7 +286,6 @@ export function reduceDesireTurn(previous, {
     const grouped = groupObservations(characterId, desires, records);
     const state = { desires: [] };
     const projections = [];
-    const queuedFeedback = [];
     for (const [id, record] of records) {
         const settled = updateOneDesire(record, grouped.get(id) ?? [], frame, roots, consumed, existing.has(id));
         const { desire, impulse, feedback } = settled;

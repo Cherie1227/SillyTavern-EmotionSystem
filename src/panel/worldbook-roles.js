@@ -120,13 +120,13 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
         }
     }
 
-    async function refresh() {
+    async function refresh(analyze = false) {
         if (refreshButton.disabled) return;
         const visible = ++generation;
         refreshButton.disabled = true;
         status.textContent = '正在读取关联世界书……';
         try {
-            const { entries, books = [], loadedBooks = [], failedBooks } = await importer.list({ knownCharacters: getKnownCharacters() });
+            const { entries, books = [], loadedBooks = [], failedBooks } = await importer.list({ knownCharacters: getKnownCharacters(), analyze });
             if (visible !== generation) return;
             draw(entries, books);
             status.textContent = [
@@ -143,7 +143,7 @@ export function bindWorldbookRolePanel(root, { importer, getKnownCharacters, onI
     disclosure.addEventListener('toggle', () => {
         if (disclosure.open && !refreshButton.disabled) void refresh();
     });
-    refreshButton.addEventListener('click', () => void refresh());
+    refreshButton.addEventListener('click', () => void refresh(true));
     return {
         reset() {
             generation++;

@@ -17,13 +17,13 @@ const seed = { characters: { [actor]: { characterId: actor, relationshipState: r
     desire: { desires: [{ ...record, drive: 60, urgency: 40 }] } } }, currentUserId: player };
 const read = state => state.characters[actor].desire.desires[0];
 
-function floor(previous, ref, body, { status, actionQuote, resultQuote = body, old = false } = {}) {
+function floor(previous, ref, body, { status, actionQuote, resultQuote = body, old = false, strength = 50, additionalConsequence } = {}) {
     const at = quote => ({ messageRef: ref, quote });
     const frame = prepareTurnFrame(previous, { bootstrapVersion: 1, roles: [role], currentUserId: player, currentUserName: '林澄',
         current: [{ messageRef: ref, speakerId: actor, speaker: role.name, text: body }] }, {});
     if (old) delete frame.desireTimingVersion;
     const observations = status || actionQuote ? [{ id: record.id, goalMatch: { goal, ...at(body) },
-        ...(status && { outcome: { status, strength: 50, ...at(resultQuote) } }),
+        ...(status && { outcome: { status, strength, ...at(resultQuote), ...(additionalConsequence && { additionalConsequence }) } }),
         ...(actionQuote && { response: 'acted', actionImpact: 50, responseEvidence: at(actionQuote) }),
     }] : [];
     const raw = { desire: { characters: [{ characterId: actor, desires: observations }] } };
@@ -31,6 +31,30 @@ function floor(previous, ref, body, { status, actionQuote, resultQuote = body, o
     const input = { frame, sections: parsed.sections, failedSections: parsed.failedSections };
     return { parsed, input, state: settleTurn(previous, input) };
 }
+
+test('重复述说同一次受阻不再抬高挫败度，十次独立的弱失败与强失败按剩余空间增长', () => {
+    const request = '陈序提交查看对方的游戏实力的申请。';
+    const blocked = '查看对方的游戏实力的申请被驳回。';
+    const other = '系统还冻结了查看对方的游戏实力的权限；查看资料失败。';
+    const fail = (state, ref, strength = 10) => floor(state, ref, request + blocked,
+        { status:'failure', strength, actionQuote: request, resultQuote: blocked }).state;
+    const first = fail(seed, 'first');
+    assert.equal(read(first).frustration, 3);
+    const repeated = floor(first, 'again', blocked, { status:'failure', strength:10 }).state;
+    assert.equal(read(repeated).frustration, 3);
+    const newLoss = floor(first, 'newloss', other, { status:'failure', strength:70,
+        additionalConsequence: { priorQuote:'申请被驳回', changeQuote:'冻结了查看对方的游戏实力的权限', reason:'冻结访问权限是新的持久损失。' } }).state;
+    assert.ok(read(newLoss).frustration > 3);
+    function ten(strength) {
+        let state = seed;
+        for (let i = 0; i < 10; i++) state = fail(state, 'attempt-' + i, strength);
+        return read(state).frustration;
+    }
+    assert.ok(ten(10) > 25 && ten(10) < 27);
+    assert.ok(ten(80) > 85 && ten(80) < 90);
+    assert.equal(ten(0), 0);
+    assert.deepEqual(first.characters[actor].relationship.fields, scores);
+});
 
 test('无关动作、其他目标的失败和离线状态都不能给查游戏实力记结果', () => {
     for (const [text, statuses] of [
@@ -64,17 +88,17 @@ test('已尝试而结果尚未确定时只保留本楼观察；真实的失败�
     const { parsed, state, input } = floor(seed, 'query', action + uncertain, { status: 'unknown', actionQuote: action, resultQuote: uncertain });
     assert.equal(parsed.sections.desire.characters[0].desires[0].outcome.status, 'unknown');
     assert.deepEqual(state.characters[actor], attempt.characters[actor]);
-    assert.deepEqual(state.characters[actor].pendingEmotionFeedback.map(e => e.rootId), ['hope']);
+    assert.deepEqual(state.characters[actor].pendingEmotionFeedback, []);
     assert.equal(read(state).motivation.response, 'acted');
     assert.deepEqual(settleTurn(seed, JSON.parse(JSON.stringify(input))), state);
-    for (const [status, text, frustration, urgency, roots] of [
-        ['failure', failure, 15, 50, ['anxiety']], ['partial', partial, 5.5, 40, []],
+    for (const [status, text, frustration, urgency] of [
+        ['failure', failure, 15, 50], ['partial', partial, 5.5, 40],
     ]) {
         const outcome = floor(seed, 'effect', text, { status }).state;
         const desire = read(outcome);
         assert.equal(desire.motivation.lastOutcomeStatus, status);
         assert.deepEqual([desire.drive, desire.frustration, desire.urgency], [60, frustration, urgency]);
-        assert.deepEqual(outcome.characters[actor].pendingEmotionFeedback.map(e => e.rootId), roots);
+        assert.deepEqual(outcome.characters[actor].pendingEmotionFeedback, []);
         const next = floor(outcome, 'later', uncertain, { status: 'unknown' }).state;
         const control = floor(outcome, 'later', uncertain).state;
         assert.deepEqual(next.characters[actor], control.characters[actor]);

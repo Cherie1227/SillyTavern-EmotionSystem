@@ -1,0 +1,25 @@
+--- a/src/role-page.tsx
++++ b/src/role-page.tsx
+@@ -141,11 +141,11 @@
+     } catch (error) { setStatus(error instanceof Error ? error.message : String(error)) }
+     finally { setBusy('') }
+   }
+-  async function loadWorldbooks() {
++  async function loadWorldbooks(analyze = false) {
+     if (!request) return
+     setBusy('worldbook')
+     try {
+-      const response = await request('worldbook-list')
++      const response = await request('worldbook-list', { analyze })
+       setBooks(response.books ?? [])
+       setBookFailures(response.failedBooks ?? [])
+       setStatus(`已同步 ${response.books?.length ?? 0} 本世界书${response.failedBooks?.length ? `；${response.failedBooks.length} 本读取失败` : ''}。`)
+@@ -231,7 +231,7 @@
+     <section className="role-section" aria-labelledby="role-import-title">
+       <details className="settings-disclosure role-import-disclosure" onToggle={event => { if (embedded && event.currentTarget.open && !books.length && !busy) void loadWorldbooks().catch(() => undefined) }}>
+         <summary><span><BookOpen size={16} /><strong id="role-import-title">从世界书收录人物</strong><small>选择世界书，勾选条目，再统一核对身份</small></span><ChevronRight size={16} /></summary>
+-        <div className="role-import-body"><WorldbookPicker roles={store.roles} books={books} embedded={embedded} loading={busy === 'worldbook'} failedBooks={bookFailures} onRefresh={embedded ? loadWorldbooks : undefined} onImport={importRoles} onStatus={setStatus} /></div>
++        <div className="role-import-body"><WorldbookPicker roles={store.roles} books={books} embedded={embedded} loading={busy === 'worldbook'} failedBooks={bookFailures} onRefresh={embedded ? () => loadWorldbooks(true) : undefined} onImport={importRoles} onStatus={setStatus} /></div>
+       </details>
+     </section>
+ 

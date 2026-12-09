@@ -17,6 +17,7 @@ import { bindSt } from './src/st.js';
 import { MODULE_KEY, readSettings, writeSettings, checkApiConfig } from './src/settings.js';
 import { confirmSettingsSave, verifySavedSettings } from './src/platform/settings-save.js';
 import { callModel, fetchModels, ApiError } from './src/api.js';
+import { createMaterialReviewer } from './src/judge/material-semantics.js';
 import { normalizeBase, sameModelConnection, withModelCachePatch } from './src/model-list.js';
 import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile, findProfile } from './src/profiles.js';
 import { listParticipants, renderMatrix } from './src/panel/roster.js';
@@ -41,7 +42,7 @@ import { createVitalProjection } from './src/platform/turn-vitals.js';
 import { publishTurnInjection } from './src/platform/injection.js';
 import { settleTurn } from './src/domain/turn.js';
 import { installEventHooks, turnEventHandlers } from './src/platform/events.js';
-import { associatedWorldbookNames, createWorldbookRoleImporter, loadCharacterAuthorSources, readWorldbookRoles } from './src/platform/role-import.js';
+import { associatedWorldbookNames, createWorldbookRoleImporter, loadCharacterAuthorSources, loadPersonaMaterial, readWorldbookRoles } from './src/platform/role-import.js';
 
 bindSt({
     getContext,
@@ -499,24 +500,31 @@ async function mount() {
         return report;
     });
     bindInjectionSettings(wrapper, { getConfig: () => cfg, patchConfig: persist, getParticipants: listJudgementParticipants, getCurrentUserId });
+    async function loadWorldbook(name, context) {
+        if (typeof context.loadWorldInfo === 'function') return context.loadWorldInfo(name);
+        return (await readWorldbookHost())?.loadWorldInfo?.(name);
+    }
+    async function getWorldbookSources(context, roles, signal, isCurrent) {
+        if (!roles.length) return [];
+        const host = await readWorldbookHost();
+        if (signal.aborted || !isCurrent()) return [];
+        return loadCharacterAuthorSources(getContext(), roles, {
+            settings: { charLore: host?.world_info?.charLore ?? context.worldInfoSettings?.charLore },
+            loadBook: name => loadWorldbook(name, context),
+            getContext, isCurrent, signal, includeMaterials:true, includeProfiles:true,
+        });
+    }
     const judgementPanel = bindJudgementPanel(wrapper, {
         ...views,
         getConfig: () => cfg,
         getContext,
         getParticipants: listJudgementParticipants,
-        async getAuthorSources(context, roles, signal, isCurrent) {
-            const host = await readWorldbookHost();
-            if (signal.aborted || !isCurrent()) return [];
-            return loadCharacterAuthorSources(getContext(), roles, {
-                settings: { charLore: host?.world_info?.charLore ?? context.worldInfoSettings?.charLore },
-                loadBook: name => typeof context.loadWorldInfo === 'function'
-                    ? context.loadWorldInfo(name) : host?.loadWorldInfo?.(name),
-                getContext, isCurrent, signal,
-            });
-        },
+        getAuthorSources: getWorldbookSources,
         makeRuntime(options) {
             liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
                 getRoles: () => participantRows(listJudgementParticipants()),
+                getWorldbookSources,
+                getPlayerProfile: (context, id) => loadPersonaMaterial(context, id, name => loadWorldbook(name, context)),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
                 ...options,
                 onView(view, vitals) { options.onView?.(view, vitals); void dashboard?.refresh(); },
@@ -526,6 +534,7 @@ async function mount() {
     });
     const vitalProjection = createVitalProjection();
     const importer = createWorldbookRoleImporter({
+        review: createMaterialReviewer(() => cfg, callModel),
         async getAssociatedBooks(context) {
             const worldbook = await readWorldbookHost();
             return associatedWorldbookNames(context, {
@@ -533,10 +542,7 @@ async function mount() {
                 charLore: worldbook?.world_info?.charLore ?? context.worldInfoSettings?.charLore,
             });
         },
-        async loadBook(name, context) {
-            if (typeof context.loadWorldInfo === 'function') return context.loadWorldInfo(name);
-            return (await readWorldbookHost())?.loadWorldInfo?.(name);
-        },
+        loadBook: loadWorldbook,
     });
     async function getSnapshot() {
         const currentUserId = await getCurrentUserId();
@@ -598,7 +604,7 @@ async function mount() {
         return liveRuntime.refresh();
     };
     installEventHooks(turnEventHandlers({
-        runtime: liveRuntime, getContext, getConfig: () => cfg, resetChat: resetChatViews,
+        runtime: liveRuntime, getContext, getCurrentUserId, getConfig: () => cfg, resetChat: resetChatViews,
         onHistoryChanged: invalidatePreviews, report: error => log('warn', error.message),
         onGeneration() {
             judgementPanel.invalidate();

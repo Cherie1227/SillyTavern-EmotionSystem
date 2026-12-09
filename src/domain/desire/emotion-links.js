@@ -99,8 +99,8 @@ export function desireFamilyFor(rootCategory) {
 export function activationFor(rootCategory, roots) {
     let push = 0;
     let strongestNegative = 0;
-    for (const { rootId, strength, relevance } of roots) {
-        const effect = effectiveLink(rootId, rootCategory);
+    for (const { rootId, strength, relevance, direction } of roots) {
+        const effect = desireFamilyFor(rootCategory) === 'dark' ? 0 : direction ?? effectiveLink(rootId, rootCategory);
         if (effect === 0) continue;
         const weight = emotionWeight(strength, relevance ?? 1);
         if (effect > 0) push = Math.max(push, weight);

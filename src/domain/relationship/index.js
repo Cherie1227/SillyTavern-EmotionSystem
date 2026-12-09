@@ -123,7 +123,7 @@ function validFact(fact, pair) {
 
 function recordedFact(fact) {
     const result = { factKey: fact.factKey, evidenceId: fact.evidenceId, quote: fact.quote };
-    for (const name of ['messageRef', 'matter', 'sceneId', 'sourceId', 'factKind', 'storyMinute']) {
+    for (const name of ['messageRef', 'matter', 'sceneId', 'sourceId', 'factKind', 'storyMinute', 'independentOf']) {
         if (fact[name] !== undefined) result[name] = fact[name];
     }
     return result;
@@ -151,6 +151,7 @@ function actualGrade(effect, requested, proof, sources, lastDecisive) {
         && quoteBody(fact.quote) !== quoteBody(effect.quote));
     if (requested === 'decisive' && proof.irreversible
         && independent.some(fact => differentOrigin(fact, effect)
+            || fact.independentOf === effect.factKey
             || (text(effect.factKind) && text(fact.factKind) && effect.factKind !== fact.factKind))
         && lastDecisive?.matter !== effect.matter) return 'decisive';
     if (level >= 3 && proof.judgement && independent.some(fact =>

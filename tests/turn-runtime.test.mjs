@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { assertNear } from './support/numeric.js';
 import test from 'node:test';
 import { createChatArchive } from '../src/platform/chat-archive.js';
-import { createTurnRuntime } from '../src/platform/turn-runtime.js';
+import { createTurnRuntime, mergeJudgedTurn } from '../src/platform/turn-runtime.js';
+import { collectBootstrapHistory } from '../src/platform/bootstrap-history.js';
 import { turnEventHandlers } from '../src/platform/events.js';
 import { createRoleSwitch } from '../src/domain/roles/index.js';
 import { settleTurn } from '../src/domain/turn.js';
@@ -73,6 +74,68 @@ test('从原始接入楼扩大范围，保留当时动作，按冻结的后续�
     const restored = await runtime.refresh();
     assert.deepEqual(restored.state,rebuilt.state);
     assert.equal(calls.length,beforeCalls+1);
+});
+
+test('快速建档后普通新楼继承起点，仅结算当楼变化，不再次读取 Anima 历史', async () => {
+    const actor = roster[0];
+    const reads = [];
+    const earlier = '许秋昨晚赶工，心里一直惦记着未交付的任务。';
+    const slice = {id:'1_1',text:earlier};
+    const { runtime, ctx, archive, setPayload } = setup({ readHistory(options) {
+        reads.push([options.mode, options.useAnima]);
+        return collectBootstrapHistory(options, {status:'available', items:[slice]});
+    } });
+    ctx.chatMetadata.anima_last_summarized_id = 0;
+    ctx.chat.unshift({name:'许秋', original_avatar: actor, is_hidden:true, mes:'原楼已隐藏，这段文字不会参与建档。'});
+    await runtime.initialize('quick', [actor], { useAnima: true });
+    const view = await archive.open({ currentUserId: player });
+    const basis = { messageRef: 'anima_' + sha256(JSON.stringify([ctx.chatId,'chat:'+ctx.chatId,slice.id,null,earlier])), quote: earlier };
+    const opening = { characters: [{ characterId: actor, state: [{ field: 'stress', value: 40, basis, still: basis }] }] };
+    const stress = (amount, messageRef, quote) => ({ characters: [{ characterId: actor,
+        stressDelta: { amount, cause: '核对备料清单', messageRef, quote } }] });
+    setPayload({ opening, state: stress(5, view.turnId, body) });
+    assert.equal((await runtime.run({ trigger: 'manual', selectedIds: new Set([actor]) })).status, 'accepted');
+    const saved = () => archive.open({ currentUserId: player });
+    assert.equal((await saved()).state.characters[actor].realtime.load.stress, 45);
+
+    const next = '许秋又回到工位，按照备料清单逐张核对尚未处理完的订单。';
+    ctx.chat.push({ name: '许秋', original_avatar: actor, mes: next });
+    setPayload({ opening, state: stress(3, (await saved()).turnId, next) });
+    assert.equal((await runtime.run()).status, 'accepted');
+    assert.deepEqual(reads, [['quick', true]]);
+    assert.equal((await saved()).state.characters[actor].realtime.load.stress, 48);
+});
+
+test('正式判定为“一周后”单独推进时钟，无新观察、无模型调用，旧状态能正常回放', async () => {
+    const { runtime, ctx, cfg, archive, calls, setPayload } = setup();
+    const actor = roster[0];
+    const saved = () => archive.open({ currentUserId: player });
+    ctx.chat[1].mes = '时间：2026年1月2日 12:00\n' + body;
+    await runtime.initialize('fromNow', [actor]);
+    const current = await saved();
+    setPayload({
+        emotion: { characters: [{ characterId: actor, roots: [{ rootId: 'joy', stimulus: [
+            { sourceId: '整理工作台', strength: 55, messageRef: current.turnId, quote: body },
+        ] }] }] },
+    });
+    assert.equal((await runtime.run({ trigger: 'manual', selectedIds: new Set([actor]) })).status, 'accepted');
+    const first = (await saved()).state;
+    assert.ok(Number.isFinite(first.clock.end));
+    assert.ok(first.characters[actor].emotion.roots.joy.value > 0);
+    const count = calls.length;
+
+    ctx.chat.push({ name: '许秋', original_avatar: actor, mes: '一周后再来。' });
+    assert.equal((await runtime.run()).reason, 'shortBody');
+    ctx.chat.at(-1).mes = '一周后。';
+    cfg.apiKey = '';
+    assert.equal((await runtime.run()).status, 'no-change');
+    const after = await saved();
+    assert.equal(calls.length, count);
+    assert.equal(after.state.clock.end - first.clock.end, 7 * 24 * 60);
+    assert.deepEqual(after.storedInput.evaluatedRoles, []);
+    assert.deepEqual(after.state.characters[actor].relationshipState.fields, first.characters[actor].relationshipState.fields);
+    assert.ok(after.state.characters[actor].emotion.roots.joy.value < first.characters[actor].emotion.roots.joy.value);
+    assert.deepEqual((await runtime.refresh()).state, after.state);
 });
 
 test('手动重判中一名角色的错分区不能覆盖已有读数，同区其他角色照常更新（R-X-20）', async () => {
@@ -279,7 +342,10 @@ test('同楼重判保留证据全部失效角色的生理读数，接纳其他�
     const { runtime, ctx, archive, setPayload, injections } = setup(callbacks);
     await runtime.initialize('fromNow', roster);
     const { turnId: messageRef } = await archive.open({ currentUserId: player });
-    const actor = (characterId, p, d, quote = body) => ({ characterId, pad: { p, a: 40, d, messageRef, quote } });
+    const actor = (characterId, p, d, quote = body) => {
+        const axis = value => ({ value, messageRef, quote });
+        return { characterId, pad: { p: axis(p), a: axis(40), d: axis(d) } };
+    };
     const judge = async rows => {
         setPayload({ state: { characters: rows } });
         const result = await runtime.run({ trigger: 'manual', selectedIds: new Set(roster) });
@@ -518,6 +584,72 @@ test('latest-floor manual replacement preserves a different character and create
     assert.deepEqual(reviewed.storedInput.sections.state.characters.map(({ characterId, pad }) => [characterId, pad.p]).sort(),
         [['chen.png', 30], ['xu.png', -10]]);
     assert.equal(ctx.chatMetadata.emotion_system_v2.archive.records.length, 1);
+});
+
+test('同楼重判按实时字段保留无效观察的原值和引句，同时接受有效更正及明确的零', async () => {
+    const { runtime, archive, ctx, setPayload } = setup();
+    const actor = roster[0];
+    const selectedIds = new Set([actor]);
+    const view = await runtime.initialize('fromNow', [actor]);
+    const messageRef = view.resolveMessageId(ctx.chat[1], 1);
+    const originalQuote = '各自回到办公室';
+    const newQuote = '把散在桌上的工具整理好';
+    const evidence = quote => ({ messageRef, quote });
+    const axis = (value, quote) => ({ value, ...evidence(quote) });
+    async function rejudge(fields) {
+        setPayload({ state: { characters: [{ characterId: actor, ...fields }] } });
+        assert.equal((await runtime.run({ trigger: 'manual', selectedIds })).status, 'accepted');
+        return archive.open({ currentUserId: player });
+    }
+    const original = await rejudge({
+        pad: { p: axis(-18, originalQuote), a: axis(37, originalQuote), d: axis(15, originalQuote) },
+        motion: 8, motionEvidence: evidence(originalQuote),
+        stressDelta: { amount: 5, cause: '赶工', ...evidence(originalQuote) },
+        fatigueDelta: { amount: 2, cause: '收拾', ...evidence(originalQuote) },
+    });
+    const mixed = await rejudge({
+        pad: { p: axis(-112, newQuote), a: axis(41, newQuote) },
+        motion: 12, motionEvidence: evidence('这不是原文'),
+        stressDelta: { amount: 20, ...evidence(newQuote) },
+        fatigueDelta: { amount: 0, cause: '收拾', ...evidence(newQuote) },
+    });
+    assert.deepEqual(mixed.state.characters[actor].realtime,
+        { pad: { p: -18, a: 41, d: 0 }, motion: 8, load: { stress: 5, fatigue: 0 } });
+    const old = original.storedInput.sections.state.characters[0];
+    const current = mixed.storedInput.sections.state.characters[0];
+    assert.deepEqual(current.pad.evidenceByAxis.p, old.pad.evidenceByAxis.p);
+    assert.deepEqual(current.motionEvidence, old.motionEvidence);
+    assert.deepEqual(current.stressDelta, old.stressDelta);
+    assert.equal(current.pad.evidenceByAxis.a.quote, newQuote);
+    assert.equal(current.pad.d, undefined);
+    assert.equal(current.fatigueDelta.amount, 0);
+    const corrected = await rejudge({ pad: { p: axis(0, newQuote) }, motion: 0, motionEvidence: evidence(newQuote) });
+    assert.deepEqual(corrected.state.characters[actor].realtime,
+        { pad: { p: 0, a: 0, d: 0 }, motion: 0, load: { stress: 0, fatigue: 0 } });
+    assert.equal(ctx.chatMetadata.emotion_system_v2.archive.records.length, 1);
+});
+
+test('同楼旧式 PAD 的共用原句只供对应旧轴复核；来源变更后不能再用', () => {
+    const characterId = roster[0];
+    const roles = [{ characterId, name: '许秋', modules: ['state'] }];
+    const ref = 'm2', quote = '各自回到办公室';
+    const source = { messageRef: ref, speakerId: characterId, text: body };
+    const saved = { sections: { state: { characters: [{ characterId, pad: { p: '偏低', a: '偏高', messageRef: ref, quote } }] } },
+        evaluatedRoles: roles, frame: { roles, current: [source] } };
+    const fields = [{ characterId, field: 'p' }];
+    const row = { characterId, motion: 6, motionEvidence: { messageRef: ref, quote: '散在桌上的工具' } };
+    function replace(message) {
+        const fresh = { ...saved, frame: { roles, current: [message] }, sections: { state: { characters: [row] } } };
+        return mergeJudgedTurn(saved, fresh, fields).sections.state.characters[0];
+    }
+    const kept = replace(source);
+    assert.equal(kept.pad.p, '偏低');
+    assert.equal(kept.pad.evidenceByAxis.p.quote, quote);
+    assert.equal(kept.pad.a, undefined);
+    assert.deepEqual(replace({ ...source, speakerId: roster[1] }), row);
+    assert.deepEqual(replace({ ...source, text: body + '屋里又来了一个人。' }), row);
+    assert.deepEqual(replace({ ...source, excerpts: ['散在桌上的工具'] }), row);
+    assert.deepEqual(saved.sections.state.characters[0].pad, { p: '偏低', a: '偏高', messageRef: ref, quote });
 });
 
 test('正常发布和存档重开沿用该楼的同名人物称呼，其他楼的别名不改写当时的归属', async () => {

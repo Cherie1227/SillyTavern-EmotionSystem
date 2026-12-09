@@ -2,6 +2,7 @@ import { band, p } from '../params/index.js';
 import { at, clamp, decay, EPS, pulse } from '../primitives/index.js';
 import { spanTierFor } from '../time/index.js';
 import { EMOTION_ROOT_IDS } from './roots.js';
+import { inStoryOrder, recordTouch, recoveryTrace, saturationCuts, traverseBands } from './curves.js';
 
 // E-EMO-ROOT (v2 B.7). 'relief' may receive only qualified, derived feedback.
 export { EMOTION_ROOT_IDS };
@@ -10,7 +11,6 @@ const allowedRoots = new Set(EMOTION_ROOT_IDS);
 const growthBands = p('P-EMO-01');
 const repairBands = p('P-EMO-02');
 const halfLives = p('P-EMO-03');
-const saturationCuts = [20, 40, 60, 80];
 const decayCaps = [10, 30, 60, 85, 100];
 const unresolvedBand = band('P-EMO-07');
 const unresolvedFloor = at(unresolvedBand, 0.5);
@@ -37,6 +37,7 @@ function evidenceCopy(source) {
         evidenceId,
         ...(Number.isInteger(source.passageStart) && { passageStart: source.passageStart, passageEnd: source.passageEnd }),
         ...(isText(messageRef) ? { messageRef } : {}),
+        ...(isText(source.factQuote) && { factQuote: source.factQuote }),
         ...(isText(targetId) ? { targetId } : {}),
         ...(isText(targetId) && isText(targetEvidence?.quote) && isText(targetEvidence?.messageRef)
             ? { targetEvidence: {
@@ -51,8 +52,8 @@ function evidenceCopy(source) {
 /** R-EMO-09/10/14/15. The 100 exception applies to the relevance-weighted source. */
 export function noisyOr(sources) {
     let unaffected = 1;
-    for (const { value, relevance = defaultRelevance } of sources) {
-        const weighted = clamp(value, 0, 100) * clamp(relevance, 0, 1);
+    for (const { value, relevance = defaultRelevance, relevanceApplied } of sources) {
+        const weighted = clamp(value, 0, 100) * (relevanceApplied === true ? 1 : clamp(relevance, 0, 1));
         if (weighted === 100) return 100;
         unaffected *= 1 - weighted / 100;
     }
@@ -98,7 +99,7 @@ export function emotionProfileFromPersonality(personality) {
     };
 }
 
-function copyRoots(previous) {
+function copyRoots(previous, calibrated = false) {
     const roots = {};
     for (const rootId of EMOTION_ROOT_IDS) {
         const previousSources = previous?.roots?.[rootId]?.sources;
@@ -109,16 +110,31 @@ function copyRoots(previous) {
                 || source.value < EPS || !isText(source.quote) || !isText(source.evidenceId)
                 || (source.relevance !== undefined && !Number.isFinite(source.relevance))) continue;
             seen.add(source.sourceId);
+            const relevance = clamp(source.relevance ?? defaultRelevance, 0, 1);
+            const value = clamp(source.value, 0, 100);
             sources.push({
                 sourceId: source.sourceId,
-                value: clamp(source.value, 0, 100),
-                relevance: clamp(source.relevance ?? defaultRelevance, 0, 1),
+                value: calibrated && source.relevanceApplied !== true ? value * relevance : value,
+                relevance,
+                ...((calibrated || source.relevanceApplied === true) && { relevanceApplied: true }),
+                ...(Array.isArray(source.recoveryTrace?.recent) && Number.isFinite(source.recoveryTrace.cooled)
+                    && source.recoveryTrace.recent.every(touch => Number.isFinite(touch?.value)
+                        && (touch.age === undefined || (Number.isFinite(touch.age) && touch.age >= 0))
+                        && (touch.minute === null || Number.isFinite(touch.minute)))
+                    && { recoveryTrace: source.recoveryTrace }),
                 ...evidenceCopy(source),
                 resolved: source.resolved === true,
                 lastTouchedAbsMinutes: Number.isFinite(source.lastTouchedAbsMinutes) ? source.lastTouchedAbsMinutes : null,
             });
         }
-        roots[rootId] = { rootId, value: noisyOr(sources), sources };
+        if (calibrated) sources.sort(compareSourceIds);
+        const baseline = previous?.roots?.[rootId]?.retainedBaseline;
+        const root = { rootId, value: noisyOr(sources), sources };
+        if (Number.isFinite(baseline) && baseline >= EPS) {
+            root.retainedBaseline = clamp(baseline, 0, 100);
+            root.value = Math.max(root.value, root.retainedBaseline);
+        }
+        roots[rootId] = root;
     }
     return roots;
 }
@@ -149,19 +165,40 @@ function aftershockOf(source, minute, k) {
 }
 
 function synchronize(roots, root) {
-    root.value = noisyOr(root.sources);
+    root.value = Math.max(root.retainedBaseline ?? 0, noisyOr(root.sources));
     roots[root.rootId] = root;
     return root.value;
 }
 
-function ageRoots(roots, { deltaMinutes, relationBaselines, personalityBaselines, profile }) {
+function compareSourceIds(a, b) {
+    return a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0;
+}
+
+function ageRoots(roots, { deltaMinutes, relationBaselines, personalityBaselines, profile, calibrated, storyMinute }) {
     if (!(deltaMinutes > 0)) return;
     const epoch = spanTierFor(deltaMinutes) === 'epoch';
     const ladder = halfLives.map((minutes, index) => ({ max: decayCaps[index], halfLife: minutes * profile.halfLife }));
     for (const root of Object.values(roots)) {
         const rel = relationBaselines[root.rootId] ?? 0;
         const per = personalityBaselines[root.rootId] ?? 0;
+        if (calibrated) {
+            // A verified stable background belongs to the root once. It can retain an
+            // existing reaction but cannot create one or multiply with the source count.
+            const baseline = Math.max(clamp(rel, 0, 100), clamp(per, 0, 100));
+            const eligible = root.sources.some(source => !source.resolved);
+            const prior = root.retainedBaseline ?? 0;
+            const retained = eligible ? Math.min(root.value, baseline) : Math.min(prior, baseline);
+            const carry = decay(Math.max(prior, retained), retained, ladder, deltaMinutes, maxIterations);
+            if (carry >= EPS) root.retainedBaseline = carry;
+            else delete root.retainedBaseline;
+        }
         root.sources = root.sources.filter(source => {
+            if (calibrated) {
+                const age = value => decay(value, 0, ladder, deltaMinutes, maxIterations);
+                source.recoveryTrace = recoveryTrace(source, storyMinute, aftershockWindow, age, deltaMinutes);
+                source.value = age(source.value);
+                return source.value >= EPS;
+            }
             const floor = Math.max(source.resolved ? 0 : unresolvedFloor, clamp(rel, 0, 100), clamp(per, 0, 100));
             source.value = epoch
                 ? Math.min(source.value, floor)
@@ -182,12 +219,14 @@ function applyEvent(roots, rootId, operation, observation, run) {
     const relevance = observation.relevance === undefined ? defaultRelevance : observation.relevance;
     if (stimulus && (!Number.isFinite(relevance)
         || (rootId === 'relief' && (!run.queued || observation.reliefQualified !== true)))) return;
+    if (run.calibrated && stimulus && relevance <= 0) return;
     const root = roots[rootId] ?? { rootId, value: 0, sources: [] };
     const index = root.sources.findIndex(source => source.sourceId === observation.sourceId);
     const previous = root.sources[index];
     if (!stimulus && !previous) return;
     const key = emotionKey(observation.evidenceId, rootId, observation.sourceId, operation);
-    if (run.consumed.has(key)) return;
+    const factKey = run.calibrated && !run.queued && JSON.stringify([observation.evidenceId, rootId, operation, 'fact']);
+    if (run.consumed.has(key) || (factKey && run.consumed.has(factKey))) return;
     const k = strength / 100;
     const priorRootValue = root.value;
     const priorSourceValue = previous?.value ?? 0;
@@ -203,15 +242,31 @@ function applyEvent(roots, rootId, operation, observation, run) {
             && isText(modifier.otherCharacterId) && modifier.otherCharacterId !== run.characterId;
         const empathy = empathic ? run.profile.empathy : 1;
         if (empathy !== 1) causalFacets.push('56');
-        const growth = at(saturatedBand(root.value, growthBands), k) * run.profile.growth * empathy;
         // Feedback was earned on the previous turn, so its touch uses the original minute.
         const minute = run.queued
             ? Number.isFinite(observation.storyMinute) ? observation.storyMinute : null
             : run.storyMinute;
+        let value;
+        let trace;
+        if (run.calibrated) {
+            const factor = run.profile.growth * empathy;
+            trace = recoveryTrace(previous, minute, aftershockWindow);
+            const aftershock = trace.recent.length ? at(aftershockBand, k) : 1;
+            const increase = (base, gain) => pulse(base,
+                traverseBands(base, strength, growthBands, gain, 1) - base, clamp(relevance, 0, 1));
+            value = Math.max(increase(priorSourceValue, factor * aftershock), increase(trace.cooled, factor));
+            recordTouch(trace, minute, value);
+        } else {
+            const aftershock = aftershockOf(previous, minute, k);
+            const growth = at(saturatedBand(root.value, growthBands), k) * run.profile.growth * empathy;
+            value = pulse(priorSourceValue, strength, growth, aftershock);
+        }
         next = {
             sourceId: observation.sourceId,
-            value: pulse(priorSourceValue, strength, growth, aftershockOf(previous, minute, k)),
+            value,
             relevance: clamp(relevance, 0, 1),
+            ...(run.calibrated && { relevanceApplied: true }),
+            ...(trace && { recoveryTrace: trace }),
             ...evidenceCopy(observation),
             resolved: false,
             lastTouchedAbsMinutes: minute,
@@ -219,14 +274,26 @@ function applyEvent(roots, rootId, operation, observation, run) {
     } else {
         const factor = verified && modifier.kind === 'reappraisal' ? run.profile.repair : 1;
         if (factor !== 1) causalFacets.push('52');
-        const value = pulse(previous.value, -strength, at(saturatedBand(root.value, repairBands), k) * factor);
+        const value = run.calibrated ? traverseBands(previous.value, strength, repairBands, factor, -1)
+            : pulse(previous.value, -strength, at(saturatedBand(root.value, repairBands), k) * factor);
         next = { ...previous, value, resolved: previous.resolved || value <= resolvedThreshold };
+        if (run.calibrated && previous.recoveryTrace) {
+            next.recoveryTrace = recoveryTrace(previous, run.storyMinute, aftershockWindow,
+                head => traverseBands(head, strength, repairBands, factor, -1));
+        }
     }
-    if (index < 0) root.sources.push(next);
+    if (index < 0) {
+        root.sources.push(next);
+        if (run.calibrated) root.sources.sort(compareSourceIds);
+    }
     else if (next.value < EPS) root.sources.splice(index, 1);
     else root.sources[index] = next;
+    if (run.calibrated && !stimulus && root.retainedBaseline && !root.sources.some(source => !source.resolved)) {
+        delete root.retainedBaseline;
+    }
     const rootValue = synchronize(roots, root);
     run.consumed.add(key);
+    if (factKey) run.consumed.add(factKey);
     run.events.push({
         phase: run.queued ? 'queuedFeedback' : 'currentObservation',
         operation,
@@ -249,6 +316,22 @@ function applyEvent(roots, rootId, operation, observation, run) {
 
 function applyObservations(roots, observations, run) {
     if (!Array.isArray(observations)) return;
+    if (run.calibrated) {
+        const entries = [];
+        for (const entry of observations) {
+            if (!allowedRoots.has(entry?.rootId)) continue;
+            for (const operation of ['stimulus', 'repair']) {
+                if (!Array.isArray(entry[operation])) continue;
+                for (const observation of entry[operation]) {
+                    if (observation) entries.push({ rootId: entry.rootId, operation, observation });
+                }
+            }
+        }
+        for (const { rootId, operation, observation } of inStoryOrder(entries, run.messageOrder, run.queued)) {
+            applyEvent(roots, rootId, operation, observation, run);
+        }
+        return;
+    }
     // Within either phase, take each direction in the supplied order and recompute after each event.
     for (const operation of ['stimulus', 'repair']) {
         for (const entry of observations) {
@@ -267,20 +350,23 @@ function applyObservations(roots, observations, run) {
 export function reduceEmotionTurn(previous, {
     observations = [], queuedFeedback = [], deltaMinutes = 0, storyMinute = null,
     relationBaselines = {}, personalityBaselines = {}, personality, characterId, consumedKeys = [],
+    emotionCalculationVersion = 0, messageOrder = [],
 } = {}) {
     if (deltaMinutes !== null && (!Number.isFinite(deltaMinutes) || deltaMinutes < 0)) {
         throw new RangeError('情绪时间差须为非负有限数或 null');
     }
     if (storyMinute !== null && !Number.isFinite(storyMinute)) throw new RangeError('剧情时间须为有限数或 null');
-    const roots = copyRoots(previous);
-    const run = { consumed: new Set(consumedKeys), events: [], profile: emotionProfileFromPersonality(personality), characterId, storyMinute };
+    const calibrated = emotionCalculationVersion === 1;
+    const roots = copyRoots(previous, calibrated);
+    const run = { consumed: new Set(consumedKeys), events: [], profile: emotionProfileFromPersonality(personality),
+        characterId, storyMinute, calibrated, messageOrder };
     for (const root of Object.values(roots)) {
         for (const source of root.sources) {
             run.consumed.add(emotionKey(source.evidenceId, root.rootId, source.sourceId, 'stimulus'));
         }
     }
     applyObservations(roots, queuedFeedback, { ...run, queued: true });
-    ageRoots(roots, { deltaMinutes, relationBaselines, personalityBaselines, profile: run.profile });
+    ageRoots(roots, { deltaMinutes, relationBaselines, personalityBaselines, profile: run.profile, calibrated, storyMinute });
     applyObservations(roots, observations, run);
     return { state: { roots }, events: run.events, consumedKeys: [...run.consumed] };
 }

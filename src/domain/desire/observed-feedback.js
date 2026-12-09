@@ -30,6 +30,11 @@ function quoteFields({ evidenceId, messageRef, quote }) {
     return { evidenceId, messageRef, quote };
 }
 
+function reactionFields(evidence, locateEvidence) {
+    return Array.isArray(evidence.reactions)
+        ? { reactions: evidence.reactions.filter(reaction => locateEvidence(reaction)) } : {};
+}
+
 export function compareDesireEvidencePosition(left, right) {
     return left.message.index - right.message.index || left.offset - right.offset;
 }
@@ -78,7 +83,7 @@ export function observedDesireFeedback(desire, observations, {
         if (action && (validStrength(observation.responseStrength) || reclassified)) {
             ordered.push({
                 ...action, event: {
-                    kind: 'action', response, ...quoteFields(actionEvidence),
+                    kind: 'action', response, ...quoteFields(actionEvidence), ...reactionFields(actionEvidence, locateEvidence),
                     ...(reclassified ? { reclassifiedFrom: 'deferred' } : { strength: observation.responseStrength }),
                     ...(Number.isSafeInteger(storyMinute) && { storyMinute }),
                     ...(timedRules && !reclassified && Object.hasOwn(observation, 'opportunityPlan')
@@ -107,7 +112,9 @@ export function observedDesireFeedback(desire, observations, {
         if (outcomePosition && settlesDesireOutcome(outcome.status, desireTimingVersion) && validStrength(outcome.strength)) {
             ordered.push({
                 ...outcomePosition, event: {
-                    kind: 'outcome', outcome: { status: outcome.status, strength: outcome.strength, ...quoteFields(outcome) },
+                    kind: 'outcome', outcome: { status: outcome.status, strength: outcome.strength,
+                        ...(typeof outcome.decisionRefused === 'boolean' && { decisionRefused: outcome.decisionRefused }),
+                        ...quoteFields(outcome), ...reactionFields(outcome, locateEvidence) },
                 },
             });
         }

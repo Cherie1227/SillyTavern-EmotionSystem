@@ -7,6 +7,34 @@ import { NEUTRAL_RELATIONSHIP_FIELDS } from '../src/domain/relationship/values.j
 const people = [{ key: 'actor', name: '贝瑞恩', kind: 'char' }, { key: '__user__', kind: 'user' }];
 const read = (view, currentUserId = 'player') => buildDashboardSnapshot({ people, view, currentUserId });
 
+test('本轮变化只比较同分支、同玩家的前后判定，首值空、真实零和正负变化各自保留', () => {
+    const state = (joy, stress, liking, targetId = 'player') => ({
+        currentUserId: targetId, characters: { actor: {
+            emotion: { roots: { joy: { value: joy, sources: [] } } },
+            realtime: { load: { stress, fatigue: 0 } },
+            relationship: { targetId, fields: { ...NEUTRAL_RELATIONSHIP_FIELDS, liking } },
+        } },
+    });
+    const current = state(43.7, 0, 23);
+    const deltas = prior => read({ state: current, beforeState: current, activeHeadBeforeState: prior })
+        .state.characters.actor.turnChanges;
+    assert.deepEqual(deltas(undefined), { emotion: {}, relationship: {}, load: {} });
+    assert.deepEqual(deltas(state(1, 2, 3, 'other')), deltas(undefined));
+    const same = deltas(state(43.7, 0, 23));
+    assert.equal(same.emotion.joy, 0);
+    assert.equal(same.emotion.anger, undefined);
+    assert.equal(same.load.stress, 0);
+    assert.equal(same.relationship.liking, 0);
+    const changed = deltas(state(43.3, 12, 19));
+    assert.equal(changed.emotion.joy, 0.4);
+    assert.equal(changed.load.stress, -12);
+    assert.equal(changed.relationship.liking, 4);
+    const partial = state(43.3, 12, 19);
+    partial.characters.actor.relationship.fields = { liking: 19 };
+    assert.equal(deltas(partial).relationship.liking, 4);
+    assert.equal(deltas(partial).relationship.trust, undefined);
+});
+
 test('role management reads the same roster without projecting character states', () => {
     const view = { roster: { roleIds: ['actor'] }, init: { mode: 'quick', roleIds: ['actor'] } };
     const expected = read(view).roleStore;
@@ -89,6 +117,7 @@ test('first dashboard snapshot uses domain defaults without recording a turn or 
     assert.equal(snapshot.roles.length, 1);
     const row = snapshot.calculation.characters[0];
     assert.deepEqual(row.relationship.fields, NEUTRAL_RELATIONSHIP_FIELDS);
+    assert.deepEqual(row.relationship.unobservedFields, Object.keys(NEUTRAL_RELATIONSHIP_FIELDS));
     assert.equal(row.relationship.stage, undefined);
     assert.equal(Object.keys(row.emotion.roots).length, 17);
     assert.equal(Object.keys(row.personality.facets).length, 59);
@@ -107,6 +136,7 @@ test('same player retains a proven negative or zero, switching player drops the 
     const first = read(view);
     assert.equal(first.state.characters.actor.relationship.fields.trust, -22);
     assert.equal(first.state.characters.actor.relationship.fields.attachment, 0);
+    assert.deepEqual(first.state.characters.actor.relationship.unobservedFields, ['liking', 'respect', 'tension', 'resentment']);
     assert.deepEqual(first.relationshipStatuses, [status]);
     const next = read(view, 'another-player');
     assert.deepEqual(next.state.characters.actor.relationship.fields, NEUTRAL_RELATIONSHIP_FIELDS);
@@ -114,4 +144,25 @@ test('same player retains a proven negative or zero, switching player drops the 
     assert.equal(next.frame, undefined);
     assert.equal(next.sections, undefined);
     assert.deepEqual(view, original);
+});
+
+test('saved relationship presentation fills a missing row only for the same actor and player', () => {
+    const author = { characterId: 'actor', targetId: 'player', stageName: '应约',
+        readings: [{ key: '关系进展', stageName: '应约', quote: '关系进展：应约', evidenceId: 'e' }] };
+    const presentation = { characterId: 'actor', targetId: 'player', authorDefinesStage: true, authorEnabled: true, author };
+    const state = { currentUserId: 'player', characters: { actor: { relationshipPresentation: presentation } } };
+    const frame = { currentUserId: 'player' };
+    const view = { state, activeHeadInput: { frame, relationshipStatuses: [] } };
+    assert.deepEqual(read(view).relationshipStatuses, [presentation]);
+    const newest = { characterId: 'actor', authorEnabled: true, authorDefinesStage: true };
+    assert.deepEqual(read({ state, activeHeadInput: { frame, relationshipStatuses: [newest] } }).relationshipStatuses, [newest]);
+    const other = read(view, 'other');
+    assert.equal(other.relationshipStatuses, undefined);
+    assert.equal(other.state.characters.actor.relationshipPresentation, undefined);
+    for (const bad of [{ ...presentation, characterId: 'other' },
+        { ...presentation, author: { ...author, targetId: 'other' } },
+        { ...presentation, assessment: { characterId: 'actor', targetId: 'other', states: [] } }]) {
+        const saved = { ...state, characters: { actor: { relationshipPresentation: bad } } };
+        assert.deepEqual(read({ state:saved, activeHeadInput: { frame, relationshipStatuses: [] } }).relationshipStatuses, []);
+    }
 });

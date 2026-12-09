@@ -83,7 +83,7 @@ export function createDashboardCommands({
             await runtime.setRoster(ids, judgeSwitches(payload.moduleSwitches));
             return { roleStore: await getRoleStore(), message: '本聊天的自动判定名单已保存。' };
         }
-        if (type === 'worldbook-list') return dashboardWorldbooks(await importer.list({ knownCharacters: getPeople() }));
+        if (type === 'worldbook-list') return dashboardWorldbooks(await importer.list({ knownCharacters: getPeople(), analyze:payload.analyze === true }));
         if (type === 'worldbook-import') {
             if (!Array.isArray(payload.requests) || !payload.requests.length || payload.requests.length > 100) throw new TypeError('收录清单格式无效');
             const results = [];

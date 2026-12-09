@@ -51,7 +51,7 @@ test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态�
                     stimulus: [{ sourceId: '当前质疑', strength: 10, messageRef, quote: '皱起了眉' },
                         { sourceId: '历史', strength: 95, messageRef, quote: '她昨天在门口冷笑过' }],
                 }] }] },
-                state: { characters: [{ characterId, pad: { a: '偏高', messageRef, quote: '皱起了眉' } }] },
+                state: { characters: [{ characterId, pad: { a: { value: 17, messageRef, quote: '皱起了眉' } } }] },
             }), finishReason: 'stop' };
         },
     });
@@ -65,10 +65,10 @@ test('正常 D3 判定入口只将本轮真实引句传给情绪和实时状态�
     assert.equal(settled.clock.kind, 'first');
     assert.deepEqual(stored.emotion.roots.anger.sources.map(source => source.sourceId), ['当前质疑']);
     closeEnough(stored.emotion.roots.anger.value, 14.2);
-    assert.equal(stored.realtime.pad.a, 40);
+    assert.equal(stored.realtime.pad.a, 17);
 });
 
-test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖单个维度（R-SEQ-01、实时状态专规 §5.3）', () => {
+test('先按剧情时间结算存量，再用本轮有证据的 PAD 数值覆盖单个维度（R-SEQ-01、实时状态专规 §5.3）', () => {
     const first = reduceEmotionAndRealtime(undefined, {
         participants,
         timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },
@@ -76,7 +76,10 @@ test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖
             emotion: { characters: [{ characterId, roots: [{
                 rootId: 'anger', stimulus: [{ sourceId: '一', strength: 25, quote: '皱眉', evidenceId: 'event-a' }],
             }] }] },
-            state: { characters: [{ characterId, pad: { p: '偏高', a: '偏高', quote: '皱眉', evidenceId: 'event-b' } }] },
+            state: { characters: [{ characterId, pad: { p: -13, a: 36, evidenceByAxis: {
+                p: { messageRef: 'first', quote: '她显得不快', evidenceId: 'event-b-p' },
+                a: { messageRef: 'first', quote: '猛然抬头', evidenceId: 'event-b-a' },
+            } } }] },
         },
     });
     const snapshot = structuredClone(first);
@@ -84,7 +87,7 @@ test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖
         participants,
         timing: { absoluteText: '时间：2026年12月5日 09:00', elapsedText: '' },
         sections: { state: { characters: [{ characterId, pad: {
-            p: '很高', quote: '眉开眼笑', evidenceId: 'event-c',
+            p: 78, evidenceByAxis: { p: { messageRef: 'next', quote: '眉开眼笑', evidenceId: 'event-c' } },
         } }] } },
     };
     const next = reduceEmotionAndRealtime(first, input);
@@ -92,8 +95,8 @@ test('先按剧情时间结算存量，再用本轮有证据的 PAD 档位覆盖
     const original = first.characters[characterId];
     const after = next.characters[characterId];
     assert.ok(after.emotion.roots.anger.value < original.emotion.roots.anger.value);
-    assert.ok(after.realtime.pad.a > 0 && after.realtime.pad.a < 40);
-    assert.equal(after.realtime.pad.p, 80);
+    assert.ok(after.realtime.pad.a > 0 && after.realtime.pad.a < original.realtime.pad.a);
+    assert.equal(after.realtime.pad.p, 78);
     assert.deepEqual(first, snapshot);
     assert.deepEqual(reduceEmotionAndRealtime(first, input), next);
 });
@@ -102,12 +105,14 @@ test('无合法时间点沿用时钟高水位，未观察的启用模块保留�
     const first = reduceEmotionAndRealtime(undefined, {
         participants,
         timing: { absoluteText: '时间：2026年12月5日 08:00', elapsedText: '' },
-        sections: { state: { characters: [{ characterId, pad: { a: '很高', quote: '握紧桌角', evidenceId: 'first' } }] } },
+        sections: { state: { characters: [{ characterId, pad: { a: 51,
+            evidenceByAxis: { a: { messageRef: 'first', quote: '握紧桌角', evidenceId: 'first-a' } },
+        } }] } },
     });
     const result = reduceEmotionAndRealtime(first, {
         participants,
         timing: { absoluteText: '角色说他们以后再见。', elapsedText: '角色说他们以后再见。' },
-        sections: { state: { characters: [{ characterId: 'not-selected', motion: '强烈' }] } },
+        sections: { state: { characters: [{ characterId: 'not-selected', motion: 88 }] } },
     });
     assert.equal(result.clock.end, first.clock.end);
     assert.equal(result.clock.source, 'none');

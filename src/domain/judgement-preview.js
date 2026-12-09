@@ -4,7 +4,8 @@ import { projectEmotionReadings } from './emotion/index.js';
 import { reduceRealtimeTurn } from './realtime/index.js';
 import { restorePersonality } from './personality/index.js';
 import { restoreDesire } from './desire/records.js';
-import { currentPlayerRelationships, readNativeRelationshipFields, withMappedRelationshipFields } from './relationship/index.js';
+import { currentPlayerRelationships, nativeRelationshipSource, readNativeRelationshipFields,
+    unobservedRelationshipFields, withMappedRelationshipFields } from './relationship/index.js';
 
 export function projectTurnCalculation(state, baseline = 'committed', roles = []) {
     const saved = currentPlayerRelationships(state, state.currentUserId)?.characters ?? {};
@@ -22,6 +23,13 @@ export function projectTurnCalculation(state, baseline = 'committed', roles = []
             if (fields) {
                 row.relationship = { targetId: state.currentUserId, stage: character.relationshipState?.stage,
                     changes: [], ...character.relationship, fields: withMappedRelationshipFields(fields, character.authorRelationship) };
+                // Old views and the first unopened roster have no per-field provenance marker.
+                if (!Array.isArray(row.relationship.unobservedFields)
+                    && character.relationship?.relationshipInputVersion !== CURRENT_RELATIONSHIP_INPUT_VERSION) {
+                    const native = nativeRelationshipSource(character, characterId, state.currentUserId);
+                    const unknown = unobservedRelationshipFields(native, character.authorRelationship);
+                    if (unknown.length) row.relationship.unobservedFields = unknown;
+                }
             }
         }
         return row;

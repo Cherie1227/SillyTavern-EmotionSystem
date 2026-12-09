@@ -17,6 +17,35 @@ const row = (baselines, extra = {}) => ({ characterId: actor, targetId: target, 
 function parse(frame, rows) { return parseJudgeResponse(JSON.stringify({ relationship: { characters: rows } }), frame); }
 const readings = result => result.sections.relationship?.characters.flatMap(row => row.baselines ?? []) ?? [];
 
+test('实名同场不能填六维，开放表达可用人物、对象、谓词及其理由独立建立一维', () => {
+    const score = (quote, fieldEvidence) => readings(parse(frame(quote, {relationshipBasisVersion:1}), [row([
+        {...input('trust',31,quote),fieldEvidence},
+    ])])).map(r=>r.value);
+    assert.deepEqual(score('许秋和林澄一起看钟。'),[]);
+    const quote='许秋历年来只让林澄保管星港的航线母盘。';
+    const fieldEvidence={actorQuote:'许秋',targetQuote:'林澄',predicateQuote:'只让林澄保管星港的航线母盘',
+        reason:'常年只将航线命脉交给该玩家，表明已形成信任。'};
+    assert.deepEqual(score(quote,fieldEvidence),[31]);
+    assert.deepEqual(score(quote,{...fieldEvidence,observed:false}),[]);
+    assert.deepEqual(score(quote,{...fieldEvidence,targetQuote:'叶可'}),[]);
+    assert.deepEqual(score('许秋一直信任林澄。'),[31]);
+});
+
+test('独立角色卡关系条目的省略主语由卡主承担，玩家珍视的第三人和未绑定世界书不具备这一归属', () => {
+    const quote='{{user}}，最珍视的队员兼接班人';
+    const run=(fieldEvidence, primary=true)=>{
+        const f=frame('天气晴朗。',{relationshipBasisVersion:1});
+        f.roles[0].materials=primary?[quote]:[];
+        f.roles[0].relationshipMaterials=primary?[]:[quote];
+        const spec={source:'card',materialIndex:0,field:'liking',value:82,quote,fieldEvidence};
+        return readings(parse(f,[row([spec])])).map(x=>x.value);
+    };
+    assert.deepEqual(run(),[82]);
+    assert.deepEqual(run({actorQuote:'许秋',targetQuote:'{{user}}',predicateQuote:'最珍视',reason:'卡主对玩家表达偏爱。'}),[82]);
+    assert.deepEqual(run({actorQuote:'叶可',targetQuote:'{{user}}',predicateQuote:'最珍视',reason:'另一人的看法。'}),[]);
+    assert.deepEqual(run(undefined,false),[]);
+});
+
 test('专属角色卡的人格条目可用独立的 user 写玩家，保留主语和字段归属', () => {
     const quote = '相处：性格谨慎，对user一向心存戒备。';
     const f = frame('夜色沉静。');

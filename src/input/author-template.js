@@ -4,15 +4,29 @@ const panelPattern = /<details\b([^>]*)>\s*<summary\b[^>]*>([\s\S]*?)<\/summary\
 const cellPattern = /<(span|label|strong|b)\b([^>]*)>([^<>]+)<\/\1\s*>\s*<(span|strong|b|output)\b([^>]*)>([\s\S]*?)<\/\4\s*>/giu;
 const flatBlock = /<([\p{L}][\p{L}\d_.:-]*)(?=[\s>])([^<>]*)>([^<>]*)<\/\1\s*>/giu;
 const keyValueLine = /^\s*(?:[-*•]\s+)?([^\s:：<>][^:：<>\r\n]*?)\s*[:：]\s*(\S.*?)\s*$/u;
+const leadingSlot = /^\s*(?:\[([^\[\]]+)\]|\{\{([^{}]+)\}\}|\{([^{}]+)\})/u;
+const annotationLabel = /解释|说明|原因|理由|备注|描写|描述|\b(?:explain\w*|explanation|reason|comment|description|note)s?\b/iu;
+
+function stageAnnotations(tail) {
+    while (tail) {
+        // A trailing author's note is prose. A mismatched closing bracket
+        // there does not change the type of the preceding stage slot.
+        if (/^[（(].*[)）\]]$/u.test(tail)) return true;
+        const slot = leadingSlot.exec(tail);
+        if (!slot || !annotationLabel.test(slot[1] ?? slot[2] ?? slot[3])) return false;
+        tail = tail.slice(slot[0].length).trim();
+    }
+    return true;
+}
 
 /** Read the author's declared value slot, keeping its numeric scale separate from its name. */
 export function authorValueSlot(value) {
-    const match = /^\s*(?:\[([^\[\]]+)\]|\{\{([^{}]+)\}\}|\{([^{}]+)\})\s*(.*)$/u.exec(value);
+    const match = leadingSlot.exec(value);
     if (!match) return null;
     const label = (match[1] ?? match[2] ?? match[3]).trim();
-    const tail = match[4].trim();
+    const tail = value.slice(match[0].length).trim();
     if (/阶段|\bstage\b/iu.test(label) && !/[与和及、／/]|\band\b/iu.test(label)
-        && (!tail || /^[（(].*[)）]$/u.test(tail))) return { kind: 'stage' };
+        && stageAnnotations(tail)) return { kind: 'stage' };
     const scale = /^(?:([%％])|[/／]\s*(\d+(?:\.\d+)?))?$/u.exec(tail);
     if (!scale) return null;
     // A numeric suffix declares a measure even when the author's slot has an original name.

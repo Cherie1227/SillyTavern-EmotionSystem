@@ -44,6 +44,20 @@ test('已保存的数值在失败或无新观察时仍可回看，失败的原�
     assert.doesNotMatch(textOf(container), /校验失败的原文/u);
 });
 
+test('作者读取关闭仍显示已判定的通用阶段，打开后尊重卡定义', () => {
+    const calculation = { characters: [{ characterId: 'actor',
+        relationship: { targetId: 'player', stage: 2, fields: { liking: 26, respect: -14 }, changes: [] } }] };
+    for (const [enabled, expected] of [[false, '熟识'], [true, '作者阶段待确认']]) {
+        const container = testContainer();
+        renderJudgementCards(container, { participants: [{ characterId: 'actor', modules: ['relationship'] }],
+            currentUserId: 'player', currentUserName: '乙', calculation,
+            relationshipStatuses: [{ characterId: 'actor', authorDefinesStage: true, authorEnabled: enabled }] });
+        assert.ok(textOf(container).includes('对乙 · ' + expected));
+        assert.equal(displayedMetrics(container).好感.value, '26');
+        assert.equal(displayedMetrics(container).尊重.value, '-14');
+    }
+});
+
 function testContainer() {
     const document = {
         createElement(tagName) {
@@ -91,7 +105,9 @@ test('五区结果按角色展示，试算数值和已校验的判定观察分�
         desire: { characters: [{ characterId: 'actor', desires: [{
             rootCategory: 'giveTake', polarity: 1, target: targetId, response: 'acted', quote: '她递过礼物。',
         }] }] },
-        state: { characters: [{ characterId: 'actor', pad: { p: '偏高', quote } }] },
+        state: { characters: [{ characterId: 'actor', pad: {
+            p: 37, evidenceByAxis: { p: { messageRef: 'floor-ref', quote } },
+        } }] },
         relationship: { characters: [{ characterId: 'actor', targetId, effects: [{
             field: 'attachment', direction: 1, strength: 35, matter: '主动赴约', quote,
         }] }] },
@@ -102,7 +118,7 @@ test('五区结果按角色展示，试算数值和已校验的判定观察分�
     const calculation = { baseline: 'initial', characters: [{
         characterId: 'actor',
         emotion: { roots: { joy: { value: 36.25 } } },
-        realtime: { pad: { p: 40, a: 0, d: 0 }, motion: 0, load: { stress: 0, fatigue: 0 } },
+        realtime: { pad: { p: 37, a: 0, d: 0 }, motion: 0, load: { stress: 0, fatigue: 0 } },
     }] };
     renderJudgementCards(container, {
         participants: roles, observations, calculation, currentUserId: targetId, currentUserName: '用户乙',
@@ -115,7 +131,7 @@ test('五区结果按角色展示，试算数值和已校验的判定观察分�
         roles[0].modules.map(key => JUDGEMENT_SECTION_LABELS[key]));
     const metrics = displayedMetrics(card);
     assert.deepEqual(metrics.喜悦, { value: '36.25', source: undefined });
-    assert.deepEqual(metrics.愉悦度, { value: '40', source: undefined });
+    assert.deepEqual(metrics.愉悦度, { value: '37', source: undefined });
     assert.deepEqual(metrics.唤醒度, { value: '0', source: undefined });
     assert.deepEqual(metrics.运动强度, { value: '0', source: undefined });
     assert.deepEqual(metrics.心率, { value: '72 次/分', source: undefined });
@@ -135,7 +151,7 @@ test('请求范围和校验失败控制展示，显式观察为零依然显示�
     renderJudgementCards(container, {
         participants: [{ characterId: 'actor', name: '角色乙', modules: ['emotion', 'state', 'personality'] }],
         observations: {
-            state: { characters: [{ characterId: 'actor', motion: '无', motionEvidence: { quote: '坐着休息' } }] },
+            state: { characters: [{ characterId: 'actor', motion: 0, motionEvidence: { messageRef: 'floor-ref', quote: '坐着休息' } }] },
             emotion: { characters: [{ characterId: 'actor', roots: [{
                 rootId: 'fear', stimulus: [{ sourceId: '该区失败', strength: 90, quote: '应被隐藏' }],
             }] }] },

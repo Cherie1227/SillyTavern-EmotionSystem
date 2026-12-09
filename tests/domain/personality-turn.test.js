@@ -27,6 +27,29 @@ function turn(previous, index, options = {}) {
     });
 }
 
+test('每维从有效观察重新累计，插入无关过场不能续票，早期孤证不能堵住后来连续的观察', () => {
+    function sequence(code, minutes, fillers, early) {
+        let state, last = 0, turnIndex = 0;
+        const step = (at, observe) => {
+            const observations = observe ? [observation(code, 1, at, { contextId: 'scene-' + Math.floor(at / 480) % 3 })] : [];
+            state = turn(state, turnIndex++, { facetContinuity:true, storyMinute:at, deltaMinutes:at-last,
+                anchors:last === 0 ? [anchor(code,1,'general')] : [], observations });
+            last = at;
+        };
+        if (early) step(0, true);
+        for (const at of minutes) {
+            if (fillers) while (at-last > 480) step(last+480, false);
+            step(at, true);
+        }
+        return state.state.facets[code].current;
+    }
+    const daily = Array.from({length:16}, (_, i) => (i+1)*1440);
+    assert.equal(sequence('50', daily, true, false), sequence('50', daily, false, false));
+    const dense = Array.from({length:80}, (_, i) => 90*1440+i*480);
+    assert.ok(sequence('17', dense, true, true) > 58);
+    assert.equal(sequence('17', dense, true, true), sequence('17', dense, true, false));
+});
+
 test('T-PER-01/02/03/10/11 59 facets, all eleven levels, base defaults, optional absence and relationship input（R-PER-01、R-PER-02、R-PER-03、R-PER-09）', () => {
     const { facets } = turn(null, 0, { anchors: [
         { ...anchor('12', null), direction: -1 }, anchor('31', 0, 'general', 'story'), anchor('32', 1, 'general'),

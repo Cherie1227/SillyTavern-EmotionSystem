@@ -95,39 +95,41 @@ test('同名换 persona 时保留历史人物事实，将玩家及连续回复�
     assert.equal(result.history[3].speakerId, player);
     assert.ok(result.history.slice(3).every(row => row.relationshipEligible !== false));
     assert.equal(historicalPersonaId({is_user:true,force_avatar:'/thumbnail?type=avatar&file=main.png'}),null);
-    const quick = { ...input,useAnima:true,fetchImpl:async () => bm25([{text:relation,batch_id:1,index:'1_1'}]) };
+    const quick = { ...input,useAnima:true,fetchImpl:async path => path.endsWith('/export_collection') ? new Response(null,{status:404}) : bm25([{text:relation,batch_id:1,index:'1_1'}]) };
     assert.deepEqual(await listAnimaBackgrounds(quick),[]);
     chat[0].force_avatar = '/thumbnail?type=persona&file=main.png';
     assert.equal(isBootstrapHistoryCurrent(result,options),false);
     const facts = await listAnimaBackgrounds(quick);
-    assert.deepEqual(facts.map(fact => [fact.targetId,fact.messageIndex,fact.text]),[[player,1,relation]]);
+    assert.deepEqual(facts.map(fact => [fact.targetId,fact.messageIndex,fact.text]),[[player,5,relation]]);
 });
 
-test('直接读取活动聊天库，世界书只有召回时也可定向找到已过滤原句；摘要不得作为证据传出', async () => {
+test('当前聊天全量切片直接建档；不读取历史正文或召回容器，排除未来切片', async () => {
     const input = scenario();
     const tracked = trackedChat(input.context);
     const calls = [];
     const options = { ...input, context: tracked.context, useAnima: true, fetchImpl: async (url, init) => {
         calls.push([url, JSON.parse(init.body)]);
+        if (url.endsWith('export_collection')) return new Response(null,{status:404});
         return bm25([{ text: summary, batch_id: 1, index: '1_1' }, { text: '林深在第九楼绝交。', batch_id: 8 },
             { text: '林深的秘密摘要。', doc_name: '百科全书', source_file: '其他聊天' }]);
     }, tavernHelper: { getChatWorldbookName: () => '本聊天书', getWorldbook: () => [
         { extra: { createdBy: 'anima_rag' }, get content() { assert.fail('recall content was read'); } },
     ] } };
     const result = await readBootstrapHistory(options);
-    assert.deepEqual(calls, [['/api/plugins/anima-rag/bm25/export_single', { libName: bookName }]]);
+    assert.deepEqual(calls, [['/api/plugins/anima-rag/bm25/export_single', { libName: bookName }],
+        ['/api/plugins/anima-rag/export_collection',{collectionId:bookName}]]);
     assert.equal(result.coverage.anima.source, 'bm25');
-    assert.deepEqual(result.coverage.anima.matchedFloors, [0]);
-    assert.deepEqual(result.coverage.floors, [0, 5, 6]);
-    assert.equal(tracked.reads.includes(4), false);
-    assert.equal(JSON.stringify(result).includes(summary), false);
-    assert.ok(result.history[0].text.includes(phrase));
+    assert.deepEqual(result.coverage.floors, []);
+    assert.deepEqual(tracked.reads, []);
+    assert.deepEqual(result.history.map(row => [row.sourceKind,row.text]), [['animaSlice', summary]]);
     assert.equal(isBootstrapHistoryCurrent(result, options), true);
     input.context.chat[0].mes = '他改口说不愿意了。';
-    assert.equal(isBootstrapHistoryCurrent(result, options), false);
+    assert.equal(isBootstrapHistoryCurrent(result, options), true);
+    options.context.chatMetadata.anima_last_summarized_id++;
+    assert.equal(isBootstrapHistoryCurrent(result,options),false);
 });
 
-test('分段记录只使用本聊天的清洗后原文，手工 0-0、旧回复、未来或别的聊天均不能作为证据', async () => {
+test('历史原楼隐藏时可引用本聊天切片，未定日期的手工范围、未来及其他聊天均排除', async () => {
     const options = { ...scenario(), useAnima: true, fetchImpl: async () => new Response('', { status: 404 }) };
     const ranges = [
         ['1_1', 0, 0, '林深说' + phrase, options.context.chatId],
@@ -142,8 +144,8 @@ test('分段记录只使用本聊天的清洗后原文，手工 0-0、旧回复�
     }] };
     const result = await readBootstrapHistory(options);
     assert.equal(result.coverage.anima.source, 'chapters');
-    assert.deepEqual(result.coverage.anima.matchedFloors, []);
-    assert.deepEqual(result.coverage.floors, [5, 6]);
+    assert.deepEqual(result.history.map(row => row.sliceId), ['3_1']);
+    assert.deepEqual(result.coverage.floors, []);
 });
 
 test('没有本聊天的精确绑定时不访问其他数据库，取消不触发读取', async () => {
@@ -162,20 +164,49 @@ test('没有本聊天的精确绑定时不访问其他数据库，取消不触�
     await assert.rejects(stuck, { name: 'AbortError' });
 });
 
-test('选用单条 Anima 背景需同一分支、角色、玩家和可核对的完整原句；筛选变更后原选择失效', async () => {
+test('无 TavernHelper 时只使用酒馆原生读取本聊天章节，不读取召回容器或别的聊天正文', async () => {
+    const options = scenario();
+    const { context } = options;
+    context.chatMetadata.world_info = '本聊天摘要';
+    delete context.chatMetadata.anima_rag_active_files;
+    const tracked = trackedChat(context);
+    const calls = [];
+    tracked.context.loadWorldInfo = async book => {
+        calls.push(book);
+        return { entries: {
+            12: { content: '<3_1>' + summary + '</3_1><3_2>别的聊天</3_2>', extensions: {
+                createdBy: 'anima_summary', history: [
+                    { unique_id:'3_1', range_start:2, range_end:3, source_file:context.chatId },
+                    { unique_id:'3_2', range_start:2, range_end:3, source_file:'other-chat' },
+                ],
+            } },
+            13: { extensions: { createdBy:'anima_rag' }, get content() { assert.fail('recall is not a slice'); } },
+        } };
+    };
+    const input = { ...options, context:tracked.context, useAnima:true, tavernHelper:null, fetchImpl:() => assert.fail('unbound database') };
+    const result = await readBootstrapHistory(input);
+    assert.deepEqual(calls, ['本聊天摘要']);
+    assert.equal(result.coverage.anima.source, 'chapters');
+    assert.deepEqual(result.history.map(row => row.text), [summary]);
+    assert.deepEqual(tracked.reads, []);
+    tracked.context.loadWorldInfo = async () => null;
+    assert.equal((await readBootstrapHistory(input)).coverage.anima.status, 'incomplete');
+});
+
+test('可选 Anima 关系背景逐字绑定当前切片、当前人物对；换聊天库后不继承', async () => {
     const opts = scenario(), text = '林深和小青是恋人。';
     opts.context.chat[0].mes = text + '<秘密>他们去年在港口相识。</秘密>';
-    const item = { text: text + '他们去年在港口相识。', index:'1_1', batch_id:1 };
-    const input = { ...opts, useAnima:true, fetchImpl:async () => bm25([item]) };
+    const item = { text: text + '<秘密>他们去年在港口相识。</秘密>', index:'1_1', batch_id:1 };
+    const input = { ...opts, useAnima:true, fetchImpl:async path => path.endsWith('/export_collection') ? new Response(null,{status:404}) : bm25([item]) };
     const [fact] = await listAnimaBackgrounds(input);
     assert.deepEqual([fact.characterId,fact.targetId,fact.messageIndex,fact.collection,fact.sliceId,fact.text],
-        ['lin','u',0,bookName,'1_1',text]);
+        ['lin','u',5,bookName,'1_1',text]);
     assert.equal(matchesAnimaBackground(fact,await readBootstrapHistory(input)),true);
     assert.equal(matchesAnimaBackground({...fact,text:'林深和小青是仇人。'},await readBootstrapHistory(input)),false);
     assert.equal((await listAnimaBackgrounds(input)).some(fact => fact.text.includes('港口')),false);
-    opts.context.chat[0].mes = '如果' + text;
-    assert.deepEqual(await listAnimaBackgrounds(input),[]);
     opts.context.chat[0].is_hidden = true;
+    assert.equal(matchesAnimaBackground(fact,await readBootstrapHistory(input)),true);
+    opts.context.chatId = 'different';
     assert.equal(matchesAnimaBackground(fact,await readBootstrapHistory(input)),false);
 });
 
@@ -232,12 +263,28 @@ test('纯向量库只读导出，支持真实 deflate 切片，不使用建索�
     assert.deepEqual(result.items.map(item => item.text), [summary]);
 });
 
-test('超出手机读取预算或索引损坏时，保留近楼建档', async () => {
+test('合并双索引与章节时同源只收一次，独立切片保留，同一编号的矛盾版本不混入建档', async () => {
+    const opts = scenario();
+    const vectorRows = [
+        {id:'A',metadata:{text:summary,index:'1_1',batch_id:1}},
+        {id:'B',metadata:{text:'第二个真实事件。',index:'2_1',batch_id:2}},
+        {id:'C',metadata:{text:'已经归还。',index:'3_1',batch_id:3}},
+    ];
+    const pack = vectorZip({'index.json':{items:vectorRows}});
+    const response = await readAnimaMemories({...opts,fetchImpl:async path => path.endsWith('export_collection')
+        ? new Response(pack) : bm25([{text:summary,index:'1_1',batch_id:1},
+            {text:'仍未归还。',index:'3_1',batch_id:3},{text:summary,index:'4_1',batch_id:4}])});
+    assert.equal(response.source,'bm25+vector');
+    assert.deepEqual(response.items.map(row=>row.id).sort(),['1_1','2_1','4_1']);
+    assert.equal(response.conflicts,1);
+});
+
+test('超出手机读取预算或索引损坏时不静默改为读取近楼正文', async () => {
     const opts = { ...scenario(), useAnima: true };
     const badZip = async (url) => url.endsWith('export_single') ? new Response(null, { status: 404 }) : new Response('corrupt archive');
-    assert.deepEqual((await readBootstrapHistory({ ...opts, fetchImpl: badZip })).coverage.floors, [5, 6]);
+    assert.deepEqual((await readBootstrapHistory({ ...opts, fetchImpl: badZip })).coverage.floors, []);
     const tooLarge = () => new Response('oversize', { headers: { 'Content-Length': '999999999' } });
     const result = await readBootstrapHistory({ ...opts, fetchImpl: tooLarge });
     assert.equal(result.coverage.anima.status, 'tooLarge');
-    assert.deepEqual(result.coverage.floors, [5, 6]);
+    assert.deepEqual(result.coverage.floors, []);
 });

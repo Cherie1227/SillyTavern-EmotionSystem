@@ -24,7 +24,7 @@ const EXPECTED_IDS = [
     'P-INP-01', 'P-INP-02',
     'P-JUDGE-01', 'P-JUDGE-02',
     'P-LED-01', 'P-LED-02', 'P-LED-03', 'P-LED-04',
-    'P-LOAD-07', 'P-LOAD-10',
+    'P-LOAD-03', 'P-LOAD-04', 'P-LOAD-05', 'P-LOAD-06', 'P-LOAD-07', 'P-LOAD-10',
     'P-PER-01', 'P-PER-02', 'P-PER-03a', 'P-PER-04',
     'P-PER-10', 'P-PER-11', 'P-PER-12', 'P-PER-13', 'P-PER-14',
     'P-REL-01a', 'P-REL-01b', 'P-REL-02', 'P-REL-03', 'P-REL-04',

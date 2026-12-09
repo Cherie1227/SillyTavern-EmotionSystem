@@ -18,11 +18,11 @@ export function openingGuide(frame, focus) {
     if (!Object.keys(actors).length) return {};
     return { openingActors: actors, openingGuide: [
         '首次接入的绝对起点另放顶层 opening:{characters:[{characterId,emotion:[],desire:[],state:[]}]}。只填 openingActors 获准的模块。',
-        '判断时点为本轮刚开始。每项给 basis 和 still，各为 {messageRef,quote} 或 {materialIndex,quote}。basis 引历史可采正文或本角色卡的既成设定。still 引证明本轮开始时仍然成立的最近原句，也可引 current 对已有状态的明示。证据同句可复用。最近原文已平复、完成、拒绝或转场的旧状态不能继续。当前新发生的刺激、行动、负荷增减走正常分区，严禁重复。',
+        '判断时点为本轮刚开始。每项给 basis 和 still，各为 {messageRef,quote} 或 {materialIndex,quote}。basis 引本次建档来源（本聊天 Anima 切片或许可的历史正文）或本角色卡的既成设定。still 引证明本轮开始时仍然成立的最近原句，也可引 current 对已有状态的明示。证据同句可复用。最近原文已平复、完成、拒绝或转场的旧状态不能继续。当前新发生的刺激、行动、负荷增减走正常分区，严禁重复。',
         'emotion 每项 {rootId,sourceId,value,basis,still}，value 是接入时该来源仍存的强度 0–100。欲望的反馈性松一口气不在此补造。只接受角色仍存在的感受。可附 targetId 和 targetEvidence 明确指向。',
         'desire 每项 {type,rootCategory,polarity,target,drive,urgency,frustration,basis,still}，仅可复原原文已明确且仍未完成的目标。三项均为 0–100 的绝对量，分别按坚持投入、时间压力、受阻程度判，证据不足的项可省略。target 用已知对象 ID 或原文明示的事物。已采取行动待回应时另给 response="acted" 和 action:{messageRef,quote}。克制/暂缓同理用 restrained/deferred。',
         '简单目标填 type，含后续计划的按 desireGoalGuide 填 objective 即可。openingGoal 和 goalMatch.goal 照录相应的 type 或 objective.name，用本轮引文说明后续行动属于该目标。',
-        'state 每项 {field,value,basis,still}，field=p/a/d 为 −100…100，motion/stress/fatigue 为 0…100。只取接入时仍成立的场景与负荷，不按旧楼数臆测时间。各项据程度自由取值。'
+        'state 每项 {field,value,basis,still}，p/a/d 据原文程度取 −100…100 的整数，motion 据实际活动取 0…100 的整数，stress/fatigue 为 0…100。只取接入时仍成立的场景与负荷，不按旧楼数臆测时间。'
     ].join('\n') };
 }
 
@@ -30,6 +30,7 @@ function evidence(frame, role, ref, allowCurrent = false) {
     const quote = ref?.quote;
     if (typeof quote !== 'string' || !quote.trim()) return null;
     if (Number.isInteger(ref.materialIndex) && ref.materialIndex >= 0 && ref.messageRef === undefined) {
+        if (role.baselineOnlyMaterialIndexes?.includes(ref.materialIndex)) return null;
         if (!role.materials?.[ref.materialIndex]?.includes(quote)) return null;
         return { materialIndex: ref.materialIndex, quote };
     }
@@ -37,12 +38,17 @@ function evidence(frame, role, ref, allowCurrent = false) {
     const rows = allowCurrent ? [...list(frame.bootstrapHistory), ...frame.current] : list(frame.bootstrapHistory);
     const source = rows.find(row => row.messageRef === ref.messageRef);
     if (!source || !(source.excerpts ?? [source.text]).some(text => text.includes(quote))) return null;
+    if (source.sourceKind === 'animaSlice' && source.subjectId !== role.characterId) {
+        const names = [role.name,role.characterId,...(role.aliases ?? [])].filter(Boolean);
+        if (!names.some(name => quote.includes(name))) return null;
+    }
     if (frame.canUsePrivateEvidence) {
         for (let at = source.text.indexOf(quote); at >= 0; at = source.text.indexOf(quote, at + quote.length)) {
             if (!frame.canUsePrivateEvidence(role.characterId,source,at,at + quote.length)) return null;
         }
     }
-    return { messageRef: source.messageRef, quote, messageIndex: source.messageIndex };
+    return { messageRef: source.messageRef, quote, messageIndex: source.messageIndex,
+        ...(source.sourceKind === 'animaSlice' && {sourceKind:source.sourceKind,sliceId:source.sliceId}) };
 }
 
 function readOpening(kind, row, frame, role) {
@@ -92,7 +98,7 @@ function readOpening(kind, row, frame, role) {
     return { field, value, ...refs };
 }
 
-export function normalizeOpening(raw, frame) {
+export function normalizeOpening(raw, frame, { recheckStored = false } = {}) {
     frame = { ...frame, canUsePrivateEvidence: createPrivateEvidenceCheck(frame) };
     const result = [];
     for (const role of frame.roles) {
@@ -102,6 +108,9 @@ export function normalizeOpening(raw, frame) {
         for (const kind of supported.filter(key => allowed.includes(key) && role.modules.includes(key))) {
             const byField = new Map();
             for (const row of rows.flatMap(entry => list(entry[kind]))) {
+                // Older archives could store fractional opening readings. Recheck their sources without quantizing them.
+                if (kind === 'state' && !recheckStored && ['p', 'a', 'd', 'motion'].includes(row?.field)
+                    && !Number.isInteger(row.value)) continue;
                 const value = readOpening(kind, row, frame, role);
                 if (!value) continue;
                 const key = kind === 'emotion' ? JSON.stringify([value.rootId, value.sourceId])
@@ -141,7 +150,8 @@ export function mergeOpening(prior, fresh, selected) {
                 ...(desire.goalCriterion && { objective: {name: desire.type, criterionQuote: desire.goalCriterion.quote,
                     afterwardQuote: desire.goalCriterion.afterwardQuote} }),
             })) : old[key];
-            const valid = normalizeOpening({ characters: [{ characterId: old.characterId, [key]: inputs }] }, fresh.frame)?.[0]?.[key];
+            const valid = normalizeOpening({ characters: [{ characterId: old.characterId, [key]: inputs }] },
+                fresh.frame, { recheckStored: true })?.[0]?.[key];
             const identity = item => key === 'state' ? item.field : key === 'emotion'
                 ? JSON.stringify([item.rootId, item.sourceId]) : item.desire.id;
             const replacements = new Map([...list(valid), ...list(next[key])].map(item => [identity(item), item]));

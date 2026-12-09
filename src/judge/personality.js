@@ -4,8 +4,48 @@ import { PERSONALITY_LABELS } from '../domain/personality-labels.js';
 import { bootstrapMessages, indexCurrentMessages, isRecord, nonempty, ownerNames, withinEvidenceExcerpt } from './response-evidence.js';
 import { createDesireActorCheck } from './desire-actor.js';
 import { roleProfileMaterials } from '../input/profile-materials.js';
+import { readAnchorValue } from '../domain/personality/anchor-values.js';
 
 const stabilities = new Set(['core', 'general', 'local']);
+
+function evidencedCondition(row, context, sentence, recognized) {
+    const proof = row.conditionEvidence;
+    if (!(context.personalityAnchorValueVersion >= 1) || !isRecord(proof) || row.scope !== 'conditional'
+        || !nonempty(proof.conditionQuote) || !nonempty(proof.traitQuote) || !nonempty(proof.reason)) return null;
+    const trimEnding = text => text.trim().replace(/[。.!！]+$/u, '').trim();
+    const quote = trimEnding(row.quote);
+    if (trimEnding(sentence) !== quote || /[？?]/u.test(quote)) return null;
+    const condition = proof.conditionQuote.trim(), trait = proof.traitQuote.trim();
+    const start = quote.indexOf(condition), fact = quote.indexOf(trait);
+    if (start < 0 || fact < 0 || start !== quote.lastIndexOf(condition) || fact !== quote.lastIndexOf(trait)
+        || (start < fact + trait.length && fact < start + condition.length)) return null;
+    const between = start < fact ? quote.slice(start + condition.length, fact) : quote.slice(fact + trait.length, start);
+    if (/[。！？.!?；;\r\n]/u.test(between)) return null;
+    const before = quote.slice(0, start), after = quote.slice(start + condition.length);
+    if (/(?:并非|未必|并不是|据说|听说|\b(?:allegedly|supposedly)|\bit (?:is|was) (?:unclear|untrue))[^，,;；]*$/iu.test(before)
+        || /(?:除了?|除外|\b(?:except(?: for)?|other than|unless))\s*$/iu.test(before)
+        || /^\s*(?:以外|之外|除外|\bexcept\b)/iu.test(after)) return null;
+    // A narrower quotation must never discard a scope restriction established by the source.
+    if (recognized?.restricted && row.contextId !== recognized.name && !condition.includes(recognized.name)) return null;
+    const people = [...context.roles, ...context.knownTargets];
+    const userNames = nonempty(context.currentUserId) ? [...ownerNames(context.currentUserId, context), '{{user}}'] : [];
+    const peers = people.filter(person => person.characterId !== context.currentUserId && person.characterId !== context.characterId)
+        .flatMap(person => ownerNames(person.characterId, context));
+    if (peers.some(name => condition.includes(name))) return null;
+    let selector;
+    if (row.targetId !== undefined) {
+        if (row.contextId !== undefined || row.targetId !== context.currentUserId || !userNames.some(name => condition.includes(name))) return null;
+        selector = { targetId: row.targetId };
+    } else {
+        // A cited clause can include its preposition while the selector names the
+        // complete object. Keep the exclusion or other scope restriction intact.
+        const namesCitedScope = row.contextId === condition
+            || (recognized?.name === row.contextId && condition.includes(recognized.name));
+        if (!nonempty(row.contextId) || !namesCitedScope || userNames.some(name => condition.includes(name))) return null;
+        selector = { contextId: row.contextId };
+    }
+    return { ...selector, conditionEvidence: { conditionQuote: condition, traitQuote: trait, reason: proof.reason.trim() } };
+}
 
 function hasForeignTraitSubject(material, quote, peerNames) {
     const at = material.indexOf(quote);
@@ -49,10 +89,15 @@ function readCondition(row, context, material) {
         // Never allow a shortened quote or an omitted selector to promote a
         // qualified trait into the general baseline.
         if (sourceDomain?.restricted || domain?.restricted) return domainSelector();
+        if (context.personalityAnchorValueVersion >= 1 && (row.scope === 'conditional' || row.conditionEvidence !== undefined)) return null;
         return {};
     }
     if (row.scope !== 'conditional' || (row.targetId !== undefined && row.contextId !== undefined)) return null;
     if (repeated) return null;
+    if (isRecord(row.conditionEvidence) && context.personalityAnchorValueVersion >= 1
+        && [row.conditionEvidence.conditionQuote, row.conditionEvidence.traitQuote, row.conditionEvidence.reason].every(nonempty)) {
+        return evidencedCondition(row, context, sentence, sourceDomain);
+    }
     if (row.contextId !== undefined && verifiedDomain && row.contextId === domain.name) {
         return domainSelector();
     }
@@ -89,6 +134,7 @@ export function readPersonalityAnchors(records, characterId, context) {
     const owned = new Map();
     const anchors = [];
     for (const row of records) {
+        const scores = readAnchorValue(row, context.personalityAnchorValueVersion);
         const allowedCodes = row?.source === 'story'
             ? context.personalityStoryInitCodes ?? context.personalityInitCodes : context.personalityInitCodes;
         const missingGeneral = !allowedCodes || allowedCodes[characterId]?.includes(row?.code);
@@ -102,7 +148,8 @@ export function readPersonalityAnchors(records, characterId, context) {
                 continue;
             }
             const matches = context.allowStoryInitialization === true && Array.isArray(context.storyMaterials)
-                ? context.storyMaterials.filter(item => item.characterId === characterId && item.messageIndex === row.messageIndex) : [];
+                ? context.storyMaterials.filter(item => item.characterId === characterId && item.messageIndex === row.messageIndex
+                    && (!row.messageRef || item.messageRef === row.messageRef)) : [];
             let [material] = matches;
             if (!matches.length && context.allowStoryInitialization === true && context.bootstrapByRef) {
                 const eligible = [...context.bootstrapByRef.values()].filter(item => item?.messageIndex === row.messageIndex
@@ -112,7 +159,7 @@ export function readPersonalityAnchors(records, characterId, context) {
             if (matches.length > 1 || !nonempty(material?.messageRef) || !nonempty(row.quote)
                 || !material.text?.includes(row.quote) || material.text.indexOf(row.quote) !== material.text.lastIndexOf(row.quote)
                 || !withinEvidenceExcerpt(material, row.quote) || typeof row.code !== 'string' || !Object.hasOwn(PERSONALITY_LABELS, row.code)
-                || !Number.isInteger(row.level) || Math.abs(row.level) > 5 || !stabilities.has(row.stability)
+                || !scores || !stabilities.has(row.stability)
                 || (row.scope !== undefined && row.scope !== 'shared')) { context.report('invalid-personality-anchor'); continue; }
             const materialContext = { ...context, current: indexCurrentMessages([material]) };
             if (hasForeignTraitSubject(material.text,row.quote,peerNames)) {
@@ -126,25 +173,25 @@ export function readPersonalityAnchors(records, characterId, context) {
             }
             const otherIds = [...context.roles, ...context.knownTargets].map(item => item.characterId).concat(context.currentUserId);
             const mentions = id => ownerNames(id, materialContext).some(name => row.quote.includes(name));
-            if ((!mentions(characterId) && otherIds.some(id => id && id !== characterId && mentions(id)))
+            if ((material.sourceKind === 'animaSlice' && !mentions(characterId)) || (!mentions(characterId) && otherIds.some(id => id && id !== characterId && mentions(id)))
                 || !createDesireActorCheck(materialContext)(characterId, { messageRef: material.messageRef, quote: row.quote })) {
                 context.report('unverified-personality-story-actor');
                 continue;
             }
-            anchors.push({ code: row.code, level: row.level, stability: row.stability, scope: 'shared', baselineSource: 'story',
+            anchors.push({ code: row.code, ...scores, stability: row.stability, scope: 'shared', baselineSource: 'story',
                 messageRef: material.messageRef, messageIndex: material.messageIndex, quote: row.quote,
                 evidenceId: sha256(JSON.stringify(['story', characterId, material.messageRef, row.quote])) });
             continue;
         }
         const material = Number.isSafeInteger(row?.materialIndex) ? materials[row.materialIndex] : null;
         if (!isRecord(row) || typeof row.code !== 'string' || !Object.hasOwn(PERSONALITY_LABELS, row.code)
-            || !Number.isInteger(row.level) || Math.abs(row.level) > 5 || !stabilities.has(row.stability)
+            || !scores || !stabilities.has(row.stability)
             || (row.scope !== undefined && row.scope !== 'shared' && row.scope !== 'conditional')
             || !material || !nonempty(row.quote) || !material.includes(row.quote)) {
             context.report('invalid-personality-anchor');
             continue;
         }
-        const condition = readCondition(row, context, material);
+        const condition = readCondition(row, { ...context, characterId }, material);
         if (!owned.has(material)) owned.set(material,roleProfileMaterials([material],role,people));
         if (!owned.get(material).some(passage => passage.includes(row.quote)) || hasForeignTraitSubject(material,row.quote,peerNames)) {
             context.report('foreign-personality-material');
@@ -158,8 +205,8 @@ export function readPersonalityAnchors(records, characterId, context) {
             context.report('ineligible-personality-anchor');
             continue;
         }
-        const { code, level, stability, materialIndex, quote } = row;
-        anchors.push({ code, level, stability, scope: row.scope ?? 'shared', baselineSource: 'card', materialIndex, quote, ...condition,
+        const { code, stability, materialIndex, quote } = row;
+        anchors.push({ code, ...scores, stability, scope: row.scope ?? 'shared', baselineSource: 'card', materialIndex, quote, ...condition,
             sentenceDigest: sha256(quotedSentence(material, quote)),
             evidenceId: sha256(JSON.stringify(['role-material', characterId, materialIndex, material, quote])) });
     }
@@ -201,12 +248,14 @@ export function retainPersonalityAnchors(previous, current, previousFrame, frame
         for (const anchor of anchors) {
             const key = anchorKey(characterId, anchor);
             if (!nonempty(anchor.quote) || cardKeys.has(key)) continue;
+            const scoreContext = { ...context, personalityAnchorValueVersion: anchor.value !== undefined ? 1
+                : anchor.conditionEvidence || anchor.level === null ? 2 : 0 };
             if (anchor.baselineSource === 'story') {
                 if (renewed.has(key)) continue;
                 const sameSource = item => item.messageRef === anchor.messageRef && (item.characterId ?? item.speakerId) === characterId;
                 const old = oldStory.find(sameSource), next = freshStory.find(sameSource);
                 if (!old || !next || old.text !== next.text) continue;
-                const [verified] = readPersonalityAnchors([{ ...anchor, source: 'story', messageIndex: next.messageIndex }], characterId, context);
+                const [verified] = readPersonalityAnchors([{ ...anchor, source: 'story', messageIndex: next.messageIndex }], characterId, scoreContext);
                 if (!verified || verified.evidenceId !== anchor.evidenceId) continue;
                 let row = rows.find(item => item.characterId === characterId);
                 if (!row) { row = { characterId, anchors: [] }; rows.push(row); }
@@ -230,7 +279,7 @@ export function retainPersonalityAnchors(previous, current, previousFrame, frame
             const index = materials[anchor.materialIndex] && matchesSource(materials[anchor.materialIndex])
                 ? anchor.materialIndex : materials.findIndex(matchesSource);
             if (index < 0) continue;
-            const [verified] = readPersonalityAnchors([{ ...anchor, materialIndex: index }], characterId, context);
+            const [verified] = readPersonalityAnchors([{ ...anchor, materialIndex: index }], characterId, scoreContext);
             if (!verified) continue;
             let row = rows.find(item => item.characterId === characterId);
             if (!row) { row = { characterId, anchors: [] }; rows.push(row); }
@@ -255,7 +304,7 @@ export function reconcilePersonalityAnchors(characters, report) {
             else if (previous.baselineSource !== anchor.baselineSource) {
                 if (anchor.baselineSource === 'card') { claimed.set(key, anchor); conflicts.delete(key); }
             }
-            else if (previous.level !== anchor.level || previous.stability !== anchor.stability
+            else if (previous.level !== anchor.level || previous.value !== anchor.value || previous.stability !== anchor.stability
                 || previous.scope !== anchor.scope) conflicts.add(key);
         }
     }

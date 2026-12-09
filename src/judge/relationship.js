@@ -1,7 +1,9 @@
 import { sha256 } from '../domain/history/digest.js';
 import { backgroundProvenance, exactEvidence, isRecord, nonempty, ownerNames } from './response-evidence.js';
+import { independentRelationshipSupport, readOpenRelationshipFact, verifiedPairBasis } from './relationship-effect-basis.js';
+import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
 
-const grades = new Set(['light', 'meaningful', 'major', 'decisive']);
+const grades = new Set(['daily', 'light', 'meaningful', 'major', 'decisive']);
 const attitudes = {
     liking: ['好感|喜欢|喜爱', '反感|不喜欢|厌弃|厌烦'],
     trust: ['信任|信赖|相信', '不信任|不信|怀疑|戒备'],
@@ -200,7 +202,7 @@ function identify(fact, reading, characterId, targetId, context) {
 export function availableRelationshipFacts(frame) {
     return (Array.isArray(frame.relationshipFacts) ? frame.relationshipFacts : []).filter(row =>
         isRecord(row) && row.targetId === frame.currentUserId && row.characterId !== row.targetId && nonempty(row.characterId)
-        && Object.hasOwn(attitudes, row.field) && nonempty(row.factKey) && nonempty(row.evidenceId)
+        && RELATIONSHIP_FIELDS.includes(row.field) && nonempty(row.factKey) && nonempty(row.evidenceId)
         && nonempty(row.matter) && nonempty(row.messageRef) && nonempty(row.quote));
 }
 
@@ -215,6 +217,15 @@ function readGradeEvidence(effect, characterId, targetId, fact, reading, context
                 && row.characterId === characterId && row.field === effect.field && row.direction === effect.direction);
             return matches.length === 1 ? matches[0] : null;
         }
+        if (Object.hasOwn(raw, 'basis')) {
+            if ((raw.field !== undefined && raw.field !== effect.field)
+                || (raw.direction !== undefined && raw.direction !== effect.direction)
+                || (raw.targetId !== undefined && raw.targetId !== targetId)
+                || (raw.characterId !== undefined && raw.characterId !== characterId)) return null;
+            const other = readOpenRelationshipFact({ ...raw, field: effect.field, direction: effect.direction },
+                characterId, targetId, context);
+            return other && (!role || other.reading[role]) && nonempty(raw.matter) ? other.fact : null;
+        }
         const other = readFact(raw, nonempty(raw.matter) ? raw.matter : effect.matter, context);
         if (!other) return null;
         const assessment = other.evidenceId === fact.evidenceId ? reading : classify(characterId, targetId, effect, other, context);
@@ -222,6 +233,10 @@ function readGradeEvidence(effect, characterId, targetId, fact, reading, context
         return identify(other, assessment, characterId, targetId, context);
     }
     for (const role of ['reaction', 'judgement', 'irreversible']) {
+        if (reading.open) {
+            if (reading[role]) proof[role] = fact;
+            continue;
+        }
         if (!effect.proof?.[role]) continue;
         // A separate verified occurrence can corroborate, but cannot lend its grade to an unrelated main event.
         const candidate = accepted(effect.proof[role], role);
@@ -229,7 +244,8 @@ function readGradeEvidence(effect, characterId, targetId, fact, reading, context
         else context.report('unverified-relationship-' + role);
     }
     for (const row of Array.isArray(effect.corroboration) ? effect.corroboration : []) {
-        const candidate = accepted(row);
+        const source = accepted(row);
+        const candidate = reading.open ? independentRelationshipSupport(fact, source, row) : source;
         if (candidate && candidate.factKey !== fact.factKey && !corroboration.some(item => item.factKey === candidate.factKey)) corroboration.push(candidate);
         else context.report('unverified-relationship-corroboration');
     }
@@ -237,13 +253,29 @@ function readGradeEvidence(effect, characterId, targetId, fact, reading, context
 }
 
 export function verifyRelationshipEffect(effect, targetId, context) {
-    if (!isRecord(effect) || !Object.hasOwn(attitudes, effect.field) || ![1, -1].includes(effect.direction)
+    if (!isRecord(effect) || !RELATIONSHIP_FIELDS.includes(effect.field) || ![1, -1].includes(effect.direction)
         || !nonempty(effect.matter) || (effect.grade !== undefined && !grades.has(effect.grade))
         || (effect.targetId !== undefined && effect.targetId !== targetId)) return context.report('invalid-relationship-effect');
     return true;
 }
 
 export function readRelationshipEvent(effect, characterId, targetId, context) {
+    const repeated = effect.basis?.repeatedEvidenceRef;
+    if (nonempty(repeated) && availableRelationshipFacts(context).some(prior => prior.evidenceId === repeated
+        && prior.characterId === characterId && prior.targetId === targetId && prior.field === effect.field)) {
+        return context.report('repeated-relationship-fact');
+    }
+    if (effect.basis?.observed === false ||
+        (nonempty(effect.basis?.owner) && !ownerNames(characterId,context).includes(effect.basis.owner)) ||
+        (nonempty(effect.basis?.target) && !ownerNames(targetId,context).includes(effect.basis.target))) {
+        return context.report('unverified-relationship-attribution');
+    }
+    if (isRecord(effect.basis) && nonempty(effect.basis.fact) && nonempty(effect.basis.indicator)) {
+        const event = readOpenRelationshipFact(effect, characterId, targetId, context);
+        if (!event) return context.report('unverified-relationship-attribution');
+        return { ...event.fact, ...(event.reading.shift && { explicitShift: true }),
+            ...readGradeEvidence(effect, characterId, targetId, event.fact, event.reading, context) };
+    }
     const fact = readFact(effect, effect.matter, context);
     if (!fact) return null;
     let reading = classify(characterId, targetId, effect, fact, context);
@@ -358,9 +390,10 @@ function narrativeStageMatches(stage, characterId, targetId, text, evidence, car
     return false;
 }
 
-export function relationshipSource(raw, characterId, targetId, context) {
+export function relationshipSource(raw, characterId, targetId, context, { currentIdentity = false } = {}) {
     if (!nonempty(targetId) || targetId !== context.currentUserId || targetId === characterId || targetId === '__user__'
-        || context.allowRelationshipInitialization !== true || (context.relationshipInitIds && !context.relationshipInitIds.includes(characterId))
+        || (!(currentIdentity && raw?.source === 'current') && (context.allowRelationshipInitialization !== true
+            || (context.relationshipInitIds && !context.relationshipInitIds.includes(characterId))))
         || !isRecord(raw) || !nonempty(raw.quote)) return null;
     if (context.cardOnlyInitialization && raw.source !== 'card') return null;
     let evidence, text;
@@ -390,7 +423,11 @@ export function relationshipSource(raw, characterId, targetId, context) {
         evidence = exactEvidence(raw, { ...context, current: messages, characterId });
         if (!evidence) return null;
         text = messages.get(evidence.messageRef).text;
-        if (raw.source === 'history') evidence.messageIndex = messages.get(evidence.messageRef).messageIndex;
+        if (raw.source === 'history') {
+            const row = messages.get(evidence.messageRef);
+            evidence.messageIndex = row.messageIndex;
+            if (row.sourceKind === 'animaSlice') Object.assign(evidence,{sourceKind:row.sourceKind,sliceId:row.sliceId});
+        }
     } else return null;
     return { text, evidence };
 }
@@ -404,9 +441,20 @@ export function readRelationshipInitialization(raw, characterId, targetId, conte
     const source = relationshipSource(raw, characterId, targetId, context);
     if (!source) return invalid();
     const { text, evidence } = source;
-    const located = locate(text, raw.quote, evidence.passageStart);
     const card = raw.source === 'card';
+    const located = locate(text, raw.quote, evidence.passageStart);
     const explicit = located && stageMatches(raw.stage, characterId, targetId, located.sentence, card, context);
+    if (raw.stageBasis?.observed === false ||
+        (nonempty(raw.stageBasis?.owner) && ![...ownerNames(characterId,context), ...(raw.source === 'card' ? ['{{char}}'] : [])].includes(raw.stageBasis.owner)) ||
+        (nonempty(raw.stageBasis?.target) && ![...ownerNames(targetId,context), ...(raw.source === 'card' ? ['{{user}}'] : [])].includes(raw.stageBasis.target))) return invalid();
+    if (isRecord(raw.stageBasis) && nonempty(raw.stageBasis.fact) && nonempty(raw.stageBasis.indicator)) {
+        const basis = raw.stageBasis;
+        if (!verifiedPairBasis(basis, source, characterId, targetId, context, raw.source === 'card')) return invalid();
+        return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence,
+            ...(!explicit && basis.stated !== true && { basis: 'interaction' }),
+            stageBasis: { owner: basis.owner, target: basis.target, observed: true, fact: basis.fact, indicator: basis.indicator,
+                reason: basis.reason } };
+    }
     if (!explicit && !narrativeStageMatches(raw.stage, characterId, targetId, text, evidence, card, context)) return invalid();
     return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence, ...(!explicit && { basis: 'interaction' }) };
 }

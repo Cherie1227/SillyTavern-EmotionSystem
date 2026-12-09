@@ -1,7 +1,6 @@
 import { sha256 } from '../domain/history/digest.js';
 import { p } from '../domain/params/index.js';
 import { filterJudgeText } from '../input/filter.js';
-import { readRelationshipStatus } from '../judge/relationship-status.js';
 import { activeSwipeText } from './anchor.js';
 import { readAnimaMemories } from './anima-memory.js';
 
@@ -105,161 +104,86 @@ function historyRow(options, floor, ownerAt) {
         ...(speakerId && { speakerId }), ...(!relationshipEligible && { relationshipEligible: false }), digest };
 }
 
-function rankedMemory(memory, options, cutoff) {
-    const { frame } = options.turn;
-    const names = [...new Set([frame.currentUserName, ...frame.roles.flatMap(role => [role.name, ...(role.aliases ?? [])])])]
-        .filter(name => typeof name === 'string' && name.trim());
-    const progress = options.context.chatMetadata ?? {};
-    const lastFloor = progress.anima_last_summarized_id;
-    const lastBatch = progress.anima_last_summarized_index;
-    const ranked = [];
-    for (const item of memory.items) {
-        const mentions = names.filter(name => item.text.includes(name)).length;
-        if (!mentions && names.length) continue;
-        let { start, end } = item;
-        if (start === undefined) {
-            // The RAG database often has a batch ID but no message range. It
-            // can locate a small search window, never an admissible floor by
-            // itself. Only a matching phrase in actual allowed text is used.
-            const batch = Number(item.batch);
-            if (!Number.isSafeInteger(lastFloor) || lastFloor >= cutoff || lastFloor < 0
-                || !Number.isSafeInteger(lastBatch) || lastBatch < 1
-                || !Number.isSafeInteger(batch) || batch < 1 || batch > lastBatch) continue;
-            start = Math.floor((batch - 1) * (lastFloor + 1) / lastBatch);
-            end = Math.floor(batch * (lastFloor + 1) / lastBatch) - 1;
-        }
-        if (start < 0 || end < start || end >= cutoff) continue;
-        ranked.push({ item, start, end, mentions });
-    }
-    ranked.sort((a, b) => b.mentions - a.mentions || Number(b.item.start !== undefined) - Number(a.item.start !== undefined)
-        || b.end - a.end);
-    return ranked;
-}
-
-function archiveHints(ranked, contextFloors, slots) {
-    const recent = new Set(contextFloors);
-    const hints = new Map();
-    // Bound older raw-body reads to one additional configured window. Take
-    // candidates round-robin so a single long summary cannot consume it all.
-    for (let distance = 0; distance < slots && hints.size < slots; distance++) {
-        for (const candidate of ranked) {
-            const floor = candidate.end - distance;
-            if (floor < candidate.start || recent.has(floor)) continue;
-            if (!hints.has(floor) && hints.size >= slots) continue;
-            const items = hints.get(floor) ?? [];
-            items.push(candidate.item);
-            hints.set(floor, items);
-        }
-    }
-    return hints;
-}
-
-function verifiedFacts(frame, history, ranked, collection) {
-    const actor = frame.roles.length === 1 ? frame.roles[0] : null;
-    if (!actor || !frame.currentUserId || !frame.currentUserName || !collection || !actor.modules?.includes('relationship')) return [];
-    const matched = new Map();
-    for (const row of history) {
-        if (row.isUser || row.relationshipEligible === false || actor.characterId !== row.speakerId) continue;
-        const relevant = ranked.filter(hint => hint.start <= row.messageIndex && hint.end >= row.messageIndex);
-        if (!relevant.length) continue;
-        for (const sentence of row.text.match(/[^。！？!?\n]+(?:[。！？!?]+|$)/gu) ?? []) {
-            const text = sentence.trim();
-            if (!text || !text.includes(frame.currentUserName)
-                || ![actor.name, ...(actor.aliases ?? [])].some(name => name && text.includes(name))) continue;
-            const candidates = relevant.filter(({ item }) => item.id && item.text.includes(text));
-            if (!candidates.length) continue;
-            const other = (frame.knownTargets ?? []).some(role => role.characterId !== actor.characterId
-                && role.characterId !== frame.currentUserId && [role.name, ...(role.aliases ?? [])].some(n => n && text.includes(n)));
-            if (other) continue;
-            // Selectable history concerns the actor-player relationship. Use the
-            // same owner/direction parser as the relationship panel, on this
-            // full unedited source sentence with no card or neighboring input.
-            const assessment = readRelationshipStatus({ ...frame, bootstrapHistory: [], roles: [{
-                ...actor, materials: [], relationshipMaterials: [],
-            }], current: [{ ...row, text }] }, actor.characterId);
-            if (!assessment?.states?.some(state => state.source === 'current')) continue;
-            for (const { item } of candidates) {
-                const key = JSON.stringify([item.id, text]);
-                if (matched.has(key) && matched.get(key)?.messageIndex !== row.messageIndex) matched.set(key, null);
-                else if (!matched.has(key)) matched.set(key, { characterId: actor.characterId, targetId: frame.currentUserId,
-                    collection, sliceId: item.id, messageIndex: row.messageIndex, messageRef: row.messageRef, text });
-            }
-        }
-    }
-    return [...matched.values()].filter(Boolean);
-}
-
-function localMatch(summary, body, frame) {
-    const actorNames = frame.roles.flatMap(role => [role.name, ...(role.aliases ?? [])]).filter(Boolean);
-    if (frame.currentUserName && body.split(/[。！？!?\n]/u).some(sentence => sentence.trim()
-        && sentence.includes(frame.currentUserName) && actorNames.some(name => sentence.includes(name))
-        && summary.includes(sentence.trim()))) return true;
-    // This is a locator only. Removing names prevents attribution of an
-    // unrelated person's act just because both characters occur in the scene.
-    let needle = summary;
-    for (const name of [frame.currentUserName, ...actorNames]) {
-        if (name) needle = needle.replaceAll(name, ' ');
-    }
-    const bodyText = body.normalize('NFKC').toLocaleLowerCase();
-    const segments = needle.normalize('NFKC').toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    return segments.some(segment => {
-        for (let i = 0; i + 5 <= segment.length; i++) {
-            if (bodyText.includes(segment.slice(i, i + 5))) return true;
-        }
-        return false;
-    });
-}
-
 function signature(row) {
     return row ? [row.messageIndex, row.messageRef, row.digest] : null;
 }
 
-/** Build verified baseline-only evidence. Neither Anima prose nor estimates are returned as evidence. */
-export function collectBootstrapHistory(options, memory = { status: 'disabled', items: [] }) {
-    const { context, turn, signal } = options;
-    const mode = options.mode === 'fromNow' ? 'current' : ['current', 'full'].includes(options.mode) ? options.mode : 'quick';
-    const cutoff = firstCurrentFloor(turn, context.chat);
-    const contextFloors = turn.frame.context.map(row => row.messageIndex).filter(i => i >= 0 && i < cutoff);
-    const slots = Math.max(1, Math.floor(Number(options.contextWindow) || p('P-INP-01')));
-    const ranked = mode === 'quick' && options.useAnima && memory.items.length ? rankedMemory(memory, options, cutoff) : [];
-    const hints = archiveHints(ranked, contextFloors, slots);
-    const floors = mode === 'full' ? Array.from({ length: cutoff }, (_, i) => i)
-        : mode === 'quick' ? [...new Set([...contextFloors, ...hints.keys()])].sort((a, b) => a - b) : [];
-    const history = [];
-    const examined = [];
-    const matchedFloors = [];
-    const matchedSlices = [];
-    const ownerAt = conversationOwners(options);
-    for (const floor of floors) {
-        signal?.throwIfAborted();
-        const row = historyRow(options, floor, ownerAt);
-        examined.push(signature(row));
-        if (!row) continue;
-        const candidates = hints.get(floor);
-        if (candidates) {
-            const matches = candidates.filter(item => localMatch(item.text, row.text, turn.frame));
-            if (!matches.length) continue;
-            matchedFloors.push(floor);
-            matchedSlices.push({ floor, ids: [...new Set(matches.map(item => item.id || sha256(item.text)))] });
-        }
-        const { digest, ...source } = row;
-        history.push(source);
+// Persona metadata is available even on hidden floors. Track conflicting ownership
+// without using historical message bodies or inferring a persona from a nickname.
+function slicePlayerScope(context,turn,cutoff) {
+    const foreign = [0];
+    let owner = null;
+    for (let index=0; index<cutoff; index++) {
+        const msg = context.chat[index];
+        if (msg?.is_user) owner = historicalPersonaId(msg);
+        foreign.push(foreign[index] + Number(Boolean(owner && owner !== turn.frame.currentUserId)));
     }
-    return {
-        history,
-        animaFacts: ranked.length ? verifiedFacts(turn.frame, history, ranked,
-            memory.collection ?? (memory.source === 'chapters' ? 'chat:' + context.chatId : null)) : [],
-        coverage: { mode, cutoff, floors: history.map(row => row.messageIndex),
-            anima: { status: memory.status, source: memory.source ?? null,
-                items: memory.items.length, matchedFloors, matchedSlices } },
-        guard: { floors, digest: sha256(JSON.stringify(examined)) },
-    };
+    return foreign;
+}
+
+function sliceHistory(options, memory, cutoff) {
+    const { context, turn } = options;
+    const last = context.chatMetadata?.anima_last_summarized_id;
+    const lastBatch = context.chatMetadata?.anima_last_summarized_index;
+    const collection = memory.collection ?? ('chat:' + context.chatId);
+    const scope = slicePlayerScope(context,turn,cutoff);
+    const history = [];
+    for (const item of memory.items) {
+        options.signal?.throwIfAborted();
+        const batch = Number(item.batch);
+        // Unranged slices have no reliable individual floor number. A verified
+        // collection high-water mark can establish that the whole batch is earlier.
+        const dated = Number.isSafeInteger(item.end);
+        if (dated ? item.end >= cutoff : !(Number.isSafeInteger(last) && last >= 0 && last < cutoff
+            && (!Number.isSafeInteger(lastBatch) || !Number.isFinite(batch) || batch <= lastBatch))) continue;
+        const { text, privateSpans } = filterJudgeText(item.text, {
+            preprocessRules: options.preprocessRules, excludeVariableUpdates: options.excludeVariableUpdates,
+        });
+        if (!text) continue;
+        const messageRef = 'anima_' + sha256(JSON.stringify([context.chatId, collection, item.id, item.batch ?? null, item.text]));
+        const actors = turn.frame.roles.filter(role => [role.name, ...(role.aliases ?? [])].some(name => name && text.includes(name)));
+        history.push({ sourceKind: 'animaSlice', collection, sliceId: item.id || messageRef, messageRef,
+            messageIndex: dated ? item.end : last, ...(dated && { startFloor: item.start, endFloor: item.end }),
+            ...(Number.isFinite(batch) && { batch }), speaker: 'Anima', isUser: false, text,
+            ...(privateSpans && {privateSpans}),
+            ...(actors.length === 1 && {subjectId: actors[0].characterId}),
+            ...(scope[(dated ? item.end : last)+1] !== scope[dated ? item.start : 0] ? {relationshipEligible:false} : {}) });
+    }
+    history.sort((a,b) => a.messageIndex - b.messageIndex || (a.batch ?? 0) - (b.batch ?? 0));
+    const actor = turn.frame.roles.length === 1 && turn.frame.roles[0];
+    const animaFacts = actor?.modules.includes('relationship') ? history
+        .filter(row => row.relationshipEligible !== false && row.subjectId === actor.characterId && turn.frame.currentUserName && row.text.includes(turn.frame.currentUserName))
+        .map(row => ({characterId: actor.characterId, targetId: turn.frame.currentUserId, collection,
+            sliceId: row.sliceId, messageRef: row.messageRef, messageIndex: row.messageIndex, text: row.text})) : [];
+    return { history, animaFacts, coverage: {mode:'anima', cutoff, floors:[],
+        anima:{status:memory.status, source:memory.source ?? null, items:memory.items.length, accepted:history.length}},
+        guard:{ chatId:context.chatId, collection, summarized:last, batch:lastBatch, personaScope:sha256(JSON.stringify(scope)) } };
+}
+
+export function collectBootstrapHistory(options, memory = {status:'disabled', items:[]}) {
+    const {context, turn} = options;
+    const mode = ['current', 'fromNow'].includes(options.mode) ? 'current' : options.mode === 'full' ? 'full' : 'quick';
+    const cutoff = firstCurrentFloor(turn, context.chat);
+    if (mode === 'quick' && options.useAnima) return sliceHistory(options, memory, cutoff);
+    const floors = mode === 'full' ? Array.from({ length: cutoff }, (_, i) => i)
+        : mode === 'quick' ? turn.frame.context.map(row => row.messageIndex).filter(i => i >= 0 && i < cutoff) : [];
+    const ownerAt = conversationOwners(options);
+    const rows = floors.map(floor => { options.signal?.throwIfAborted(); return historyRow(options,floor,ownerAt); });
+    const history = rows.filter(Boolean).map(({digest,...row}) => row);
+    return { history, animaFacts: [], coverage:{mode,cutoff,floors:history.map(row => row.messageIndex),
+        anima:{status:'disabled',source:null,items:0}}, guard:{floors,digest:sha256(JSON.stringify(rows.map(signature)))} };
 }
 
 /** Use with the host chat guard before committing an asynchronous result. */
 export function isBootstrapHistoryCurrent(result, options) {
     if (!result?.guard || !options.context?.chat || !options.turn?.frame) return false;
     if (firstCurrentFloor(options.turn, options.context.chat) !== result.coverage.cutoff) return false;
+    if (result.coverage.mode === 'anima') return result.guard.chatId === options.context.chatId
+        && result.guard.summarized === options.context.chatMetadata?.anima_last_summarized_id
+        && result.guard.batch === options.context.chatMetadata?.anima_last_summarized_index
+        && result.guard.personaScope === sha256(JSON.stringify(slicePlayerScope(options.context,options.turn,result.coverage.cutoff)))
+        && (result.guard.collection === 'chat:' + options.context.chatId
+            || options.context.chatMetadata?.anima_rag_active_files?.includes(result.guard.collection) === true);
     const ownerAt = conversationOwners(options);
     const current = result.guard.floors.map(floor => signature(historyRow(options, floor, ownerAt)));
     return sha256(JSON.stringify(current)) === result.guard.digest;

@@ -6,6 +6,8 @@ function profileHeading(line, next, known) {
         ?? /^<name>\s*([^<>]+?)\s*<\/name>$/iu.exec(clean)
         ?? /^<(?:character|role|人物|角色)\s+(?:name|姓名)=["']([^"']+)["']\s*>$/iu.exec(clean);
     if (field) return field[1].trim();
+    const styledOwner = /^(?:#{1,6}\s+)?(?:人物|角色)(?:档案|资料|信息)\s*[:：]\s*([\p{L}\p{M}\p{N} .·・'’_-]+)$/iu.exec(clean);
+    if (styledOwner) return styledOwner[1].trim();
     const numbered = /^#{1,6}\s*\d+[.、]\s*[^·\r\n]+·([^·，。\s]+)\s*$/u.exec(clean);
     if (numbered) return numbered[1];
     const heading = /^#{1,6}\s+(.+?)\s*#*$/u.exec(clean)?.[1]
@@ -20,27 +22,47 @@ function profileHeading(line, next, known) {
     return null;
 }
 
-/** Split only explicitly owned profiles. Each returned passage is verbatim and
- * contiguous, so evidence cannot bridge the gap left by a different owner. */
-export function roleProfileMaterials(materials, actor, people) {
-    const known = new Map([['{{char}}', actor.characterId], ['{{user}}', null]]);
-    for (const role of people) {
+function profileOwnerNames(people, actor) {
+    const owners = new Map([['{{char}}', actor.characterId], ['{{user}}', null]]);
+    for (const role of [...people, actor]) {
         for (const name of [role.characterName ?? role.name, ...(role.aliases ?? [])]) {
             if (typeof name !== 'string' || !name.trim()) continue;
             const label = name.trim();
-            if (known.has(label) && known.get(label) !== role.characterId) known.set(label, null);
-            else known.set(label, role.characterId);
+            if (owners.has(label) && owners.get(label) !== role.characterId) owners.set(label, null);
+            else owners.set(label, role.characterId);
         }
     }
-    return (Array.isArray(materials) ? materials : [materials]).filter(text => typeof text === 'string' && text.trim()).flatMap(text => {
+    return owners;
+}
+
+/** Split only explicitly owned profiles. Each returned passage is verbatim and
+ * contiguous, so evidence cannot bridge the gap left by a different owner. */
+export function roleProfileMaterials(materials, actor, people) {
+    const known = profileOwnerNames(people, actor);
+    return (Array.isArray(materials) ? materials : [materials]).flatMap(material => {
+        const { text, title = '', sharedBook = false } = typeof material === 'string' ? { text:material } : material ?? {};
+        if (typeof text !== 'string' || !text.trim()) return [];
         const lines = [...text.matchAll(/[^\r\n]+/gu)].filter(match => match[0].trim());
         const headings = lines.map((match,i) => profileHeading(match[0], lines[i+1]?.[0].trim() ?? '', known));
-        const distinct = new Set(headings.filter(name => name && !sharedHeading.test(name)));
-        const excluded = name => name && !sharedHeading.test(name) && (known.has(name)
-            ? known.get(name) !== actor.characterId : distinct.size > 1);
-        if (!headings.some(excluded)) return [text];
+        const titleOwner = profileHeading(title, '', known);
+        const effectiveOwners = new Map(known);
+        // A full, single-owner profile can declare an alias of the displayed
+        // name. The declaration must bind it explicitly, inside this profile.
+        const labels = [...new Set([titleOwner, ...headings].filter(name => name && !sharedHeading.test(name)))];
+        if (labels.length === 1 && !known.has(labels[0])) {
+            const aliases = lines.flatMap(([line]) => {
+                const literal = /^[ \t]*(?:[-*]\s+)?(?:别名|又名|昵称|alias|nickname)\s*[:：]\s*(.*)$/iu.exec(line)?.[1];
+                return literal?.split(/[、，,／/]/u).map(name => name.trim()) ?? [];
+            });
+            const owners = new Set(aliases.filter(alias => known.has(alias)).map(alias => known.get(alias)));
+            if (owners.size === 1 && owners.has(actor.characterId)) effectiveOwners.set(labels[0], actor.characterId);
+        }
+        const excluded = name => name
+            ? !sharedHeading.test(name) && effectiveOwners.get(name) !== actor.characterId
+            : sharedBook;
+        if (!excluded(titleOwner) && !headings.some(name => name && excluded(name))) return [text];
         const result = [], owners = [];
-        let start = 0;
+        let start = excluded(titleOwner) ? null : 0;
         for (const [i,line] of lines.entries()) {
             const indent = line[0].search(/\S/u);
             while (owners.length && owners.at(-1).indent > indent) owners.pop();
@@ -48,7 +70,7 @@ export function roleProfileMaterials(materials, actor, people) {
                 if (owners.at(-1)?.indent === indent) owners.pop();
                 owners.push({ name:headings[i],indent });
             }
-            if (excluded(owners.at(-1)?.name)) {
+            if (excluded(owners.at(-1)?.name ?? titleOwner)) {
                 if (start !== null && text.slice(start,line.index).trim()) result.push(text.slice(start,line.index));
                 start = null;
             } else if (start === null) start = line.index;

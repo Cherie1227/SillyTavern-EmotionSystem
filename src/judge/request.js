@@ -1,4 +1,8 @@
 import { availableRelationshipFacts } from './relationship.js';
+import { RELATIONSHIP_EFFECT_GUIDE } from './relationship-effect-basis.js';
+import { authorInterpretationGuide } from './material-semantics.js';
+import { DESIRE_REACTION_GUIDE, DESIRE_MOTIVE_GUIDE } from './desire-reaction.js';
+import { DESIRE_DECISION_GUIDE } from './desire-decision.js';
 import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
 import { PERSONALITY_LABEL_INDEX } from '../domain/personality-labels.js';
 import { realtimeScaleGuide } from '../domain/realtime/scales.js';
@@ -32,11 +36,12 @@ ${realtimeScaleGuide}
 PAD 和运动都报角色在本轮叙事末尾的当前水平，各取有依据的区间内整数。用动作、体验的程度和持续情况决定区间内位置，不固定取中点，不随机取数。每个有证据的 PAD 轴各引原句，只能确定一个轴时只报该轴。单个表情可能有多种原因，可结合该角色当下的自述、内心或其他动作判断。原文支持中性或静止时可以报 0，未提及的轴、运动或负荷变化请省略。
 运动只看该角色本人现实中的身体用力，按发生顺序确定最后仍在做的活动。先跑再坐下休息要引用停下的原句；先坐后跑要引用后面的跑动。坐着按键与角色亲自在急流中划船属于不同负荷，游戏画面、他人的动作和未来计划不能当作本人此刻在运动的证据。
 关系只记录受分析角色对当前玩家 currentUser.id 的态度。错向、对第三人或仅同时在场都省略。field 用 liking/trust/respect/attachment/tension/resentment。通常省略 grade（日常）；有依据时可报 light/meaningful/major/decisive。matter 以原文事实概括具体事项。主引句须保留态度或动作的主体、对象及方向。日常与一般 light 弱线索等三条独立事实；角色对当前玩家的该项态度已明确增强或减弱时可报 light 当次小幅改变。静态好感、同场以及用户尚未得到回应的动作不能证明态度已变。普通弱线索可用 actionQuote 从主句中抄出已对玩家做出的动作动词，例如“向林澄托付了备用钥匙”中的“托付”。行为及其对象须明确支持所报字段和方向，普通问候省略。meaningful 须引证明确反应或后果；major 须有改变关系判断的事实和不同事项、不同场景或直接来源的独立佐证；decisive 须有不可逆事实及另一个独立事实。proof 在对应键下重引证明本次反应、判断转折或不可逆事实的主句；corroboration 用当轮原句或名册提供的既有 evidenceRef。释义重述和等级标签不能当证据。
+分离、情绪指向、非玩家来源按当前原句的语义判断。可在 separation.basis、targetEvidence.basis、人格观察或情绪刺激的 sourceBasis 写 {kind,actual,actorQuote,factQuote,targetId?,targetQuote?}。kind 分别为 apart（双方已实际分开）、directed（此人的感受实际指向那个人）、solo（本人独处）、nonUser（本人和该非玩家实际互动）。actorQuote、targetQuote 为引句中可唯一定位的姓名或别名，factQuote 逐字引能说明这层含义的原文。仅仅同场、提到名字、谈论第三人或预想将来均不足以成立。涉及对象须给 targetId 和 targetQuote。
 人格 sourceType 用 present，sourceTag 用 user/nonUser，须核实交互对象。人格方向相对基线可用 -1、0、1，0 仅提供情境。仅对某人特殊的态度省略。角色对当前玩家的信任或依恋增强，只记在关系中；映射到这两项的作者读数升档也不足以提名人格。若当轮原文另有符合某个维度的具体行为，无论关系是否升档，都可引用该行为一次。材料已说明是表演时，按原文区分外在动作与真实动机。一次事实只提名一个维度。08 看自身易动情，56 要有对具体他人的共鸣。25 看主动付出，39 看价值排序。28 看自认为应受优待，35 看想影响他人。47 看多弱的刺激能触发，48 看同等刺激下的反应幅度。人格 code 为两位字符串：
 ${PERSONALITY_LABEL_INDEX}。`,
 ].map(content => Object.freeze({ role: 'system', content })));
 
-const SCOUT_TASK = '侦察。只返回 {"candidates":[{"characterId":"名册中的ID","modules":["已获准的模块"]}]}。只提名正文中有观察依据的角色与模块，不给数值、引句、推理或额外字段。无候选时返回 {"candidates":[]}。';
+const SCOUT_TASK = '侦察。返回 {"candidates":[{"characterId":"名册中的ID","modules":["已获准的模块"]}]}，无候选时用空数组。本轮叙事明确推进且有确定时长，可另填 elapsed。';
 const DETAIL_TASK = '细判。按五区形状返回本轮观察。若提供 focus，只处理该范围。';
 const LEDGER_OUTPUT = '可选附加区 external: {ledgerReadings:[{characterId,key,rawText 或 stageName,messageRef,quote}]}。只读取已登记角色/键在正文原样写出的数值或阶段名。百分号、斜线和分母连同数值原样抄入 rawText。quote 引用能确认该角色、键名和完整读数的原文，保留实际排版和标点。';
 
@@ -53,9 +58,10 @@ function toRole(role) {
     const roleMaterials = (Array.isArray(materials) ? materials : [materials]).filter(isText);
     const desires = rows(unresolvedDesires)
         .filter(item => isText(item?.id) && isText(item?.description))
-        .map(({ id, description, target, rootCategory, polarity, anchorQuote, goalCriterion, lastAction, lastActionRef, opportunityClosed }) => ({ id, description,
+        .map(({ id, description, target, rootCategory, polarity, anchorQuote, goalCriterion, lastAction, lastActionRef, lastOutcome, opportunityClosed }) => ({ id, description,
             ...(isText(rootCategory) && { rootCategory, target, polarity, anchorQuote }),
             ...(goalCriterion && { criterionQuote: goalCriterion.quote }),
+            ...(lastOutcome && { lastOutcome: { status: lastOutcome.status, quote: lastOutcome.quote } }),
             ...(lastActionRef && isText(lastAction?.quote) && !opportunityClosed && !lastAction.cancelled && !lastAction.plan?.opened && {
                 target, lastActionRef, lastActionQuote: lastAction.quote,
                 ...(lastAction.plan && { opportunityPlan: {
@@ -91,12 +97,56 @@ function toRelationshipCandidate(candidate) {
     return { candidateRef, characterId, targetId, rootId, evidenceRefs };
 }
 
+function personalityAnchorGuide(frame) {
+    if (frame.personalityAnchorValueVersion === 2) return ' 人格建档按 level -5 至 +5 整数档；数值维基线为 50+8×level，范围 10–90。正式方向以各维定义为准，单极是程度、13 是宽恕（正）或报复（负）的立场。01–29 有本人原文只能证实方向时，可给 direction:+1/-1，缺方向和程度时省略。54、55 记录原描述和 level。条件画像可附 conditionEvidence:{conditionQuote,traitQuote,reason}，分别逐字摘录适用范围和特质，解释关联。';
+    if (frame.personalityAnchorValueVersion !== 1) return ' 每项另填 level，为 -5 到 5 的整数。';
+    return ' 数值维度填 value，为 0–100 的整数。根据原句表达的倾向及程度在范围内取值，保留限定条件，两端须有相应强度的证据。同一档可以取不同值。50 表示原文明示中性。54、55 是时间描述，只填原有的 level（-5 至 5）。条件画像可附 conditionEvidence:{conditionQuote,traitQuote,reason}，分别逐字摘录完整适用范围和特质，再说明两者联系。';
+}
+
 function rosterSection(frame, stage, focus, historical) {
     const roles = rows(frame.roles).map(toRole);
     const roster = { stage, task: stage === 'scout' ? SCOUT_TASK : DETAIL_TASK, roles };
+    if (frame.currentUserId && frame.playerProfile?.playerId === frame.currentUserId
+        && (isText(frame.playerProfile.description) || rows(frame.playerProfile.materials).length)) {
+        roster.playerProfile = frame.playerProfile;
+        roster.playerProfileGuide = '玩家人设用来识别当前玩家的身份、称谓与既有背景。该栏属于玩家，不能作为其他角色的人格资料或本楼新事件的引文。';
+    }
+    const worldbookBaselineSources = rows(frame.roles).filter(role => role.baselineOnlyMaterialIndexes?.length)
+        .map(({ characterId, baselineOnlyMaterialIndexes }) => ({ characterId, materialIndexes: baselineOnlyMaterialIndexes }));
+    if (worldbookBaselineSources.length) {
+        roster.worldbookBaselineSources = worldbookBaselineSources;
+        roster.worldbookBaselineGuide = '这些材料索引属于对应角色的绑定世界书。可用作人格基线及既有关系的建档依据。开场即时值和本轮观察均不能引用这些条目。';
+    }
+    if (!frame.cardOnlyInitialization) roster.elapsedGuide = '仅本楼叙事实际向前推进、能从最后一条正文核对确切时长时，可在顶层报 elapsed:{actual:true,messageRef,quote,durationQuote,transitionQuote}。quote 完整逐字保留限定语；durationQuote 是明确时长原词，transitionQuote 引能看出该段时间确已过去的表述。约定、回忆、持续的旧状态以及“很久”不报。';
+    if (stage === 'detail' && !frame.cardOnlyInitialization) {
+        const active = focus ?? roles;
+        if (frame.loadEnabled !== false && active.some(role => role.modules.includes('state'))) {
+            roster.recoveryGuide = '仅该角色确已睡足醒来或确已结束造成负荷的场景时，可报 state 的 recovery:{kind:"sleep"或"scene",actual:true,actorQuote,completedQuote,stress?,fatigue?,messageRef,quote}。actorQuote 为原文中的本人姓名或别名，completedQuote 引本楼已完成且实际缓解的事实。睡眠的压力/疲劳回落量分别在 40–60、70–100；场景结束为 8–15、3–5。按原文恢复程度在区间取数，各轴独立，同一恢复不再报负 delta。小睡未休息好、打算休息或仅经过八小时都不足以认定睡足。';
+        }
+        const baselines = active.filter(role => role.modules.includes('personality') && frame.personalityBaselines?.[role.characterId]);
+        if (baselines.length) {
+            roster.personalityBaselines = Object.fromEntries(baselines.map(({characterId}) => [characterId, frame.personalityBaselines[characterId]]));
+            roster.personalityObservationGuide = 'observations 的 direction 相对于该角色该维的基线；与平日相同可以记 0。缺少已确认基线的可选维度保留原文观察。';
+        }
+        if (active.some(role => role.modules.includes('emotion'))) {
+            const actors = new Set(active.filter(role => role.modules.includes('emotion')).map(role => role.characterId));
+            if (frame.emotionSources?.length) roster.emotionSources = frame.emotionSources.filter(row => actors.has(row.characterId));
+            roster.occurrenceGuide = '区分发生时点。仅转述、回顾或延续同一事实时省略本轮加分；若提名，填 occurrence:"recalled"。emotionSources 中同一事项有新进展或被修复时，previousEvidenceId 指回同一人物、根、对象的旧记录。再次刺激旧事项须填 occurrence:"reaction"（新的实际反应）或 "new"（重新发生），并用 factQuote 逐字引出本楼新动作或新感受。多个模块需要同一长句时分别在完整 quote 中填 factQuote，逐字摘取能独立支持各自判断的事件。';
+        }
+        const relationshipActors = active.filter(role => role.modules.includes('relationship'));
+        if (relationshipActors.length) {
+            roster.relationshipEffectBasis = RELATIONSHIP_EFFECT_GUIDE;
+            if (frame.personalityAnchorValueVersion >= 1) {
+                const contexts = relationshipActors.filter(role => frame.personalityContexts?.[role.characterId]?.length);
+                if (contexts.length) roster.personalityContexts = Object.fromEntries(contexts.map(({ characterId }) => [characterId, frame.personalityContexts[characterId]]));
+                roster.relationshipSceneGuide = '关系事件实际发生在本人已登记或本轮新建的条件画像所指情境时，可附 sceneEvidence:{contextId,settingQuote,actionQuote,reason}。使用该画像的原 contextId。settingQuote 与 actionQuote 分别逐字引用当下场景事实和本次关系行为，效果引文含两者，reason 解释此条件如何成立。仅提及、回忆或设想场景时省略。';
+            }
+        }
+        if (active.some(role => role.modules.includes('desire'))) roster.desireReactions = DESIRE_REACTION_GUIDE + DESIRE_MOTIVE_GUIDE;
+    }
     if (stage === 'detail' && frame.desireGoalVersion >= 1 && (focus ?? roles).some(role => role.modules.includes('desire'))) {
         roster.desireGoalGuide = '每条欲望表示一个可以独立达成或放下的具体目标。相同角色、类别和对象可以有多个目标。新目标用 type 概括想实现的事（最多20字）；inferredCandidates 也填具体 type。已有目标换说法或进入执行下一步，沿用 unresolvedDesires 的 id，并附 goalMatch:{goal,messageRef,quote}，goal 照录该 id 的 description，quote 引出本轮指向该目标的原话。开场刚建立的目标用 openingGoal 代替 id。独立的约见、询问、隐瞒、借物等，只记录各自实际发生的行动和结果；只有原文把这些步骤明确系于另一个长期目标时才为长期目标另提观察。靠同一对象、类别或作者阶段无法归属旧目标时省略该旧目标的变化。多个近似目标不能用同一段未区分目标的动作/放弃凭据。';
-        roster.desireGoalGuide += ' abandon 是角色已经明确作出并针对本目标的最终放弃。引完整决定，附 goalQuote 逐字指出决定中放弃的具体目标短语，该短语在登记的 description 或 anchorQuote 中也必须有据。转去忙别的事、未放弃、如果放弃、暂缓或只从一次动作收手都不填 abandon。';
+        roster.desireGoalGuide += ' ' + DESIRE_DECISION_GUIDE + ' 条件已实际发生但描述与原约定不同时，conditionUpdates 可附 factBasis:{actuality:"observed",status,requiredSubject,actualSubject,actualState,reason}。requiredSubject 摘自登记条件，actualSubject、actualState 摘自本楼完整事实句。解释这次确是同一对象同一条件，以及条件已满足还是再次受阻。若名册已有同类 lastOutcome，持续障碍或回忆不再登记结果。确有新的行动时给行动证据；外界造成新的实际损失或进展时，在 outcome.additionalConsequence 中用 priorQuote 摘录该旧结果，changeQuote 摘录本轮真正新增的后果，并给出 reason。';
         roster.desireGoalGuide += ' 同类且对象相同的多个在册或开场目标并存时，goalMatch 另附 priorQuote，从被选目标的 description 或 anchorQuote 摘录可区分其他目标的具体目的。语义相同的不同说法仍可沿用同一 ID。';
         roster.desireGoalGuide += ' 角色的原话或内心独白已明示自己争取、维持或避免的结果，直接填 desires；仅从情绪推测动机才填 inferredCandidates。“只要…就算…也愿意”一类权衡须按上下文区分本人在意的结果与假设中愿付的代价。普通条件句本身不证明愿望。手段若仅设想过，不另立目标或登记行动；若为达成该结果已经实施，按同一目标引用实际行动。';
         if (frame.desireGoalVersion >= 2) roster.desireGoalGuide += ' 当前、推断和开场共用命名规则：简单目标直接给 type，包括希望一直陪伴、现在想辞职。目标与随后才决定的事写在同一句时，quote（开场用 basis.quote）保留原句；objective 内用两段短且互不重叠的原文，不能两处都抄整句。name 直接用当前那段，可把确认的玩家占位符展开成姓名，保留对象、期限与数值。示例（desires 中的一项）：{"rootCategory":"求证","target":"","polarity":0,"messageRef":"m1","quote":"我想核实录取名单，然后决定要不要申请复查。","objective":{"name":"核实录取名单","criterionQuote":"核实录取名单","afterwardQuote":"决定要不要申请复查"}}。此刻另有独立愿望才另报。旧复合名可另报 goalCorrections:[{id,previousName,anchorQuote,objective}]，只核对名称。空字段和未观察到的分区省略。';
@@ -143,7 +193,7 @@ function rosterSection(frame, stage, focus, historical) {
     }
     if (stage !== 'scout' && frame.initializePersonality === true && personalityInitIds.length) {
         roster.personalityInitIds = personalityInitIds;
-        roster.personalityInitialization = '本次建档可在获准的 personality.characters[] 内另附 anchors:[{code,level,stability,scope,materialIndex,quote,targetId?,contextId?}]。仅用本角色名册 materials，materialIndex 从 0 起。quote 逐字引用材料，level 为 -5 到 5 的整数，stability 为 core/general/local。一般倾向用 scope=shared，仅限特定情境的倾向用 conditional 并在引句中保留条件。若只对当前玩家有此倾向，附 targetId；场景或事物范围用 contextId，逐字保留完整范围（包括“以外／之外”等限定）。例如“对工作之外的事缺乏耐心”，contextId 为“工作之外的事”。quote 必须同时包含条件和倾向。两者只选一个。可分别提名同维度的通用倾向与条件画像。只报资料有依据的维度。本轮 observations 仍须取自 current。';
+        roster.personalityInitialization = '本次建档可在获准的 personality.characters[] 内另附 anchors:[{code,stability,scope,materialIndex,quote,targetId?,contextId?}]。仅用本角色名册 materials，materialIndex 从 0 起。quote 逐字引用材料，stability 为 core/general/local。一般倾向用 scope=shared，仅限特定情境的倾向用 conditional 并在引句中保留条件。若只对当前玩家有此倾向，附 targetId；场景或事物范围用 contextId，逐字保留完整范围（包括“以外／之外”等限定）。例如“对工作之外的事缺乏耐心”，contextId 为“工作之外的事”。quote 必须同时包含条件和倾向。两者只选一个。可分别提名同维度的通用倾向与条件画像。只报资料有依据的维度。本轮 observations 仍须取自 current。' + personalityAnchorGuide(frame);
     }
     if (roster.personalityInitialization && roster.personalityInitCodes) {
         roster.personalityInitialization += ' 通用倾向只补 personalityInitCodes 列出的维度；同维度有独立原文的特定对象或情境倾向仍可单独建档。明确的角色卡锚优先于剧情锚。';
@@ -164,8 +214,10 @@ function rosterSection(frame, stage, focus, historical) {
             }
         }
         if (materials.length) {
-            roster.storyInitialization = '首次回看建档。仅可在该角色 anchors 内用 source="story",messageIndex,quote,code,level,stability,scope="shared" 引用已列出的旧楼，quote 逐字引用该角色的性格表现。角色卡对同一维的定义优先。历史楼不得作为本轮任何模块的 observations。';
-            roster.storyMaterials = materials.map(({ characterId, messageIndex }) => ({ characterId, messageIndex }));
+            roster.storyInitialization = '首次回看建档。仅可在该角色 anchors 内用 source="story",messageIndex,quote,code,stability,scope="shared" 引用已列出的旧楼，quote 逐字引用该角色的性格表现。角色卡对同一维的定义优先。历史楼不得作为本轮任何模块的 observations。' + personalityAnchorGuide(frame);
+            roster.storyMaterials = materials.map(({ characterId, messageIndex, messageRef, sourceKind }) => ({ characterId, messageIndex,
+                ...(sourceKind === 'animaSlice' && {messageRef, sourceKind}) }));
+            if (materials.some(row => row.sourceKind === 'animaSlice')) roster.storyInitialization += ' 切片内人格建档另附准确的 messageRef，引用能确定该角色为主体的原句。';
             if (frame.personalityStoryInitCodes) roster.personalityStoryInitCodes = Object.fromEntries([...actors].map(id =>
                 [id, frame.personalityStoryInitCodes[id] ?? []]));
             roster.storyInitialization += ' 人物须由引文中的言行主体确认，多人同楼不能仅凭楼层署名归属。判断其跨情境的稳定倾向或叙事明确交代的长期特质。单次临时反应、角色只对玩家的特殊态度和作者写的未来条件都不建通用人格。';
@@ -176,6 +228,10 @@ function rosterSection(frame, stage, focus, historical) {
         .filter(role => role.modules.includes('relationship')).map(role => role.characterId));
     const detailRelationshipRoles = new Set((focus ?? roles)
         .filter(role => relationshipRoles.has(role.characterId) && role.modules.includes('relationship')).map(role => role.characterId));
+    if (detailRelationshipRoles.size && frame.currentUserId) {
+        if (stage === 'scout') roster.task += ' 角色与当前玩家新确立或改变某种身份，即使无态度变化也提名 relationship。';
+        else roster.relationshipIdentityGuide = 'relationship.characters[].identities 可记录角色相对于当前玩家的身份。每项 {identity,label,line,source,quote,messageRef 或 materialIndex 或 originRef,basis:{owner,target,fact,indicator,reason,observed},changeQuote?}。identity 为角色一侧实际成立的身份，label 为原文支持的当前状态；line 表示同一条身份线，同类后续变化沿用。通用线可用 marriage/romance/family/friendship/cooperation/work/hostility/competition/acquaintance/attitude，作者自创的关系线直接用其自然名称。按本轮连续原句核实双方及方向，明确发生转变时在 changeQuote 抄导致身份改变的片段。首次建档可用已列的角色卡、历史或确认背景。人际表只给玩家那一侧称谓时，只在语义能唯一反推角色身份时报告，在 reason 说明方向；未知的自创对称或互称关系不得臆造另一侧。basis.owner、target 为原文中两人姓名或卡中占位符。fact 抄带语境的完整事实分句，indicator 抄支撑身份的行为或称谓，reason 解释其现在是否成立。假扮、传闻、设想、否认、玩笑、转述以及第三人的关系不得确认为现状。若原文明确否定此前看似成立的称谓，observed=false 标在被否定的那一句。本项与作者玩法阶段、六维分数各自独立。';
+    }
     const relationshipInitIds = [...detailRelationshipRoles].filter(id => (!frame.relationshipInitIds || frame.relationshipInitIds.includes(id))
         && (!frame.relationshipStageInitIds || frame.relationshipStageInitIds.includes(id)
             || !frame.relationshipBaselineFields || frame.relationshipBaselineFields[id]?.length));
@@ -199,6 +255,9 @@ function rosterSection(frame, stage, focus, historical) {
         }
     }
     if (roster.relationshipInitIds?.length) {
+        if (stage === 'detail') roster.relationshipInitialization += ' 原文直接陈述目前的相处深度时可给 stageBasis.stated=true，若从交往行为推断深度则省略。';
+        if (stage === 'detail' && frame.relationshipBasisVersion === 1) roster.relationshipBaselines += ' 为每种没有直接点名的长期态度附 fieldEvidence，包括 actorQuote、targetQuote、predicateQuote、reason。predicateQuote 逐字引出该维度的态度或有选择性的投入，reason 说明它如何支持这个方向与程度。仅并列两人的姓名、共同看钟等中性动作没有方向性。';
+        if (stage === 'detail') roster.relationshipInitialization += ' stageBasis:{owner,target,fact,indicator,reason,observed:true}：owner、target 为双方原称谓（卡中可用 {{char}}/{{user}}），fact 是有归属的完整事实分句，indicator 从其中摘取直接说明关系程度的表述或体现相处深度的事实，reason 解释它支持哪个阶段。各阶段均可由一句充分的原文认定。';
         const background = frame.confirmedBackground;
         if (!frame.cardOnlyInitialization && background?.targetId === frame.currentUserId
             && roster.relationshipInitIds.includes(background.characterId) && isText(background.originRef) && isText(background.text)
@@ -213,7 +272,7 @@ function rosterSection(frame, stage, focus, historical) {
             roster.relationshipBaselines += ' 建档按接入时点逐项估计。好感看对相处本身的偏爱或反感，信任看托付或设防，尊重看对意愿与边界的态度，依恋看是否持续寻求依靠，紧张看面对该玩家的戒备或压力，积怨看未释怀且归因于玩家的旧伤。明确的内心可单独立一项；工具性目的与真实兴趣可以同时存在。一组选择相处、有选择性的实际投入及其动机也可共同支持已有态度。单次善意、动作署名、玩家的态度不能推出角色的多维高分。较早的喜欢、旧怨、阶段可能已结束，结合随后原文判断到接入点仍成立的部分。并列作者刻度不参与赋分。复杂材料尽量引用包含角色、玩家及态度或动机的连续片段，附 fieldEvidence 区分说话者、实际行动者及对象，不要裁掉否定、条件或反转。';
         }
         if (historical.length) {
-            roster.bootstrapCitation = 'bootstrapHistory 为本次建档许可的历史正文。关系起点及逐项 baselines 可写 source="history" 并引用其中的 messageRef 和原句。按前后顺序查找是否已结束、被否定、属于第三人或源自同一事件。历史引文只能建档，不是当轮 effects 或其他模块的本轮观察。';
+            roster.bootstrapCitation = 'bootstrapHistory 为本次建档许可的历史正文。其中 sourceKind=animaSlice 是本聊天切片，可直接作为接入时的历史依据。关系起点及逐项 baselines 可写 source="history" 并引用其中的 messageRef 和原句。按前后顺序查找是否已结束、被否定、属于第三人或源自同一事件。历史引文只能建档，不是当轮 effects 或其他模块的本轮观察。';
             roster.bootstrapCitation += ' 标有 relationshipEligible=false 的旧玩家记录不能提供当前人物对的关系证据。一个字段综合多份独立材料时，可在主引文之外附 supportingEvidence:[{source,messageRef 或 materialIndex,quote,fieldEvidence?}]，各引文必须指向同一人物对和同一态度。数字仅存于主项。';
         }
     }
@@ -264,6 +323,19 @@ function rosterSection(frame, stage, focus, historical) {
             .filter(entry => roleIds.has(entry?.characterId) && isText(entry?.key) && entry.enabled !== false)
             .map(({ characterId, key }) => ({ characterId, key }));
         if (entries.length) roster.authorLedger = { entries, output: LEDGER_OUTPUT };
+        const related = new Set((focus ?? roles).filter(role => role.modules.includes('relationship')).map(role => role.characterId));
+        const materials = rows(frame.authorReviewRequests).filter(source => related.has(source.characterId));
+        if (materials.length) {
+            roster.authorMaterials = materials.map(source => {
+                if (!source.materials) return source;
+                const actor = roles.find(role => role.characterId === source.characterId);
+                return { ...source, materials:source.materials.map(item => {
+                    const index = actor?.materials?.indexOf(item.text) ?? -1;
+                    return index < 0 ? item : { i:item.i, title:item.title, roleMaterialIndex:index };
+                }) };
+            });
+            roster.authorReviewGuide = authorInterpretationGuide;
+        }
     }
     return roster;
 }
@@ -280,6 +352,8 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
     };
     const availableHistory = bootstrapMessages(frame);
     const roster = rosterSection(frame, stage, focus, availableHistory);
+    const animaRecall = !frame.cardOnlyInitialization && frame.animaRecall;
+    if (animaRecall) roster.animaRecallGuide = 'animaRecall 两段均为历史前情，仅用于辨明本楼人物指代、目标、既有约定、知情范围以及这次行为的含义。核对已发生的事实与本楼新增的后果。旧事被提及或重述不再次计算。只有本楼 current 中能核对的新反应、行动、答复或剧情时间才可以进入本轮变化；每项引用本楼原句。角色不能因模型见到前情而知道他人的秘密。';
     const history = (roster.bootstrapCitation || roster.storyInitialization || roster.openingGuide) ? availableHistory : [];
     const citedFloors = new Set(history.map(row => row.messageIndex));
     const context = rows(frame.context).filter(row => !citedFloors.has(row.messageIndex)).map(({ messageIndex, seq, name, speaker, text, isUser }, index) => ({
@@ -288,7 +362,8 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
         ...(isUser === true && { isUser: true }),
         text,
     }));
-    const current = rows(frame.current).map(({ messageRef, speaker, speakerId, text, isUser, privateSpans }) => ({
+    if (frame.sliceOnlyInitialization) roster.task += ' 本轮只建立接入时已成立的状态，依据本次提供的切片和角色资料。';
+    const current = (frame.sliceOnlyInitialization ? [] : rows(frame.current)).map(({ messageRef, speaker, speakerId, text, isUser, privateSpans }) => ({
         messageRef, speaker, ...(isText(speakerId) && { speakerId }), isUser: isUser === true, text,
         ...(privateSpans?.length && { privateSpans }),
     }));
@@ -297,9 +372,9 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
         ...extra,
         ...SYSTEM_PREFIX,
         userMessage(roster),
-        userMessage({ contextOnly: true, context, ...(history.length && { bootstrapHistory: history.map(
-            ({ messageRef, messageIndex, speaker, speakerId, isUser, text, relationshipEligible }) =>
-                ({ messageRef, messageIndex, speaker, speakerId, isUser, text,
+        userMessage({ contextOnly: true, context, ...(animaRecall && {animaRecall}), ...(history.length && { bootstrapHistory: history.map(
+            ({ messageRef, messageIndex, speaker, speakerId, isUser, text, relationshipEligible, sourceKind, sliceId }) =>
+                ({ messageRef, messageIndex, speaker, speakerId, isUser, text, ...(sourceKind && {sourceKind,sliceId}),
                     ...(relationshipEligible === false && { relationshipEligible: false }) })) }) }),
         userMessage({ current }),
     ]);

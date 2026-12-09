@@ -1,7 +1,7 @@
 import { sha256 } from '../history/digest.js';
 import { p } from '../params/index.js';
 import { atStrict } from '../primitives/index.js';
-import { DESIRE_ROOT_CATEGORIES, effectiveLink } from './emotion-links.js';
+import { DESIRE_ROOT_CATEGORIES, desireFamilyFor, effectiveLink } from './emotion-links.js';
 import { urgencyFloor } from './values.js';
 
 const roots = new Set(DESIRE_ROOT_CATEGORIES);
@@ -30,13 +30,14 @@ export function desireId(characterId, { rootCategory, polarity, target = '', goa
 }
 
 /** Create a record from accepted narrative evidence and any proven inference roots. */
-export function createDesire(characterId, observation, { inferredFrom = [], activation = 0 } = {}) {
+export function createDesire(characterId, observation, { inferredFrom = [], activation = 0, verifiedRoot } = {}) {
     if (!observation || !hasText(observation.quote)) return null;
     const id = desireId(characterId, observation);
     if (!id) return null;
     const { rootCategory, polarity, target = '', rootId, quote } = observation;
     const inferred = rootId !== undefined || inferredFrom.length > 0;
-    const support = [...new Set(inferredFrom)].filter(root => effectiveLink(root, rootCategory) === 1);
+    if (inferred && desireFamilyFor(rootCategory) === 'dark') return null;
+    const support = [...new Set(inferredFrom)].filter(root => effectiveLink(root, rootCategory) === 1 || root === verifiedRoot);
     if (inferred && (!hasText(target) || !support.length || (rootId !== undefined && !support.includes(rootId))
         || !Number.isFinite(activation) || activation < p('P-DES-02') || activation > 1)) return null;
 

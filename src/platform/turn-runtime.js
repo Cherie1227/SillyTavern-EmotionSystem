@@ -1,19 +1,24 @@
+import { replyRecall } from './anima-recall.js';
 import { callDirect } from '../api.js';
 import { buildTurnInjection } from '../domain/injection/index.js';
 import { prepareTurnFrame, timingVersionFor } from '../domain/turn.js';
 import { relationshipNeedsInitialization } from '../domain/relationship/index.js';
 import { readHostVariableMacro } from '../input/host-macros.js';
 import { runJudgement } from '../judge/run.js';
+import { exactEvidence, indexCurrentMessages } from '../judge/response-evidence.js';
+import { createPrivateEvidenceCheck } from '../domain/private-evidence.js';
 import { retainPersonalityAnchors } from '../judge/personality.js';
 import { authorEntriesForTurn, checkApiConfig, turnSettingsSnapshot } from '../settings.js';
 import { buildJudgeTurn, isJudgeTurnCurrent } from './judge-turn.js';
 import { projectTurnCalculation } from '../domain/judgement-preview.js';
 import { createVitalProjection } from './turn-vitals.js';
 import { restoreRelationshipFacts } from './relationship-rejudgement.js';
+import { readRelationshipStatus } from '../judge/relationship-status.js';
 import { missingPersonalityAnchorCodes } from '../domain/personality/index.js';
 import { readBootstrapHistory, isBootstrapHistoryCurrent, matchesAnimaBackground } from './bootstrap-history.js';
 import { reviewHistory } from './history-review.js';
 import { mergeOpening } from '../domain/bootstrap-conditions.js';
+import { attachWorldbookMaterials, currentPersonaMaterial } from './role-import.js';
 
 const union = (first = [], next = [], key) => [...new Map([...first, ...next].map(row => [row[key], row])).values()];
 
@@ -56,7 +61,10 @@ function rebuildOriginInput(prior, updated) {
     }));
     return { ...updated, sections, evaluatedRoles, timing: prior.timing, injectionRoles: prior.injectionRoles,
         frame: { ...updated.frame, roles, current: prior.frame.current, forcedDesires: prior.frame.forcedDesires,
+            emotionTimingVersion: prior.frame.emotionTimingVersion ?? 0, emotionTimingOverrides: prior.frame.emotionTimingOverrides ?? {},
             desireTimingVersion: prior.frame.desireTimingVersion ?? 0, desireTimingOverrides: prior.frame.desireTimingOverrides ?? {},
+            desireCausalTimingVersion: prior.frame.desireCausalTimingVersion ?? 0, desireCausalTimingOverrides: prior.frame.desireCausalTimingOverrides ?? {},
+            personalityTimingVersion: prior.frame.personalityTimingVersion ?? 0, personalityTimingOverrides: prior.frame.personalityTimingOverrides ?? {},
             relationshipTimingVersion: prior.frame.relationshipTimingVersion ?? 0, relationshipTimingOverrides: prior.frame.relationshipTimingOverrides ?? {} } };
 }
 
@@ -71,17 +79,61 @@ function readingSummary(state, roles) {
                 .map(([code, facet]) => [code, facet.current])) })) };
 }
 
+// A rejected axis may share a row with a valid correction. Keep its original
+// observation only while the same passage is still available to this actor.
+function retainRejectedStateReadings(prior, frame, rows, rejected) {
+    if (!rejected?.length) return rows;
+    const earlier = indexCurrentMessages(prior.frame.current ?? []);
+    const current = indexCurrentMessages(frame.current ?? []);
+    const canUsePrivateEvidence = createPrivateEvidenceCheck(frame);
+    const observed = row => row.pad || row.motion != null || row.stressDelta || row.fatigueDelta || row.recovery;
+    return rows.map(row => {
+        const { characterId } = row;
+        const fields = rejected.filter(item => item.characterId === characterId);
+        if (!fields.length || !observed(row)) return row;
+        const previous = (prior.sections.state?.characters ?? []).filter(item => item.characterId === characterId && observed(item));
+        if (previous.length !== 1) return row;
+        const [old] = previous;
+        const updated = { ...row };
+        for (const { field } of fields) {
+            const axis = ['p', 'a', 'd'].includes(field);
+            if (!axis && !['motion', 'stressDelta', 'fatigueDelta', 'recovery'].includes(field)) continue;
+            if ((axis ? row.pad?.[field] : row[field]) !== undefined) continue;
+            const value = axis ? old.pad?.[field] : old[field];
+            if (value === undefined) continue;
+            const source = axis ? old.pad.evidenceByAxis?.[field] ?? old.pad
+                : field === 'motion' ? old.motionEvidence : value;
+            const before = earlier.get(source?.messageRef);
+            const now = current.get(source?.messageRef);
+            if (!before || !now || before.text !== now.text || before.isUser !== now.isUser
+                || before.speakerId !== now.speakerId || before.speaker !== now.speaker) continue;
+            const basis = exactEvidence(source, { characterId, current, canUsePrivateEvidence, report: () => null });
+            if (!basis || (source.evidenceId && source.evidenceId !== basis.evidenceId)) continue;
+            if (axis) {
+                updated.pad = { ...updated.pad, [field]: value,
+                    evidenceByAxis: { ...updated.pad?.evidenceByAxis, [field]: basis } };
+            } else if (field === 'motion') {
+                updated.motion = value;
+                updated.motionEvidence = basis;
+            } else {
+                updated[field] = { ...value, ...basis };
+            }
+        }
+        return updated;
+    });
+}
+
 // Keep the floor's frozen default for unselected and absent actors. Only a successful
 // rejudgement of this module may upgrade the corresponding actor's calculations.
-function mergedTimingRules(module, prior, fresh, selected) {
-    const versionKey = module + 'TimingVersion';
-    const overridesKey = module + 'TimingOverrides';
+function mergedTimingRules(module, prior, fresh, selected, key = module) {
+    const versionKey = key + 'TimingVersion';
+    const overridesKey = key + 'TimingOverrides';
     const defaultVersion = prior.frame[versionKey] ?? 0;
     const overrides = new Map(Object.entries(prior.frame[overridesKey] ?? {}));
     if (fresh.sections[module] && !fresh.failedSections?.includes(module)) {
         for (const [characterId, modules] of selected) {
             if (!modules.includes(module)) continue;
-            const version = timingVersionFor(fresh.frame, module, characterId);
+            const version = timingVersionFor(fresh.frame, key, characterId);
             if (version === defaultVersion) overrides.delete(characterId);
             else overrides.set(characterId, version);
         }
@@ -90,7 +142,7 @@ function mergedTimingRules(module, prior, fresh, selected) {
 }
 
 /** A selective rejudgement replaces only successfully decoded actor/module pairs. */
-export function mergeJudgedTurn(prior, fresh) {
+export function mergeJudgedTurn(prior, fresh, rejectedStateFields) {
     if (!prior) return fresh;
     const selected = new Map(fresh.evaluatedRoles.map(role => [role.characterId, role.modules]));
     const sections = { ...prior.sections };
@@ -100,9 +152,12 @@ export function mergeJudgedTurn(prior, fresh) {
         const kept = (sections[module]?.[field] ?? []).filter(row => module === 'external'
             ? !fresh.frame.ledgerEntries?.some(e => e.characterId === row.characterId && e.key === row.key)
             : !selected.get(row.characterId)?.includes(module));
-        const replacements = module === 'personality'
-            ? retainPersonalityAnchors(prior.sections.personality?.characters ?? [], value.characters, prior.frame, fresh.frame, selected)
-            : value[field];
+        let replacements = value[field];
+        if (module === 'personality') {
+            replacements = retainPersonalityAnchors(prior.sections.personality?.characters ?? [], replacements, prior.frame, fresh.frame, selected);
+        } else if (module === 'state') {
+            replacements = retainRejectedStateReadings(prior, fresh.frame, replacements, rejectedStateFields);
+        }
         sections[module] = { [field]: [...kept, ...replacements] };
     }
     restoreRelationshipFacts(prior, fresh, sections, selected);
@@ -115,6 +170,9 @@ export function mergeJudgedTurn(prior, fresh) {
         ...(fresh.frame.ledgerEntries ?? [])];
     const frame = { ...fresh.frame, roles, ledgerEntries,
         ...mergedTimingRules('desire', prior, fresh, selected), ...mergedTimingRules('relationship', prior, fresh, selected),
+        ...mergedTimingRules('desire', prior, fresh, selected, 'desireCausal'),
+        ...mergedTimingRules('personality', prior, fresh, selected),
+        ...mergedTimingRules('emotion', prior, fresh, selected),
         personalityCandidates: union(prior.frame.personalityCandidates, fresh.frame.personalityCandidates, 'candidateId'),
         relationshipCandidates: union(prior.frame.relationshipCandidates, fresh.frame.relationshipCandidates, 'candidateId') };
     const evaluatedRoles = roles.flatMap(({ characterId }) => {
@@ -129,7 +187,8 @@ export function mergeJudgedTurn(prior, fresh) {
 }
 
 export function createTurnRuntime({ archive, getContext, getConfig, getRoles, getCurrentUserId, getGuard,
-    authorStatuses = async () => [], call = callDirect, publish, onView = () => {}, onResult = () => {},
+    authorStatuses = async () => [], getWorldbookSources, getPlayerProfile = currentPersonaMaterial,
+    call = callDirect, publish, onView = () => {}, onResult = () => {},
     onBootstrapProgress, readHistory = readBootstrapHistory }) {
     let active = null;
     let refreshGeneration = 0;
@@ -208,7 +267,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const view = await archive.open({ currentUserId });
         if (!guard.isValid() || signal?.aborted || !currentUserId) return [];
         const turn = buildJudgeTurn({ chat: context.chat, currentUserId, currentUserName: context.name1,
-            roles: getRoles(), selectedIds: new Set([characterId]), contextWindow: cfg.contextWindow,
+            roles: getRoles(), selectedIds: new Set([characterId]), contextWindow: cfg.contextWindow, sliceOrigin:true,
             preprocessRules: cfg.preprocessRules, excludeVariableUpdates: cfg.excludeVariableUpdates,
             resolveMessageId: view.resolveMessageId, allowCardOnly: true });
         if (!turn.ok) return [];
@@ -252,7 +311,11 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             return { ...role, modules, ...(confirmed && !confirmed.has(role.characterId) && { trackingEnabled: false }) };
         });
         const previousActors = view.beforeState?.characters ?? {};
-        const turn = buildJudgeTurn({ chat: context.chat, currentUserId, currentUserName: context.name1,
+        const choice = (trigger === 'manual' && bootstrapOverride) || view.init || {};
+        const sliceOrigin = choice.useAnima === true && (choice.mode ?? 'quick') === 'quick' && (!view.beforeState?.turnId || rebuilding);
+        const turn = buildJudgeTurn({ chat: context.chat, currentUserId, currentUserName: context.name1, sliceOrigin,
+            previousClockEnd: rebuilding ? undefined : view.beforeState?.clock?.end,
+            deferCardMaterials: Boolean(getWorldbookSources),
             allowCardOnly: !view.beforeState?.turnId || roles.some(role => !previousActors[role.characterId] && (!selectedIds || selectedIds.has(role.characterId))),
             roles, selectedIds, includeAuthorMarkup, allowEmptyRoster: trigger === 'automatic',
             limit: cfg.maxCharactersPerCall, contextWindow: cfg.contextWindow,
@@ -270,7 +333,17 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         }))) return { status: 'skipped', reason: 'originSourceChanged' };
         const isCurrent = () => fresh() && isJudgeTurnCurrent(turn.guard, {
             chat: activeChat(), currentUserId, resolveMessageId: view.resolveMessageId });
-        const choice = (trigger === 'manual' && bootstrapOverride) || view.init || {};
+        const [worldbookSources, player] = turn.frame.clockOnly || !turn.frame.roles.length ? [[], null] : await Promise.all([
+            getWorldbookSources?.(context, turn.frame.roles, controller.signal, isCurrent),
+            getPlayerProfile(context, currentUserId),
+        ]);
+        if (!isCurrent() || await getCurrentUserId() !== currentUserId) return { status: 'stale' };
+        const enriched = attachWorldbookMaterials(turn.frame.roles, worldbookSources);
+        const cardOnly = turn.frame.cardOnlyInitialization;
+        const materialRoles = cardOnly ? enriched.map(role => ({ ...role, modules: role.modules.filter(key =>
+            role.materials?.length || (key === 'relationship' && role.relationshipMaterials?.length)) })).filter(role => role.modules.length) : enriched;
+        if (cardOnly && !materialRoles.length) return { status: 'skipped', reason: 'shortBody' };
+        turn.frame = { ...turn.frame, roles: materialRoles, ...(player && { playerProfile: player }) };
         const mode = choice.mode === 'fromNow' || choice.mode === 'current' ? 'current' : choice.mode === 'full' ? 'full' : 'quick';
         const stateKey = { emotion: 'emotion', state: 'realtime', desire: 'desire', relationship: 'relationshipState', personality: 'personality' };
         const actorNeeds = Object.fromEntries(turn.frame.roles.map(({ characterId, modules }) => [characterId,
@@ -278,14 +351,19 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 || (previousActors[characterId]?.openedModules && !previousActors[characterId].openedModules.includes(key))
                 || (key === 'relationship' && previousActors[characterId].relationshipState.targetId !== currentUserId))]));
         const firstRead = Object.values(actorNeeds).some(keys => keys.length > 0);
-        const readEarlier = mode !== 'current' && !turn.frame.cardOnlyInitialization && (firstRead || Boolean(bootstrapOverride));
+        const readEarlier = !turn.frame.clockOnly && !(mode === 'quick' && choice.useAnima && !sliceOrigin) && mode !== 'current' && !turn.frame.cardOnlyInitialization && (firstRead || Boolean(bootstrapOverride));
         const sourceOptions = { context, turn, mode, useAnima: choice.useAnima === true,
             contextWindow: cfg.contextWindow, preprocessRules: cfg.preprocessRules, excludeVariableUpdates: cfg.excludeVariableUpdates,
             resolveMessageId: view.resolveMessageId, signal: controller.signal };
-        const sources = readEarlier ? await readHistory(sourceOptions) : null;
+        const savedSliceFrame = sliceOrigin && !bootstrapOverride && view.storedInput?.frame.bootstrapCoverage?.mode === 'anima'
+            ? view.storedInput.frame : null;
+        const sources = savedSliceFrame ? {history:savedSliceFrame.bootstrapHistory ?? [], coverage:savedSliceFrame.bootstrapCoverage,
+            animaFacts:savedSliceFrame.confirmedBackground?.animaFact ? [savedSliceFrame.confirmedBackground.animaFact] : []}
+            : readEarlier ? await readHistory(sourceOptions) : null;
         if (!isCurrent()) return { status: 'stale' };
         let history = sources?.history ?? [];
-        if (mode === 'full' && history.length) {
+        if (sliceOrigin && sources?.coverage.cutoff > 0 && !history.length) return {status:'skipped', reason:'missingAnimaSlices'};
+        if ((mode === 'full' || sliceOrigin) && history.length && !savedSliceFrame) {
             if (cfg.apiMode !== 'direct' || !checkApiConfig(cfg).ok) return { status: 'failed', reason: 'config' };
             let storage;
             try { storage = globalThis.sessionStorage; } catch { /* storage can be disabled */ }
@@ -295,7 +373,10 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 scope: [context.chatId, context.groupId, context.characterId, currentUserId], signal: controller.signal,
                 isCurrent, progress: onBootstrapProgress, storage });
         }
-        const storyMaterials = history.filter(row => !row.isUser && row.speakerId).map(row => ({ ...row, characterId: row.speakerId }));
+        const storyMaterials = history.flatMap(row => row.isUser ? [] : row.sourceKind === 'animaSlice'
+            ? turn.frame.roles.filter(role => [role.name,...(role.aliases ?? [])].some(name => name && row.text.includes(name)))
+                .map(role => ({...row,characterId:role.characterId}))
+            : row.speakerId ? [{...row,characterId:row.speakerId}] : []);
         const personalityRoles = turn.frame.roles.filter(role => role.modules.includes('personality'));
         const codes = source => Object.fromEntries(personalityRoles.map(({ characterId }) =>
             [characterId, missingPersonalityAnchorCodes(previousActors[characterId]?.personality, source)]));
@@ -319,8 +400,10 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             && (!offered.animaFact || (matchesAnimaBackground(offered.animaFact, sources)
                 && offered.animaFact.characterId === offered.characterId && offered.animaFact.text === offered.text))
             && turn.frame.roles.some(r => r.characterId === offered.characterId && r.modules.includes('relationship')) ? offered : null;
-        const frame = prepareTurnFrame(view.beforeState, { ...turn.frame, bootstrapVersion: 1,
-            allowRelationshipBaselineRepair: firstRead || Boolean(bootstrapOverride),
+        const animaRecall = view.storedInput?.frame.currentUserId === currentUserId && view.storedInput.frame.animaRecall
+            || replyRecall(context,turn.targetMessageIndex,currentUserId);
+        const frame = prepareTurnFrame(view.beforeState, { ...turn.frame, ...(animaRecall && {animaRecall}), bootstrapVersion: 1,
+            loadEnabled: cfg.loadEnabled !== false, allowRelationshipBaselineRepair: firstRead || Boolean(bootstrapOverride),
             initializePersonality: personalityInitIds.length > 0,
             personalityInitIds, personalityInitCodes, personalityStoryInitCodes, relationshipInitIds,
             allowRelationshipInitialization: relationshipInitIds.length > 0, openingActors,
@@ -336,22 +419,32 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         turn.frame = frame;
         const previousStatuses = Object.values(previousActors).map(actor => actor.relationshipPresentation)
             .filter(row => row && row.targetId === currentUserId);
-        const relationshipStatuses = await authorStatuses(context, turn, controller.signal, isCurrent, includeAuthorMarkup,
-            { history: sources?.history ?? [], resolveMessageId: view.resolveMessageId, previousStatuses });
+        const sameFloorReviews = view.storedInput?.frame?.currentUserId === currentUserId
+            ? (view.storedInput.relationshipStatuses ?? []).filter(row => row.authorReview)
+                .map(({ characterId, authorReview }) => ({ characterId, targetId:currentUserId, authorReview })) : [];
+        const authorReview = frame.clockOnly ? [] : await authorStatuses(context, turn, controller.signal, isCurrent, includeAuthorMarkup,
+            { history: sources?.history ?? [], resolveMessageId: view.resolveMessageId, previousStatuses, worldbookSources,
+                reviewCaches:[...sameFloorReviews, ...previousStatuses], collectReview:true });
+        let relationshipStatuses = Array.isArray(authorReview) ? authorReview : null;
         if (!isCurrent() || await getCurrentUserId() !== currentUserId) return { status: 'stale' };
         const apiProblem = cfg.apiMode !== 'direct' || !checkApiConfig(cfg).ok;
-        if (apiProblem && trigger === 'manual') {
+        if (apiProblem && trigger === 'manual' && !frame.clockOnly) {
+            relationshipStatuses ??= authorReview.finish();
             const result = { status: relationshipStatuses.some(row => row.author) ? 'local-preview' : 'failed', reason: 'config', diagnostics: [] };
             onResult(result, turn, { relationshipStatuses }, trigger);
             return result;
         }
         if (sources) onBootstrapProgress?.({ phase: 'judge', done: 1, total: 1, floors: sources.coverage.floors.length });
-        const result = !frame.roles.length ? { status: 'no-change', calls: 0, diagnostics: [] }
+        const result = frame.clockOnly || !frame.roles.length ? { status: 'no-change', calls: 0, diagnostics: [] }
             : apiProblem ? { status: 'failed', reason: 'config', calls: 0, diagnostics: [] }
-            : await runJudgement(frame, { trigger, replacing: view.known, mode: cfg.judgeMode, maxTokens: cfg.maxTokens, promptPrefix: cfg.judgePromptPrefix,
+            : await runJudgement(authorReview.requests?.length ? { ...frame, authorReviewRequests:authorReview.requests } : frame,
+                { trigger, replacing: view.known, mode: cfg.judgeMode, maxTokens: cfg.maxTokens, promptPrefix: cfg.judgePromptPrefix,
                 call: (messages, opts) => call(cfg, messages, opts), signal: controller.signal, isCurrent });
-        if (!isCurrent() || await getCurrentUserId() !== currentUserId || (sources && !isBootstrapHistoryCurrent(sources, sourceOptions))) return { status: 'stale' };
+        if (!isCurrent() || await getCurrentUserId() !== currentUserId || (sources && !savedSliceFrame && !isBootstrapHistoryCurrent(sources, sourceOptions))) return { status: 'stale' };
         const degraded = result.status === 'failed' && trigger === 'automatic';
+        const reviewedRoles = result.status === 'accepted' && !result.parsed?.truncated && !result.parsed?.failedSections?.includes('relationship')
+            ? (result.evaluatedRoles ?? frame.roles).filter(role => role.modules.includes('relationship')).map(role => role.characterId) : [];
+        relationshipStatuses ??= authorReview.finish(result.parsed?.authorReview, reviewedRoles);
         if (result.status !== 'accepted' && result.status !== 'no-change' && !degraded) {
             onResult(result, turn, { relationshipStatuses }, trigger);
             return result;
@@ -359,13 +452,26 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const failedSections = degraded ? [...new Set(frame.roles.flatMap(role => role.modules))] : result.parsed?.failedSections ?? [];
         const evaluatedRoles = (result.status === 'accepted' ? result.evaluatedRoles ?? frame.roles : [])
             .map(({ characterId, modules }) => ({ characterId, modules: modules.filter(key => !failedSections.includes(key)) }));
-        const input = mergeJudgedTurn(view.known ? view.storedInput : null, { frame, timing: turn.timing, evaluatedRoles,
+        const timing = result.elapsedEvidence ? { ...turn.timing, elapsedEvidence: result.elapsedEvidence } : turn.timing;
+        const input = mergeJudgedTurn(view.known ? view.storedInput : null, { frame, timing, evaluatedRoles,
             sections: degraded ? {} : result.parsed?.sections ?? {}, failedSections,
             ...(result.parsed?.opening && { opening: result.parsed.opening }),
             ...(degraded && { judgementFailure: result.reason }),
             relationshipStatuses, injectionRoles: roles.map(({ characterId, characterName, aliases, role, modules, paused, trackingEnabled }) =>
                 ({ characterId, characterName, role, modules, ...(aliases?.length && {aliases:[...aliases]}),
-                    ...(paused && {paused:true}), ...(trackingEnabled === false && {trackingEnabled:false}) })) });
+                    ...(paused && {paused:true}), ...(trackingEnabled === false && {trackingEnabled:false}) })) }, result.parsed?.rejectedStateFields);
+        for (const role of input.frame.roles) {
+            if (!role.modules.includes('relationship')) continue;
+            const identities = (input.sections.relationship?.characters ?? [])
+                .filter(row => row.characterId === role.characterId && row.targetId === currentUserId)
+                .flatMap(row => row.identities ?? []);
+            if (!identities.length) continue;
+            const saved = input.relationshipStatuses.find(row => row.characterId === role.characterId);
+            const previous = previousStatuses.find(row => row.characterId === role.characterId && row.filterBasis === saved?.filterBasis);
+            const assessment = readRelationshipStatus(input.frame, role.characterId, previous?.assessment, identities);
+            if (saved) input.relationshipStatuses = input.relationshipStatuses.map(row => row === saved ? { ...row, assessment } : row);
+            else input.relationshipStatuses = [...input.relationshipStatuses, { characterId: role.characterId, assessment }];
+        }
         if (origin) {
             if (!evaluatedRoles.length || failedSections.length) return { status: 'failed', reason: 'incomplete-rebuild' };
             const rebuilt = await archive.rebuildFromOrigin(headView, { recordId: origin.recordId,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readRelationshipStatus } from '../src/judge/relationship-status.js';
+import { parseJudgeResponse } from '../src/judge/response.js';
 
 const actor = 'xu.png';
 const target = 'persona:lin.png';
@@ -12,6 +13,22 @@ const frame = (text, materials = []) => ({
     current: [{ messageRef: 'current', speakerId: actor, speaker: '许秋', text }],
 });
 const valueOf = result => result?.states.map(({ identity, label }) => [identity, label]);
+
+test('逐字核对开放称谓及对应身份的方向，并隔离另一位角色', () => {
+    const text='许秋持有林澄唯一的归港印，林澄是由许秋领航的夜行者。';
+    const f=frame(text);
+    const answer={ source:'current', messageRef:'current', quote:text, identity:'领航人',line:'归港契约',label:'领航人',
+        basis:{owner:'许秋',target:'林澄',fact:'林澄是由许秋领航的夜行者',indicator:'由许秋领航',observed:true,
+            reason:'原文明确指出为玩家领航的正是角色。'} };
+    const run=(spec, options=f)=>{
+        const parsed=parseJudgeResponse(JSON.stringify({relationship:{characters:[{characterId:actor,targetId:target,identities:[spec]}]}}),options);
+        const identities=parsed.sections.relationship.characters.flatMap(r=>r.identities??[]);
+        return readRelationshipStatus(options,actor,null,identities);
+    };
+    assert.deepEqual(valueOf(run(answer)),[['领航人','领航人']]);
+    assert.equal(run({...answer,basis:{...answer.basis,target:'罗宁'}}),null);
+    assert.equal(run({...answer,basis:{...answer.basis,observed:false}}),null);
+});
 
 test('两人关系小节只读取角色自己的视角；引文保留标题和对象，玩家的看法不能反向采纳', () => {
     const head = '人物关系：许秋与林澄的关系。\n';

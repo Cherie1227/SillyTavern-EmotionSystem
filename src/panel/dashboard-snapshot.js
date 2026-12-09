@@ -1,4 +1,5 @@
-import { currentPlayerRelationships } from '../domain/relationship/index.js';
+import { currentPlayerRelationships, nativeRelationshipSource, readNativeRelationshipFields, withMappedRelationshipFields } from '../domain/relationship/index.js';
+import { projectEmotionReadings } from '../domain/emotion/index.js';
 import { projectTurnCalculation } from '../domain/judgement-preview.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
 
@@ -20,12 +21,20 @@ function relationshipSection(input, characters, currentUserId) {
     return original || rows.length ? { relationship: { ...original, characters: rows } } : undefined;
 }
 
+function samePresentationPair(status, characterId, currentUserId) {
+    if (!currentUserId || !characterId || status?.characterId !== characterId) return false;
+    return [status, status.author, status.assessment].every(row => (!row?.targetId || row.targetId === currentUserId)
+        && (!row?.characterId || row.characterId === characterId));
+}
+
 function relationshipStatuses(input, characters, currentUserId) {
-    const rows = [...(input?.relationshipStatuses ?? [])];
+    const rows = (input?.relationshipStatuses ?? []).filter(status => samePresentationPair(status, status?.characterId, currentUserId));
     for (const [characterId, character] of Object.entries(characters)) {
+        let index = rows.findIndex(row => row.characterId === characterId);
+        const presentation = character.relationshipPresentation;
+        if (index < 0 && samePresentationPair(presentation, characterId, currentUserId)) index = rows.push(presentation) - 1;
         const ledger = character.authorRelationship?.state;
         if (!currentUserId || ledger?.characterId !== characterId || ledger.targetId !== currentUserId) continue;
-        const index = rows.findIndex(row => row.characterId === characterId);
         const status = rows[index] ?? { characterId };
         const current = status.author?.readings ?? [];
         const saved = (ledger.entries ?? []).filter(row => (row.rawText || row.rawStageName) && row.lastEvidenceId && row.lastQuote
@@ -39,7 +48,7 @@ function relationshipStatuses(input, characters, currentUserId) {
         if (index < 0) rows.push(combined);
         else rows[index] = combined;
     }
-    return rows.length ? rows : input?.relationshipStatuses;
+    return rows.length || input?.relationshipStatuses ? rows : undefined;
 }
 
 export function buildDashboardRoleStore({ view, people, config, currentUserId, currentUserName, importedRoles = [] }) {
@@ -129,7 +138,39 @@ export async function readDashboardTimeline(view, people) {
     return { records, emotionHistory, latest };
 }
 
-/** Build a read-only view for the current chat. Opening a panel never creates a turn. */
+function readingChanges(current, previous, valueOf = value => value) {
+    const changes = {};
+    for (const [key, item] of Object.entries(current ?? {})) {
+        const value = valueOf(item);
+        const prior = valueOf(previous?.[key]);
+        if (Number.isFinite(value) && Number.isFinite(prior)) changes[key] = Math.round((value - prior) * 100) / 100;
+    }
+    return changes;
+}
+
+function savedRelationshipReadings(character, characterId, targetId, effectiveFields) {
+    const native = nativeRelationshipSource(character, characterId, targetId);
+    const author = character?.authorRelationship;
+    if (!native && !author?.state) return undefined;
+    const fields = effectiveFields ?? withMappedRelationshipFields(readNativeRelationshipFields(character, characterId, targetId), author);
+    // Complete native ledgers define neutral scores as well. A legacy partial view
+    // establishes only the fields it actually saved; projection would fill the rest.
+    const complete = Array.isArray(native?.entries) || (Number.isFinite(native?.stage) && Number.isFinite(native?.position));
+    return Object.fromEntries(Object.entries(fields).filter(([field]) => author?.mappedFields?.includes(field)
+        ? Number.isFinite(author.fields?.[field])
+        : complete || Number.isFinite((native?.fields ?? native?.values)?.[field]) || Number.isFinite(character?.relationship?.fields?.[field])));
+}
+
+function savedEmotionReadings(actor, projected) {
+    const saved = actor?.emotion?.roots;
+    if (!saved) return undefined;
+    const roots = projected?.roots ?? projectEmotionReadings(actor.emotion).roots;
+    return Object.fromEntries(Object.keys(saved)
+        .filter(key => Number.isFinite(saved[key]?.value) || Array.isArray(saved[key]?.sources))
+        .map(key => [key, roots[key]]));
+}
+
+/** Opening the panel compares the two accepted snapshots and never creates a turn. */
 export function buildDashboardSnapshot({ view, people, currentUserId, currentUserName, busy, version,
     config, importedRoles = [], timeline = {}, vitals = {} }) {
     const state = currentPlayerRelationships(view?.state, currentUserId) ?? { characters: {} };
@@ -149,16 +190,29 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
     }));
     const calculation = projectTurnCalculation({ ...state, currentUserId }, 'committed', projectionRoles) ?? { characters: [] };
     const projectedById = new Map(calculation.characters.map(character => [character.characterId, character]));
+    const before = view?.activeHeadBeforeState;
+    const previousActors = before && (!before.currentUserId || before.currentUserId === currentUserId)
+        ? currentPlayerRelationships(before, currentUserId)?.characters : undefined;
     const characters = Object.create(null);
     for (const { key: id, name, paused } of roles) {
         const saved = state.characters?.[id];
         const projected = projectedById.get(id);
+        const previous = previousActors?.[id];
+        const presentation = saved?.relationshipPresentation;
+        const samePair = presentation?.targetId === currentUserId && samePresentationPair(presentation, id, currentUserId);
         characters[id] = {
             ...saved, name, initialized: Boolean(saved && !paused),
+            turnChanges: {
+                emotion: readingChanges(savedEmotionReadings(saved, projected?.emotion), savedEmotionReadings(previous), root => root?.value),
+                load: readingChanges(saved?.realtime?.load, previous?.realtime?.load),
+                relationship: readingChanges(savedRelationshipReadings(saved, id, currentUserId, projected?.relationship?.fields),
+                    savedRelationshipReadings(previous, id, currentUserId)),
+            },
             emotion: projected?.emotion ?? saved?.emotion, desire: projected?.desire ?? saved?.desire,
             desireProjections: saved?.desireProjections, realtime: projected?.realtime ?? saved?.realtime,
             loadChanges: saved?.loadChanges, personality: projected?.personality ?? saved?.personality,
             relationship: projected?.relationship, relationshipState: saved?.relationshipState, authorRelationship: saved?.authorRelationship,
+            relationshipPresentation: samePair ? presentation : undefined,
             vitals: vitals[id],
         };
     }

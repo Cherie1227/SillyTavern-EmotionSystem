@@ -133,6 +133,18 @@ test('only eligible detail requests include archived relation facts or initializ
     }
 });
 
+test('熟识、亲近和亲密都可由一句可归属的原文建立，无需第二段措辞', () => {
+    for (const [stage, indicator] of [[2, '已熟识多年'], [3, '总能向对方敞开心扉'], [4, '关系很亲密']]) {
+        const fact = '许秋和林澄' + indicator;
+        const quote = fact + '。';
+        const stageBasis = { owner: '许秋', target: '林澄', observed: true, fact, indicator, reason: '原文直接描述了两人的相处程度。' };
+        const init = { source: 'current', stage, position: 0.5, ...E(quote), stageBasis };
+        const read = candidate => parse(frame(quote), [row([], candidate)]).sections.relationship.characters[0]?.initialization;
+        assert.equal(read(init)?.stage, stage);
+        assert.equal(read({ ...init, stageBasis: { ...stageBasis, target: '叶可' } }), undefined);
+    }
+});
+
 test('已有相处事实可以建立熟悉度，单次接送、第三人、疑问和玩法阶段各有边界', () => {
     const result = (quote, stage, text = quote) => parse(frame(text),
         [row([], { source: 'current', stage, position: 0.37, ...E(quote) })]).sections.relationship.characters[0]?.initialization;

@@ -100,7 +100,7 @@ function normalizePlainText(value) {
 
 // Machine envelopes are excluded before user extraction rules can strip their origin.
 export function stripMachineBlocks(input, { excludeVariableUpdates = false } = {}) {
-    const names = '角色状态集|ANIMA_(?:Chat_History|Knowledge)_Container' + (excludeVariableUpdates ? '|updatevariable' : '');
+    const names = '角色状态集|recalledMemories|immediateHistory|ANIMA_(?:Chat_History|Knowledge)_Container' + (excludeVariableUpdates ? '|updatevariable' : '');
     const encoded = new RegExp(`&lt;(/?(?:${names})(?:\\s[^<>]*?)?)&gt;`, 'giu');
     const raw = String(input || '').replace(encoded, '<$1>');
     const tokens = new RegExp(

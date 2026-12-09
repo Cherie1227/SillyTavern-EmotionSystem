@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { collectAuthorLedgerSources } from '../src/platform/author-ledger.js';
 import { authorStatusPanels, authorValueSlot } from '../src/input/author-template.js';
+import { filterJudgeText } from '../src/input/filter.js';
+import { readAuthorStatus } from '../src/judge/author-status.js';
 
 const card = (entries, extra = {}) => ({ avatar: 'actor.png', data: { character_book: { entries }, ...extra } });
 const entry = (id, comment, content) => ({ id, comment, content });
@@ -47,4 +49,26 @@ test('旧卡数值占位符和模板来源标识保留原状，便于重开已�
     const result = collect([entry(5, '状态', text)]);
     assert.deepEqual(result.templates, [{ sourceId: JSON.stringify(['card', 'actor.png', '5']), text,
         fields: [{ key: '攻略值', kind: 'number' }] }]);
+});
+
+test('阶段值后可另填解释，阶段、附带进度与独立数值按当楼原文分别核对', () => {
+    const panel = (phase, score) => '【与{{user}}的关系】\n航标：' + phase + '\n潮声：' + score;
+    const template = panel('[填写当前阶段][用一句话解释阶段变化的原因]（规则：按卡内顺序填写]', '{当前数值}/40');
+    const source = collect([entry(1, '与玩家的关系发展阶段', '第一阶段：相识\n第二阶段：结伴')], { description: template });
+    assert.deepEqual(keys(source), ['航标', '潮声']);
+    function readings(stageValue, amount) {
+        const raw = panel(stageValue, amount).replace('{{user}}', '小宁');
+        const { text, authorMarkup } = filterJudgeText(raw, { includeAuthorMarkup: true });
+        const frame = { currentUserId: 'persona:p', currentUserName: '小宁', roles: [{ characterId: 'actor.png' }],
+            current: [{ speakerId: 'actor.png', messageRef: 'm', isUser: false, text }] };
+        return readAuthorStatus(frame, { sources: [source], activeText: authorMarkup })[0]?.readings ?? [];
+    }
+    const valid = '【阶段二：结伴】（同行进度：第2天/7天） 两人决定同行。';
+    assert.deepEqual(readings(valid, '11/40').map(row => [row.key, row.stageName ?? row.rawText, row.quote]), [
+        ['航标', '结伴', '航标：【阶段二：结伴】'], ['同行进度', '第2天/7天', '同行进度：第2天/7天'], ['潮声', '11/40', '潮声：11/40'],
+    ]);
+    assert.deepEqual(readings(valid.replace('阶段二', '阶段一'), '11/40').map(row => row.key), ['潮声']);
+    assert.deepEqual(readings(valid, '11/20').map(row => row.key), ['航标', '同行进度']);
+    assert.equal(authorValueSlot('[当前阶段][好感数值]'), null);
+    assert.equal(authorValueSlot('[当前阶段与物品名称]'), null);
 });

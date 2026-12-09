@@ -32,7 +32,7 @@ export function historyReviewBatches(rows) {
     return batches;
 }
 
-const instructions = '从给定原文提取建档需要的连续原句，包括关系历史及六维各自的依据、长期目标与行动后续、稳定人格、仍持续的情绪和负荷。区分主体、对象、真实动机和表演。保留后来的否定、解决、和解或反转，以及帮助识别人物的上下句。旧摘录与本批按顺序给出，保留仍有用的旧摘录，避免同义重复。引句须逐字连续且指向给出的 messageRef。同一楼有重复短语时，保留足够上下文以便唯一定位。只返回 JSON {"quotes":[{"messageRef":"原编号","quote":"原句"}]}。确实没有相关事实可给空数组。';
+const instructions = '输入来源为本次选择的历史正文或 Anima 切片，切片内容是历史摘要；各自按原句引用，保留人物归属及事实时点。从给定原文提取建档需要的连续原句，包括关系历史及六维各自的依据、长期目标与行动后续、稳定人格、仍持续的情绪和负荷。区分主体、对象、真实动机和表演。保留后来的否定、解决、和解或反转，以及帮助识别人物的上下句。旧摘录与本批按顺序给出，保留仍有用的旧摘录，避免同义重复。引句须逐字连续且指向给出的 messageRef。同一楼有重复短语时，保留足够上下文以便唯一定位。只返回 JSON {"quotes":[{"messageRef":"原编号","quote":"原句"}]}。确实没有相关事实可给空数组。';
 
 function extract(response, sources, originals, resolveRef) {
     if (response.finishReason && response.finishReason !== 'stop') throw new Error('历史回看输出不完整，可续跑这一批');

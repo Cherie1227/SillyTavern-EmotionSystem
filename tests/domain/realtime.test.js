@@ -65,10 +65,10 @@ test('九档边界含两端；PAD 的方向按轴解释，运动按身体活动�
 test('T-VITAL-07/08｜观察维覆盖，缺失维按故事时间衰减一次并保留符号（R-SEQ-01、实时状态专规 §5.3）', () => {
     const prior = Object.freeze({ ...neutral, pad: Object.freeze({ p: -40, a: 40, d: -40 }) });
     const result = reduceRealtimeTurn(prior, {
-        observation: { pad: { p: '很高', d: '高' } },
+        observation: { pad: { p: 83, d: '高' } },
         deltaMinutes: 90,
     });
-    assert.equal(result.pad.p, 80);
+    assert.equal(result.pad.p, 83);
     assertNear(result.pad.a, 40 * 2 ** -0.5);
     assertNear(result.pad.d, -40 * 2 ** -0.5);
     assert.deepEqual(prior.pad, { p: -40, a: 40, d: -40 });
@@ -77,11 +77,11 @@ test('T-VITAL-07/08｜观察维覆盖，缺失维按故事时间衰减一次并�
 test('§4.3｜时间跨段时缺失维归零并保留有证据的档位，运动缺省保持（R-CLK-10、实时状态专规 §5.3）', () => {
     const prior = { ...neutral, pad: { p: 80, a: -40, d: -80 }, motion: 90 };
     const result = reduceRealtimeTurn(prior, {
-        observation: { pad: { a: '偏高' } }, deltaMinutes: p('P-SPAN-01') + 1,
+        observation: { pad: { a: 36 } }, deltaMinutes: p('P-SPAN-01') + 1,
     });
-    assert.deepEqual(result.pad, { p: 0, a: 40, d: 0 });
+    assert.deepEqual(result.pad, { p: 0, a: 36, d: 0 });
     assert.equal(result.motion, 90);
-    assert.equal(reduceRealtimeTurn(result, { observation: { motion: '无' } }).motion, 0);
+    assert.equal(reduceRealtimeTurn(result, { observation: { motion: 0 } }).motion, 0);
 });
 
 test('T-VITAL-11｜空观察使用静息初值，旧存量只在有效时间下推进（R-CLK-10、实时状态专规 §5.3）', () => {
@@ -100,8 +100,11 @@ test('T-VITAL-10｜D3 校验逐字证据后才给实时状态，错误引句不�
     const current = [{ messageRef: 'm130', text: '林澄一路奔跑。' }];
     const content = JSON.stringify({ state: { characters: [{
         characterId: 'actor',
-        pad: { p: '很低', a: '偏高', messageRef: 'm130', quote: '他坐直了身。' },
-        motion: '强烈', motionEvidence: { messageRef: 'm130', quote: '一路奔跑' },
+        pad: {
+            p: { value: -81, messageRef: 'm130', quote: '他坐直了身。' },
+            a: { value: 38, messageRef: 'm130', quote: '他的心脏狂跳。' },
+        },
+        motion: 87, motionEvidence: { messageRef: 'm130', quote: '一路奔跑' },
     }] } });
     const parsed = parseJudgeResponse(content, {
         current, roles: [{ characterId: 'actor', modules: ['state'] }],
@@ -112,7 +115,7 @@ test('T-VITAL-10｜D3 校验逐字证据后才给实时状态，错误引句不�
     const next = reduceRealtimeTurn(prior, { observation, deltaMinutes: 180 });
     assertNear(next.pad.p, 20);
     assert.deepEqual([next.pad.a, next.pad.d], [0, 0]);
-    assert.equal(next.motion, 90);
+    assert.equal(next.motion, 87);
 });
 
 test('压力和疲劳按合法 delta 累积，截断小数和越界输入，互不抄值（实时状态专规 §3.2、§5.4 负荷增量）', () => {
@@ -145,9 +148,9 @@ test('关闭负荷计算只冻结压力和疲劳，运动与 PAD 继续写入（
     const next = reduceRealtimeTurn(prior, {
         loadEnabled: false,
         recovery: { stress: 12, fatigue: 22 },
-        observation: { motion: '背景', pad: { a: '使不上劲', d: '很低' }, fatigueDelta: loadObservation(20) },
+        observation: { motion: 22, pad: { a: '使不上劲', d: -83 }, fatigueDelta: loadObservation(20) },
     });
-    assert.deepEqual(next, { pad: { p: 0, a: 0, d: -80 }, motion: 20, load: prior.load });
+    assert.deepEqual(next, { pad: { p: 0, a: 0, d: -83 }, motion: 22, load: prior.load });
     assert.deepEqual(reduceRealtimeTurn(null, {
         loadEnabled: false, observation: { stressDelta: loadObservation(20) },
     }), neutral);
@@ -204,7 +207,7 @@ test('面色与指尖温度由本角色当前 PAD 对应的明显档位导出（
 
 test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离（实时状态专规 §3.4、§4.2）', () => {
     const state = reduceRealtimeTurn(null, {
-        observation: { motion: '强烈', stressDelta: loadObservation(20), fatigueDelta: loadObservation(31) },
+        observation: { motion: 90, stressDelta: loadObservation(20), fatigueDelta: loadObservation(31) },
     });
     assert.deepEqual(deriveRealtimeReadings(state), { energy: 69, motion: '高强度活动', complexion: '如常', fingertips: '如常' });
     const readings = deriveRealtimeReadings(state, {
@@ -223,7 +226,7 @@ test('T-VITAL-12｜心率依赖会话前值，生理读数与落盘结构分离�
 });
 
 test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落（实时状态专规 §4.2、明确停止后按公式回落裁定）', () => {
-    const running = reduceRealtimeTurn(neutral, { observation: { motion: '强烈' } });
+    const running = reduceRealtimeTurn(neutral, { observation: { motion: 90 } });
     const options = { heartRateAlpha: 0.45, breathCoefficients: { base: 11, arousal: 0.06, motion: 0.16 } };
     const steady = deriveRealtimeReadings(reduceRealtimeTurn(running), { ...options, previousHeartRate: 142 });
     assertNear(steady.heartRate.bpm, 142);
@@ -231,7 +234,7 @@ test('T-VITAL-13｜明确停止前保留运动，停止后依公式回落（实�
 
     const parsed = parseJudgeResponse(JSON.stringify({
         state: { characters: [{
-            characterId: 'actor', motion: '无', motionEvidence: { messageRef: 'stop', quote: '停下来坐下歇息' },
+            characterId: 'actor', motion: 0, motionEvidence: { messageRef: 'stop', quote: '停下来坐下歇息' },
         }] },
     }), {
         current: [{ messageRef: 'stop', text: '她跑到出口，终于停下来坐下歇息。' }],

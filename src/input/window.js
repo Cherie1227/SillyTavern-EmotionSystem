@@ -45,6 +45,7 @@ export function buildJudgeInput({
     expandReadMacro,
     excludeVariableUpdates,
     includeAuthorMarkup = false,
+    currentOnly = false,
 } = {}) {
     const targetSource = Array.isArray(chat) && Number.isInteger(targetMessageIndex) && targetMessageIndex >= 0
         ? chat[targetMessageIndex] : null;
@@ -55,7 +56,7 @@ export function buildJudgeInput({
     const floorCount = Number.isFinite(requestedFloors) && requestedFloors >= 1
         ? Math.floor(requestedFloors)
         : p('P-INP-01');
-    const firstPosition = Math.max(0, targetMessageIndex - floorCount);
+    const firstPosition = currentOnly ? targetMessageIndex : Math.max(0, targetMessageIndex - floorCount);
     const options = { preprocessRules, expandReadMacro, excludeVariableUpdates };
     const target = formatMessage(targetSource, targetMessageIndex, targetRaw, {
         ...options, includeClockBody: true, includeAuthorMarkup,

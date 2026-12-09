@@ -145,9 +145,13 @@ export function verifiedOpening(signal, prior, message, sourceQuote, currentUser
     return /(?:了|已经|终于|现已|已|准许|同意|可以|允许|恢复|现在能|now\b|is\b|has\b)/iu.test(fact);
 }
 
+export function refusalIndex(quote) {
+    const mask = match => ' '.repeat(match.length);
+    const asserted = quote.replace(/(?:并没有|没有|并未|从未|并非|不曾|没|未)(?:明确|直接|当面)?(?:拒绝|取消)/gu, mask)
+        .replace(/\b(?:did not|didn't|never)\s+(?:refuse|cancel)\b/giu, mask);
+    return asserted.search(/拒绝|别再|不用来|不许|不准|不要(?:来|再|见|接)|不接受|不同意|取消|不愿意|不见了|do not|don't|refus|cancel/iu);
+}
+
 export function isExplicitRefusal(quote) {
-    const asserted = clean(quote)
-        .replace(/(?:并没有|没有|并未|从未|并非|不曾|没|未)(?:明确|直接|当面)?(?:拒绝|取消)/gu, '')
-        .replace(/\b(?:did not|didn't|never)\s+(?:refuse|cancel)\b/giu, '');
-    return /拒绝|别再|不用来|不许|不准|不要(?:来|再|见|接)|不接受|不同意|取消|不愿意|不见了|do not|don't|refus|cancel/iu.test(asserted);
+    return refusalIndex(clean(quote)) >= 0;
 }

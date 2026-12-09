@@ -1,6 +1,6 @@
 import { EMOTION_ROOT_IDS } from '../emotion/index.js';
 import { p } from '../params/index.js';
-import { atStrict, pulse } from '../primitives/index.js';
+import { atStrict, pulse, ratio } from '../primitives/index.js';
 import { desireFamilyFor } from './emotion-links.js';
 import { responded, updateDrive, urgencyFloor } from './values.js';
 import { CURRENT_DESIRE_TIMING_VERSION } from './deadline-timing.js';
@@ -20,7 +20,8 @@ export function settlesDesireOutcome(status, desireTimingVersion) {
 }
 const emotionRoots = new Set(EMOTION_ROOT_IDS);
 
-// B.15, 列顺序为趋近、权力、对抗、回避、黑暗。
+// Frozen snapshots predating evidence-based reactions used the B.15 table.
+// Freshly parsed action/outcome events always carry their own reactions array.
 const feedbackFamilies = ['approach', 'power', 'conflict', 'avoidance', 'dark'];
 const feedbackRows = [
     ['acted', ['hope', 'hope', 'hope', 'hope', 'hope']],
@@ -74,6 +75,7 @@ function applyAction(desire, action, timedRules) {
     desire.motivation.response = action.response;
     desire.motivation.lastActionEvidence = action.evidenceId;
     delete desire.motivation.lastOutcomeStatus;
+    delete desire.motivation.lastOutcome;
     delete desire.motivation.decisionRefused;
     if (action.messageRef && action.quote) {
         desire.motivation.lastAction = { messageRef: action.messageRef, quote: action.quote };
@@ -100,7 +102,14 @@ function applyOutcome(desire, outcome, desireTimingVersion) {
     } else {
         const failed = outcome.status === 'failure';
         const frustrationBand = p(failed ? 'P-ACT-15' : 'P-ACT-17');
-        desire.frustration = pulse(desire.frustration, atStrict(frustrationBand, intensity), 1);
+        if (Array.isArray(outcome.reactions)) {
+            // Keep the calibrated middle and upper rates. Scale very weak
+            // outcomes down to zero, then apply them to the remaining room.
+            const rate = Math.min(atStrict(frustrationBand, intensity), (frustrationBand[0] + frustrationBand[1]) * intensity);
+            desire.frustration = ratio(desire.frustration, rate, 100, 1);
+        } else {
+            desire.frustration = pulse(desire.frustration, atStrict(frustrationBand, intensity), 1);
+        }
         if (failed) {
             desire.urgency = pulse(desire.urgency, atStrict(p('P-ACT-16'), intensity), 1);
         }
@@ -108,7 +117,13 @@ function applyOutcome(desire, outcome, desireTimingVersion) {
     }
     desire.motivation.lastOutcomeEvidence = outcome.evidenceId;
     desire.motivation.lastOutcomeStatus = outcome.status;
-    if (isExplicitRefusal(outcome.quote) && outcome.status === 'failure') desire.motivation.decisionRefused = true;
+    if (Array.isArray(outcome.reactions)) {
+        desire.motivation.lastOutcome = { status: outcome.status, messageRef: outcome.messageRef, quote: outcome.quote,
+            evidenceId: outcome.evidenceId };
+    }
+    if (outcome.status === 'failure' && (outcome.decisionRefused ?? isExplicitRefusal(outcome.quote))) {
+        desire.motivation.decisionRefused = true;
+    }
 }
 
 function eligiblePayload(event, desireTimingVersion) {
@@ -187,15 +202,56 @@ function fearOrAnxietyDeclined(emotionEvents, characterId) {
     return fearDelta < 0 || anxietyDelta < 0;
 }
 
+function samePassage(left, right) {
+    if (left.evidenceId && left.evidenceId === right.evidenceId) return true;
+    return left.messageRef && left.messageRef === right.messageRef
+        && Number.isSafeInteger(left.passageStart) && Number.isSafeInteger(right.passageStart)
+        && ((left.passageStart <= right.passageStart && right.passageEnd <= left.passageEnd)
+            || (right.passageStart <= left.passageStart && left.passageEnd <= right.passageEnd));
+}
+
+function appendObservedReactions(descriptors, desire, event, payload, context) {
+    const { characterId, emotionEvents = [], queuedReactions = [] } = context;
+    for (const reaction of payload.reactions) {
+        const { rootId, operation } = reaction;
+        if (!emotionRoots.has(rootId) || !['stimulus', 'repair'].includes(operation)
+            || !isStrength(reaction.strength) || !reaction.strength) continue;
+        const priorEffect = effect => effect.rootId === rootId && effect.operation === operation
+            && effect.characterId === characterId && (samePassage(reaction, effect) || effect.evidenceId === payload.evidenceId);
+        if (emotionEvents.some(effect => effect.phase === 'currentObservation' && priorEffect(effect))
+            || queuedReactions.some(priorEffect) || descriptors.some(priorEffect)) continue;
+        const sourceId = operation === 'repair' ? reaction.sourceId ?? desire.id : desire.id;
+        if (operation === 'repair' && !context.emotionRoots?.[rootId]?.sources?.some(source => source.sourceId === sourceId && source.value > 0)) continue;
+        if (rootId === 'relief' && operation === 'stimulus') {
+            const concern = reaction.concern;
+            if (!concern || !emotionEvents.some(effect => effect.phase === 'currentObservation' && effect.operation === 'repair'
+                && effect.characterId === characterId && effect.rootId === concern.rootId && effect.sourceId === concern.sourceId
+                && effect.previousSourceValue > effect.sourceValue && samePassage(effect, concern)
+                && (samePassage(effect, payload) || samePassage(effect, reaction)))) continue;
+        }
+        const action = event.kind === 'action';
+        descriptors.push({
+            ...reaction, characterId, sourceId, event: action ? event.response : payload.status,
+            strength: atStrict(p(action ? 'P-ACT-18' : 'P-ACT-19'), reaction.strength / 100),
+            ...(rootId === 'relief' && operation === 'stimulus' && { reliefQualified: true }),
+        });
+    }
+}
+
 /** Build next-turn E9 descriptors from applied feedback and this character's accepted emotion events. */
-export function describeDesireEmotionFeedback(desire, appliedEvents, { emotionEvents = [], characterId } = {}) {
-    const familyIndex = feedbackFamilies.indexOf(desireFamilyFor(desire.rootCategory));
-    if (familyIndex === -1) return [];
+export function describeDesireEmotionFeedback(desire, appliedEvents, context = {}) {
+    const { emotionEvents = [], characterId } = context;
     const descriptors = [];
     for (const event of appliedEvents) {
         if (event.kind !== 'action' && event.kind !== 'outcome') continue;
         const isAction = event.kind === 'action';
         const payload = isAction ? event : event.outcome;
+        if (Array.isArray(payload.reactions)) {
+            appendObservedReactions(descriptors, desire, event, payload, context);
+            continue;
+        }
+        const familyIndex = feedbackFamilies.indexOf(desireFamilyFor(desire.rootCategory));
+        if (familyIndex === -1) continue;
         if (!isStrength(payload.strength)) continue;
         const kind = isAction ? payload.response : ['success', 'failure'].includes(payload.status) ? payload.status : 'unmet';
         const override = kind === 'success' ? overridesByCategory.get(desire.rootCategory) : undefined;

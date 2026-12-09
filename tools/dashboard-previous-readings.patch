@@ -1,0 +1,162 @@
+diff --git a/src/data.ts b/src/data.ts
+index fdae44c..7d45332 100644
+--- a/src/data.ts
++++ b/src/data.ts
+@@ -11,7 +11,7 @@ export type Emotion = {
+   id: string
+   name: string
+   value: number
+-  delta: number
++  delta: number | null
+   sources: EmotionSource[]
+   history: number[]
+ }
+diff --git a/src/state-adapter.ts b/src/state-adapter.ts
+index 9c216fa..eb52923 100644
+--- a/src/state-adapter.ts
++++ b/src/state-adapter.ts
+@@ -30,11 +30,11 @@ export function pluginEmotions(snapshot: PluginSnapshot | null | undefined, char
+     const value = clamp(finite(root?.value) ?? 0)
+     const savedHistory = snapshot?.emotionHistory?.[`${characterId}/${id}`]?.filter(item => Number.isFinite(item)) ?? []
+     const history = [...savedHistory]
+-    if (history.at(-1) !== value) history.push(value)
++    if (savedHistory.length === 0 || clamp(savedHistory.at(-1)!) !== value) history.push(value)
+     const recent = history.slice(-6).map(clamp)
+     return {
+       id, name: EMOTION_NAMES[id], value,
+-      delta: recent.length > 1 ? recent.at(-1)! - recent.at(-2)! : 0,
++      delta: finite(row(row(actor.turnChanges)?.emotion)?.[id]) ?? null,
+       history: recent,
+       sources: rows(root?.sources).filter(source => text(source.quote).trim()).map((source, index) => ({
+         id: text(source.evidenceId) || `${id}-source-${index}`,
+@@ -81,7 +81,7 @@ export type RealtimeView = {
+   pad: { p: number; a: number; d: number }
+   motion: number
+   load: { stress: number; fatigue: number }
+-  loadChanges: { stress: number; fatigue: number }
++  loadChanges: { stress: number | null; fatigue: number | null }
+   causes: { stress: string; fatigue: string }
+   vitals: { heartRate: number; breath: number; energy: number; face: string; fingertips: string }
+   heartFactors: { baseline: number; motion: number; arousal: number; load: number }
+@@ -93,15 +93,15 @@ export function pluginRealtime(snapshot: PluginSnapshot | null | undefined, char
+   if (!actor || !realtime) return undefined
+   const pad = row(realtime.pad), load = row(realtime.load), vitals = row(actor.vitals)
+   const heartRate = row(vitals?.heartRate), breakdown = row(heartRate?.breakdown)
+-  const changes = row(actor.loadChanges)
++  const changes = row(row(actor.turnChanges)?.load)
+   const stress = finite(changes?.stress), fatigue = finite(changes?.fatigue)
+   return {
+     pad: { p: finite(pad?.p) ?? 0, a: finite(pad?.a) ?? 0, d: finite(pad?.d) ?? 0 },
+     motion: clamp(finite(realtime.motion) ?? 0),
+     load: { stress: clamp(finite(load?.stress) ?? 0), fatigue: clamp(finite(load?.fatigue) ?? 0) },
+-    loadChanges: { stress: stress ?? 0, fatigue: fatigue ?? 0 },
+-    causes: { stress: stress !== undefined && stress !== 0 ? '存档未保留本轮变化原因' : '本轮没有已保存的压力变化',
+-      fatigue: fatigue !== undefined && fatigue !== 0 ? '存档未保留本轮变化原因' : '本轮没有已保存的疲劳变化' },
++    loadChanges: { stress: stress ?? null, fatigue: fatigue ?? null },
++    causes: { stress: stress === undefined ? '' : stress !== 0 ? '存档未保留本轮变化原因' : '本轮没有已保存的压力变化',
++      fatigue: fatigue === undefined ? '' : fatigue !== 0 ? '存档未保留本轮变化原因' : '本轮没有已保存的疲劳变化' },
+     vitalsAvailable: Boolean(vitals && heartRate && finite(heartRate.bpm) !== undefined),
+     vitals: {
+       heartRate: Math.round(finite(heartRate?.bpm) ?? 0), breath: Math.round(finite(vitals?.breath) ?? 0),
+diff --git a/src/App.tsx b/src/App.tsx
+index bdf0d83..f4089ae 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -64,7 +64,8 @@ const PAGE_COPY: Record<Page, { title: string; description: string }> = {
+   settings: { title: '设置', description: '调整判定与注入偏好，查看本轮运行日志。' },
+ }
+ 
+-function Delta({ value }: { value: number }) {
++function Delta({ value }: { value: number | null }) {
++  if (value === null) return <span className="delta steady">—</span>
+   if (value === 0) return <span className="delta steady">— 持平</span>
+   return <span className={`delta ${value > 0 ? 'up' : 'down'}`}>
+     {value > 0 ? <ArrowUpRight size={14} /> : <ArrowRight size={14} />}
+@@ -292,7 +293,7 @@ function App() {
+ 
+   const filteredEmotions = useMemo(() => EMOTIONS.filter(emotion => {
+     if (emotionFilter === 'active' && emotion.value === 0) return false
+-    if (emotionFilter === 'rising' && emotion.delta <= 0) return false
++    if (emotionFilter === 'rising' && (emotion.delta === null || emotion.delta <= 0)) return false
+     if (emotionFilter === 'unresolved' && !emotion.sources.some(source => !(sourceOverrides[source.id] ?? source.resolved))) return false
+     const query = emotionQuery.trim().toLowerCase()
+     return !query || emotion.name.includes(query) || emotion.sources.some(source => source.quote.toLowerCase().includes(query))
+@@ -358,7 +359,7 @@ function App() {
+     </section>
+ 
+     <section className="summary-grid" aria-label="状态摘要">
+-      <button type="button" onClick={() => openState('emotions')}><span>活跃情绪</span><strong>{EMOTIONS.filter(item => item.value > 0).length}<small> / 17</small></strong><em>{EMOTIONS.filter(item => item.delta > 0).length} 项正在上升</em><ArrowRight size={17} /></button>
++      <button type="button" onClick={() => openState('emotions')}><span>活跃情绪</span><strong>{EMOTIONS.filter(item => item.value > 0).length}<small> / 17</small></strong><em>{EMOTIONS.some(item => item.delta !== null) && `${EMOTIONS.filter(item => item.delta !== null && item.delta > 0).length} 项正在上升`}</em><ArrowRight size={17} /></button>
+       <button type="button" onClick={() => openState('desires')}><span>进行中的欲望</span><strong>{DESIRES.filter(item => item.lifecycle === 'active').length}<small> 项</small></strong><em>{forcedDesireCount ? `${forcedDesireCount} 项必须决定` : '没有必须决定的欲望'}</em><ArrowRight size={17} /></button>
+       <button type="button" onClick={() => openState('relationship')}><span>与{isPluginEmbedded ? playerName : '林澄'}的关系</span><strong className="summary-word">{isPluginEmbedded ? relationshipData?.stage.name ?? '尚未建档' : '亲近'}</strong><em>{isPluginEmbedded ? relationshipData?.stage.number ? `阶段 ${relationshipData.stage.number}` : relationshipData?.identity?.label ?? '以当前已保存关系为准' : '阶段 3 · 好感偏高'}</em><ArrowRight size={17} /></button>
+       <button type="button" onClick={() => openState('realtime')}><span>心率 · 仅面板</span><strong>{REALTIME?.vitalsAvailable !== false ? REALTIME?.vitals.heartRate : '—'}<small>{REALTIME?.vitalsAvailable !== false ? ' 次/分' : ' 暂无投影'}</small></strong><em>压力{sevenBand(REALTIME?.load.stress ?? 0)} · 疲劳{sevenBand(REALTIME?.load.fatigue ?? 0)}</em><ArrowRight size={17} /></button>
+@@ -525,7 +526,7 @@ function App() {
+       <PageFrame pageKey={`${page}-${currentRole}`}>{pageContent}</PageFrame>
+     </main>
+     {selectedEmotion && <Drawer title={selectedEmotion.name} eyebrow="情绪详情 · 当前读数" onClose={() => setDetail(null)}>
+-      <div className="drawer-emotion-summary"><div><span>当前强度</span><strong>{intensity(selectedEmotion.value)}</strong><small>{numeric ? '0–100 · ' : ''}{sevenBand(selectedEmotion.value)}</small></div><div><span>本轮变化</span><Delta value={selectedEmotion.delta} /><small>与上一轮相比</small></div></div>
++      <div className="drawer-emotion-summary"><div><span>当前强度</span><strong>{intensity(selectedEmotion.value)}</strong><small>{numeric ? '0–100 · ' : ''}{sevenBand(selectedEmotion.value)}</small></div><div><span>本轮变化</span><Delta value={selectedEmotion.delta} />{selectedEmotion.delta !== null && <small>与上一轮相比</small>}</div></div>
+       <section className="drawer-section"><div className="drawer-section-title"><h3>最近六轮</h3><Badge>{selectedEmotion.sources.some(source => !isResolved(source.id, source.resolved)) ? '仍有未解决来源' : '来源均已解决'}</Badge></div><Sparkline values={selectedEmotion.history} /><div className="history-labels"><span>较早</span><span>当前</span></div></section>
+       <section className="drawer-section"><div className="drawer-section-title"><h3>来源引句</h3><span>{selectedEmotion.sources.length} 条</span></div>{selectedEmotion.sources.length ? <div className="source-list">{selectedEmotion.sources.map(source => {
+         const resolved = isResolved(source.id, source.resolved)
+diff --git a/src/visuals.tsx b/src/visuals.tsx
+index 55c07ea..32b4a16 100644
+--- a/src/visuals.tsx
++++ b/src/visuals.tsx
+@@ -144,7 +144,7 @@ export function EmotionSeascape({ emotions, numeric, onSelect }: {
+       const [mobileX, mobileY] = MOBILE_FISH_POSITIONS[index]
+       const size = Math.round(42 + Math.sqrt(emotion.value) * 6.2)
+       return <button type="button" key={emotion.id} data-emotion={emotion.id}
+-        className={`fish-node ${emotion.value === 0 ? 'zero' : emotion.value >= 60 ? 'high' : 'has-value'} ${emotion.delta > 0 ? 'rising' : ''}`}
++        className={`fish-node ${emotion.value === 0 ? 'zero' : emotion.value >= 60 ? 'high' : 'has-value'} ${emotion.delta !== null && emotion.delta > 0 ? 'rising' : ''}`}
+         style={{ width: `${size}px`, '--fish-x': `${x}%`, '--fish-y': `${y}%`, '--fish-mobile-x': `${mobileX}%`, '--fish-mobile-y': `${mobileY}%`, '--fish-accent': FISH_COLORS[index] } as CSSProperties}
+         onClick={() => onSelect(emotion.id)} aria-label={`${emotion.name}，${numeric ? emotion.value : sevenBand(emotion.value)}，查看详情`}>
+         <Fish emotion={emotion} index={index} />
+diff --git a/src/relationship-adapter.ts b/src/relationship-adapter.ts
+index 8ee7c9d..9c7c618 100644
+--- a/src/relationship-adapter.ts
++++ b/src/relationship-adapter.ts
+@@ -299,7 +299,7 @@ export function adaptPluginRelationship(input: PluginRelationshipInput): Relatio
+       return {
+         ...definition, status, value,
+         initialValue: finite(restoredFields?.[definition.id]) ?? null,
+-        delta: finite(change?.delta) ?? null,
++        delta: finite(record(record(character?.turnChanges)?.relationship)?.[definition.id]) ?? null,
+         level: value === null ? null : relationshipBand(definition.id, value),
+         changeLabel: changeDescription(change, fieldMapping),
+         sourceLabel,
+diff --git a/src/relationship.tsx b/src/relationship.tsx
+index 6b00c28..ecdb723 100644
+--- a/src/relationship.tsx
++++ b/src/relationship.tsx
+@@ -72,7 +72,7 @@ function demoScene(snapshot: RelationshipSnapshot): RelationshipSceneData {
+   }
+ }
+ 
+-function Change({ value, emptyLabel = '本轮无新增变化' }: { value: number | null; emptyLabel?: string }) {
++function Change({ value, emptyLabel = '—' }: { value: number | null; emptyLabel?: string }) {
+   if (value === null) return <span className="relation-change steady">{emptyLabel}</span>
+   if (value === 0) return <span className="relation-change steady"><Minus size={13} />持平</span>
+   return <span className={`relation-change ${value > 0 ? 'rising' : 'falling'}`}>
+@@ -175,7 +175,7 @@ function MoonDetail({ field, actorName, playerName, numeric, onClose, onStep }:
+       <div className="moon-card-scroll" tabIndex={0} aria-label={`${field.name}详情内容`}>
+         <div className="moon-card-value" aria-live="polite"><div><span>当前读数</span><strong>{value === null ? '—' : numeric ? `${field.kind === 'bipolar' && value > 0 ? '+' : ''}${value}` : field.level}</strong><small>{field.range}{numeric && field.level ? ` · ${field.level}` : ''}</small></div><Change value={field.delta} /></div>
+         {value !== null && <div className={`moon-card-meter ${field.kind}`} role="meter" aria-label={`${field.name}当前读数`} aria-valuemin={field.kind === 'bipolar' ? -100 : 0} aria-valuemax={100} aria-valuenow={value}><span style={{ width: `${Math.max(0, Math.min(100, percentage))}%` }} />{field.kind === 'bipolar' && <i />}</div>}
+-        <dl className="moon-card-facts"><div><dt>读数来源</dt><dd>{field.status === 'ready' ? field.sourceLabel : field.status === 'uninitialized' ? '尚未初始化' : '暂不可用'}</dd></div><div><dt>变化说明</dt><dd>{field.changeLabel ?? '本轮无新增变化，保留当前读数'}</dd></div></dl>
++        <dl className="moon-card-facts"><div><dt>读数来源</dt><dd>{field.status === 'ready' ? field.sourceLabel : field.status === 'uninitialized' ? '尚未初始化' : '暂不可用'}</dd></div><div><dt>变化说明</dt><dd>{field.changeLabel ?? (field.delta === null ? '—' : field.delta === 0 ? '本轮无新增变化，保留当前读数' : '与上一轮相比')}</dd></div></dl>
+         {field.mapping && <section className="moon-author-mapping"><span><Link2 size={13} />作者账本映射</span><strong>「{field.mapping.key}」→ {field.name}</strong><small>{[field.mapping.stageName && `当前阶段：${field.mapping.stageName}`, field.mapping.range && `值域 ${field.mapping.range[0]}–${field.mapping.range[1]}`, field.mapping.frozenAt !== null && `${field.mapping.frozenAt} 冻结`].filter(Boolean).join(' · ')}</small>{field.mapping.behavior && <p>{field.mapping.behavior}</p>}</section>}
+         <section className="moon-card-evidence"><h4>判定依据</h4><Evidence rows={field.evidence} empty={field.note} /></section>
+       </div>
+diff --git a/src/tarot.tsx b/src/tarot.tsx
+index 323e10d..5ed2454 100644
+--- a/src/tarot.tsx
++++ b/src/tarot.tsx
+@@ -233,7 +233,7 @@ export function PersonalityTarotDeck({ facets, selectedCode, flippedCode, onFlip
+                   <span className="persona-back-watermark" aria-hidden="true"><CelestialIcon name={BACK_SIGILS[group.id]} size={50} /><small>{tarot.english}</small><em>{group.constellation} · {group.name}</em></span>
+                   <span className="persona-card-scroll" onPointerDown={event => { if (isFlipped) event.stopPropagation() }}>
+                     <span className="persona-value-name">{facet.name}</span>
+-                    <span className="persona-value-heading"><small>{facet.pendingCount ? `${facet.pendingCount} 条待核` : facet.status === 'ready' ? '当前人格读数' : '个人基线状态'}</small><strong>{displayValue(facet.current)}</strong><em>{facet.status === 'ready' ? facetDelta === 0 ? '接近平常' : facetDelta && facetDelta > 0 ? '较平常更强' : '较平常更弱' : '暂无有效锚点'}</em></span>
++                    <span className="persona-value-heading"><small>{facet.pendingCount ? `${facet.pendingCount} 条待核` : facet.status === 'ready' ? '当前人格读数' : '个人基线状态'}</small><strong>{displayValue(facet.current)}</strong><em>{facet.status === 'ready' ? facetDelta === null ? '—' : facetDelta === 0 ? '接近平常' : facetDelta > 0 ? '较平常更强' : '较平常更弱' : '暂无有效锚点'}</em></span>
+                     <span className="persona-value-metrics">
+                       <span><small>初始值</small><strong>{displayValue(facet.baseline)}</strong><em>{baselineSourceLabel[facet.baselineSource]}</em></span>
+                       <span><small>当前偏移</small><strong>{facetDelta === null ? '—' : `${facetDelta > 0 ? '+' : ''}${facetDelta}`}</strong><em>相对这个角色的基线</em></span>

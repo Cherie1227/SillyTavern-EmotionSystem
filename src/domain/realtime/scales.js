@@ -44,19 +44,19 @@ export const realtimeScaleGuide = [
 ].join('\n');
 
 export function padReadingValue(value) {
-    return Number.isInteger(value) && value >= -100 && value <= 100 ? value : legacyPad.get(value);
+    return isPadReading(value) ? value : legacyPad.get(value);
 }
 
 export function motionReadingValue(value) {
-    return Number.isInteger(value) && value >= 0 && value <= 100 ? value : legacyMotion.get(value);
+    return isMotionReading(value) ? value : legacyMotion.get(value);
 }
 
 export function isPadReading(value) {
-    return padReadingValue(value) !== undefined;
+    return Number.isInteger(value) && value >= -100 && value <= 100;
 }
 
 export function isMotionReading(value) {
-    return motionReadingValue(value) !== undefined;
+    return Number.isInteger(value) && value >= 0 && value <= 100;
 }
 
 function scaleRow(scale, value) {

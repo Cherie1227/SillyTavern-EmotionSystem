@@ -76,7 +76,7 @@ test('有效区仍能显示，错引句只出现在折叠诊断中（R-CALL-06�
             { sourceId: '另一条错误事件', strength: 90, messageRef: 'floor-ref', quote: '所有人突然欢呼' },
         ] }] }] },
         state: { characters: [{ characterId: 'actor', pad: {
-            p: '偏高', messageRef: 'floor-ref', quote: '松了一口气',
+            p: { value: 19, messageRef: 'floor-ref', quote: '松了一口气' },
         } }] },
     }));
     panel.clear();
@@ -89,6 +89,8 @@ test('有效区仍能显示，错引句只出现在折叠诊断中（R-CALL-06�
     assert.equal(lookup('#emov2_judge_diagnostics').open, false);
     assert.equal(lookup('#emov2_judge_raw').open, false);
     setRawOpen(true);
+    const { observations } = JSON.parse(lookup('#emov2_judge_observations').textContent);
+    assert.equal(observations.state.characters[0].pad.p, 19);
     assert.doesNotMatch(lookup('#emov2_judge_observations').textContent, /舞台|欢呼/u);
 });
 

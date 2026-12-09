@@ -2,13 +2,14 @@ import { validRelationshipValue } from '../domain/relationship/values.js';
 import { sharesRelationshipEvidence, isRelationshipChangeEvidence } from '../domain/relationship/evidence.js';
 import { nonempty, isRecord, ownerNames } from './response-evidence.js';
 import { relationshipSource } from './relationship.js';
+import { isOwnedPlayerEntry } from './relationship-effect-basis.js';
 export { sharesRelationshipEvidence };
 
 // Recognize clear contradictions in familiar constructions. These expressions
 // are never an admission list: the judge interprets open-ended narrative.
 const vocabulary = {
     liking: [
-        '喜欢|喜爱|欣赏|爱慕|有(?:着)?好感|抱有好感|心存好感|likes?|loves?|is fond of|has affection for',
+        '喜欢|喜爱|珍视|珍爱|珍惜|欣赏|爱慕|有(?:着)?好感|抱有好感|心存好感|likes?|loves?|is fond of|has affection for',
         '不喜欢|讨厌|厌恶|厌烦|反感|有反感|dislikes?|detests?|hates?|does not like',
         '没有好恶|毫无好恶|不喜欢也不讨厌|无好感也无反感|feels neutral about',
     ],
@@ -128,7 +129,29 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     const directedClause = new RegExp('(?:^|[，,：:])\\s*(?:对(?:待)?|面对)\\s*' + player, 'iu').test(raw.quote);
     const impliedActor = actorHeading || (card && (!previous || ownHeading || ownDescription
         || (raw.materialIndex < primary.length && directedClause)));
-    const witness = nominatedWitness(raw.fieldEvidence, raw.quote);
+    const ownEntry = card && isOwnedPlayerEntry({text,evidence},characterId,targetId,context);
+    const rosterSigns = new Set();
+    if (ownEntry) {
+        for (const [i, term] of vocabulary[field].entries()) {
+            if (term && new RegExp('^' + player + '\\s*[,，:：、]\\s*(?:' + roleName + '|自己)?(?:最)?'
+                + modifier + '(?:' + term + ')的[^，。；;:：?!？！]+[。.]?$', 'u').test(scope.trim()))
+                rosterSigns.add([1,-1,0][i]);
+        }
+    }
+    // If the owner is supplied by the card itself, a model may copy the owner's
+    // name or the predicate into actorQuote. A grounded roster reading still stands.
+    let supplied = raw.fieldEvidence;
+    if (ownEntry && supplied?.actorQuote && !raw.quote.includes(supplied.actorQuote)
+        && ownerNames(characterId,context).includes(supplied.actorQuote)) {
+        const {actorQuote, ...rest} = supplied;
+        supplied = rest;
+    }
+    if (rosterSigns.size && nonempty(supplied?.actorQuote) && nonempty(supplied?.predicateQuote)
+        && supplied.predicateQuote.includes(supplied.actorQuote)) {
+        const {actorQuote, ...rest} = supplied;
+        supplied = rest;
+    }
+    const witness = nominatedWitness(supplied, raw.quote);
     if (!witness) return reject();
     const hasActor = new RegExp(actor, 'iu'), hasPlayer = new RegExp(player, 'iu');
     // A long nomination may contain several separately numbered assertions.
@@ -184,8 +207,17 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     const pair = new RegExp(roleName + '|' + player, 'gu');
     const third = containsOther(scope);
     const direct = directionsIn(scope, field, actor, player, impliedActor);
+    for (const sign of rosterSigns) direct.add(sign);
     const reverse = directionsIn(scope, field, player, actor, false);
+    if (raw.fieldEvidence?.observed === false) return reject();
     if (direct.size > 1 || (direct.size === 1 && !direct.has(Math.sign(value))) || (!direct.size && reverse.size)) return reject();
+    if (context.relationshipBasisVersion === 1 && !direct.size) {
+        // Open-ended wording needs an attributable, attitudinal predicate. Mere
+        // co-occurrence of both names cannot verify any of the six dimensions.
+        if (!nonempty(raw.fieldEvidence?.reason) || !nonempty(witness.predicateQuote)
+            || !nonempty(witness.targetQuote) || (!impliedActor && !nonempty(witness.actorQuote))
+            || [witness.actorQuote,witness.targetQuote].includes(witness.predicateQuote)) return reject();
+    }
     if (!direct.size && third && (!witness.predicateQuote || !(actorHeading || hasActor.test(witness.actorQuote ?? '')) || !hasPlayer.test(witness.targetQuote ?? '')
         || containsOther(passage))) return reject();
     const withoutPair = passage.replace(pair, '');

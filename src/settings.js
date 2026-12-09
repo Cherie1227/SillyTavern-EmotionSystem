@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     injectRelationship: true,     // P-INJ-22
     injectPersonality: true,      // P-INJ-23
     injectBodyState: true,        // P-INJ-26
+    loadEnabled: true,            // P-LOAD-10
     injectionRoleLimit: p('P-INJ-01'),
     readingGuide: {},
     emotionTopN: p('P-INJ-02'),
@@ -170,7 +171,7 @@ export function authorEntriesForTurn(config, characterIds, currentUserId) {
 export function turnSettingsSnapshot(config, roles = []) {
     const keys = ['enabled', 'injectEnabled', 'injectionDepth', 'injectionRoleLimit', 'emotionTopN', ...Object.keys(INJECTION_LIMIT_DEFAULTS),
         'injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject',
-        'authorLedgerEnabled'];
+        'authorLedgerEnabled', 'loadEnabled'];
     const resolved = withDefaults(config);
     const snapshot = Object.fromEntries(keys.map(key => [key, resolved[key]]));
     snapshot.readingGuide = Object.fromEntries(Object.keys(defaultGuideText()).filter(key =>

@@ -1,4 +1,18 @@
-import { isExplicitRefusal } from '../domain/desire/opportunity.js';
+import { isExplicitRefusal, refusalIndex } from '../domain/desire/opportunity.js';
+import { ownsDecision } from './desire-goal.js';
+
+// Older judge responses supply only a citation. Confirm the refusing party
+// independently of whether the attempt itself can be recorded as a failure.
+export function refusalFromTarget(evidence, target, context) {
+    if (!target) return false;
+    const message = context.current.get(evidence.messageRef);
+    const at = refusalIndex(evidence.quote);
+    if (at < 0) return false;
+    const prefix = message.text.slice(0, evidence.passageStart + at).split(/[。！？.!?；;\n]/u).at(-1);
+    const suffix = message.text.slice(evidence.passageStart + at).match(/^[^。！？.!?；;\n]*[。！？.!?；;]?/u)[0];
+    if (/[?？]|如果|假设|考虑|也许|似乎|尚未|未必|没(?:有)?|并未|从未|假装|\b(?:if|maybe|never|didn't|did not)\b/iu.test(prefix + suffix)) return false;
+    return ownsDecision(target, prefix, message, context);
+}
 
 // Conditions, plans and waiting can explain what a character wants. Charging an
 // outcome for them is a separate claim, including when the model calls it a step.

@@ -2,6 +2,7 @@ import { createTurnVariant } from '../domain/history/index.js';
 import { sha256 } from '../domain/history/digest.js';
 import { p } from '../domain/params/index.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
+import { resolveStoryClock } from '../domain/time/index.js';
 import { CURRENT_DESIRE_TIMING_VERSION } from '../domain/desire/deadline-timing.js';
 import { findPresentRoleIds, selectRoleQuota } from '../domain/roles/index.js';
 import { filterJudgeText } from '../input/filter.js';
@@ -119,6 +120,9 @@ export function buildJudgeTurn({
     includeAuthorMarkup = false,
     allowEmptyRoster = false,
     allowCardOnly = false,
+    deferCardMaterials = false,
+    previousClockEnd,
+    sliceOrigin = false,
     getRelationship,
     resolveSpeakerId,
     resolveMessageId,
@@ -135,14 +139,18 @@ export function buildJudgeTurn({
     const floorCount = Number.isFinite(requestedWindow) && requestedWindow >= 1
         ? Math.floor(requestedWindow) : p('P-INP-01');
     const options = { preprocessRules, expandReadMacro, excludeVariableUpdates };
-    const input = buildJudgeInput({ chat, targetMessageIndex, contextWindow: floorCount, ...options, includeAuthorMarkup });
+    const input = buildJudgeInput({ chat, targetMessageIndex, contextWindow: floorCount, ...options, includeAuthorMarkup, currentOnly: sliceOrigin });
     const { filterReport } = input;
-    const cardOnlyInitialization = !input.hasMinimumBody && allowCardOnly === true;
-    if (!input.hasMinimumBody && !cardOnlyInitialization) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
+    const clockOnly = !input.hasMinimumBody && !sliceOrigin && Number.isFinite(previousClockEnd)
+        && resolveStoryClock(previousClockEnd, input.storyTimeInput, { elapsedText: input.targetMessage.text }).delta > 0;
+    const cardOnlyInitialization = !input.hasMinimumBody && allowCardOnly === true && !sliceOrigin && !clockOnly;
+    if (!input.hasMinimumBody && !cardOnlyInitialization && !sliceOrigin && !clockOnly) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
 
     const userId = stableUserId(suppliedUserId);
     const known = indexRoles(roles);
-    const userIndex = previousUserIndex(chat, targetMessageIndex);
+    const adjacent = chat[targetMessageIndex - 1];
+    const userIndex = sliceOrigin ? (adjacent?.is_user && !adjacent.is_system && !adjacent.is_hidden ? targetMessageIndex - 1 : -1)
+        : previousUserIndex(chat, targetMessageIndex);
     const userSource = chat[userIndex];
     const userBody = input.contextMessages.find(message => message.messageIndex === userIndex)
         ?? (userSource && { messageIndex:userIndex, name:String(userSource.name || '用户'), isUser:true,
@@ -195,13 +203,13 @@ export function buildJudgeTurn({
     });
     if (cardOnlyInitialization) {
         participants = participants.map(role => ({ ...role, modules: role.modules.filter(key =>
-            (key === 'relationship' && (role.materials?.length || role.relationshipMaterials?.length))
-            || (key === 'personality' && role.materials?.length)) })).filter(role => role.modules.length);
+            (key === 'relationship' && (deferCardMaterials || role.materials?.length || role.relationshipMaterials?.length))
+            || (key === 'personality' && (deferCardMaterials || role.materials?.length))) })).filter(role => role.modules.length);
         if (!participants.length) return { ok: false, reason: 'shortBody', targetMessageIndex, filterReport };
     }
     const historical = input.contextMessages.filter(message => message.messageIndex !== userIndex)
         .map(({ messageIndex, name, text, isUser }) => Object.freeze({ messageIndex, speaker: name, text, isUser }));
-    const firstContextFloor = Math.max(0, targetMessageIndex - floorCount);
+    const firstContextFloor = sliceOrigin ? targetMessageIndex : Math.max(0, targetMessageIndex - floorCount);
     const first = userIndex === -1 ? firstContextFloor : Math.min(firstContextFloor, userIndex);
     return {
         ok: true,
@@ -219,8 +227,13 @@ export function buildJudgeTurn({
             digest: sourceDigest(chat, first, targetMessageIndex, resolveMessageId),
         }),
         frame: Object.freeze({
+            ...(clockOnly && { clockOnly: true }),
             ...(cardOnlyInitialization && { cardOnlyInitialization: true }),
+            ...(sliceOrigin && !input.hasMinimumBody && {sliceOnlyInitialization:true}),
             relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION,
+            relationshipBasisVersion: 1,
+            personalityAnchorValueVersion: 2,
+            emotionTimingVersion: 1,
             desireTimingVersion: CURRENT_DESIRE_TIMING_VERSION,
             desireOpportunityPlanVersion: 1,
             roles: Object.freeze(participants),

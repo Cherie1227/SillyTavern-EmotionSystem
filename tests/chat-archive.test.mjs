@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatArchive } from '../src/platform/chat-archive.js';
 import { ROOT_KEY } from '../src/platform/context.js';
+import { settleTurn } from '../src/domain/turn.js';
+import { parseJudgeResponse } from '../src/judge/response.js';
 
 const options = { currentUserId: 'persona:lin' };
 const chat = (chatId = 'parent') => ({ chatId, characterId: 1, chat: [], chatMetadata: {} });
@@ -110,6 +112,50 @@ test('T-STOR-05 compressed 120-floor archive restores tenth floor and isolates b
     view = await kit.api.open(options);
     assert.equal(view.state, undefined);
     assert.ok(view.diagnostics.some(item => item.code === 'archive-no-analysis-history'));
+});
+
+test('旧 PAD 共用引句和运动档名压缩后仍可重放，新楼只替换有独立证据的数值（R-STOR-04）', async () => {
+    const context = chat();
+    const openArchive = source => createChatArchive({
+        getContext: () => source, rulesVersion: 'test-rules', hotLimit: 1, reduce: settleTurn, save: async () => {},
+    });
+    const archive = openArchive(context);
+    const characterId = 'xu';
+    const firstQuote = '许秋在屋里来回走动，眉头一直紧锁。';
+    const nextQuote = '听到好消息后，许秋终于松了口气。';
+    const frame = (view, index, text) => ({
+        ...options, roles: [{ characterId, modules: ['state'] }],
+        current: [{ messageRef: view.turnId, messageIndex: index, speakerId: characterId, isUser: false, text }],
+    });
+    context.chat.push(message(firstQuote, 'old'));
+    const oldView = await archive.open(options);
+    const oldEvidence = { messageRef: oldView.turnId, quote: firstQuote };
+    const oldInput = { frame: frame(oldView, 0, firstQuote), sections: { state: { characters: [{
+        characterId, pad: { p: '偏低', a: '偏高', ...oldEvidence }, motion: '背景', motionEvidence: oldEvidence,
+    }] } } };
+    await archive.commit(oldView, { input: oldInput });
+
+    context.chat.push(message(nextQuote, 'new'));
+    const newView = await archive.open(options);
+    const nextFrame = frame(newView, 1, nextQuote);
+    const response = { state: { characters: [{ characterId,
+        pad: { p: { value: 13, messageRef: newView.turnId, quote: nextQuote } },
+    }] } };
+    const decoded = parseJudgeResponse(JSON.stringify(response), nextFrame);
+    assert.deepEqual(decoded.diagnostics, []);
+    await archive.commit(newView, { input: { frame: nextFrame, sections: decoded.sections } });
+    assert.ok(context.chatMetadata[ROOT_KEY].archive.records[0].packed);
+
+    const restoredContext = JSON.parse(JSON.stringify(context));
+    const restored = openArchive(restoredContext);
+    const latest = await restored.open(options);
+    assert.deepEqual(latest.state.characters.xu.realtime.pad, { p: 13, a: 40, d: 0 });
+    assert.equal(latest.state.characters.xu.realtime.motion, 20);
+    restoredContext.chat.pop();
+    const older = await restored.open(options);
+    assert.deepEqual(older.state.characters.xu.realtime.pad, { p: -40, a: 40, d: 0 });
+    assert.equal(older.state.characters.xu.realtime.motion, 20);
+    assert.deepEqual(older.storedInput, oldInput);
 });
 
 test('D9 fails closed on duplicate identities, changed player, stale jobs, failed saves and credentials（R-STOR-06）', async () => {

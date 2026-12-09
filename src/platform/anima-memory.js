@@ -124,18 +124,26 @@ function cancellableRead(task, signal) {
 }
 
 async function readChapters(helper, context) {
-    if (!helper?.getChatWorldbookName || !helper.getWorldbook) return [];
-    const book = await helper.getChatWorldbookName('current');
-    if (!book) return [];
-    const entries = await helper.getWorldbook(book);
+    const boundBook = context.chatMetadata?.world_info;
+    let entries;
+    if (typeof boundBook === 'string' && boundBook.trim() && typeof context.loadWorldInfo === 'function') {
+        const material = await context.loadWorldInfo(boundBook);
+        if (!material?.entries || typeof material.entries !== 'object') throw new Error('anima-worldbook-unavailable');
+        entries = Object.values(material.entries);
+    } else if (helper?.getChatWorldbookName && helper.getWorldbook) {
+        const book = boundBook || await helper.getChatWorldbookName('current');
+        if (book) entries = await helper.getWorldbook(book);
+    }
     const rows = [];
     for (const entry of entries ?? []) {
-        if (entry?.extra?.createdBy !== 'anima_summary' || !Array.isArray(entry.extra.history)) continue;
+        const metadata = [entry?.extra, entry?.extensions].find(extra => extra?.createdBy === 'anima_summary'
+            && Array.isArray(extra.history));
+        if (!metadata) continue;
         const blocks = new Map();
         for (const match of String(entry.content ?? '').matchAll(/<(\d+(?:_\d+)?)>([\s\S]*?)<\/\1>/gu)) {
             blocks.set(match[1], match[2]);
         }
-        for (const item of entry.extra.history) {
+        for (const item of metadata.history) {
             const id = String(item?.unique_id ?? item?.index ?? '');
             if (chatFile(item?.source_file) !== chatFile(context.chatId) || !blocks.has(id)) continue;
             rows.push({ ...item, index: id, text: blocks.get(id) });
@@ -150,24 +158,29 @@ async function readCollection(context, collection, fetchImpl, signal) {
         headers.set('Content-Type', 'application/json');
         const response = await fetchImpl(ROOT + path, { method: 'POST', credentials: 'same-origin',
             cache: 'no-store', redirect: 'error', headers, signal, body: JSON.stringify(payload) });
-        if (!response.ok || !response.body) return null;
+        if ([404,405].includes(response.status)) return null;
+        if (!response.ok || !response.body) throw new Error('anima-memory-export');
         if (Number(response.headers.get('content-length')) > MAX_TRANSFER) {
             await response.body.cancel();
             throw new RangeError('anima-memory-size');
         }
         return limitedBytes(response.body, MAX_TRANSFER, signal);
     }
-    const json = await post('/bm25/export_single', { libName: collection });
-    if (json) {
-        const pack = JSON.parse(decoder.decode(json));
-        const docs = pack?.success === true && pack.data?.storedFields;
-        if (docs && typeof docs === 'object') {
-            const rows = Object.values(docs).filter(row => typeof row?.text === 'string' && row.text.trim());
-            if (rows.length) return { rows, source: 'bm25' };
-        }
-    }
-    const zip = await post('/export_collection', { collectionId: collection });
-    return zip ? { rows: await vectorRecords(zip, signal), source: 'vector' } : { rows: [], source: null };
+    // The two indexes can have different coverage after a migration or partial indexing.
+    const [lexical, vector] = await Promise.allSettled([
+        post('/bm25/export_single', {libName: collection}).then(bytes => {
+            if (!bytes) return [];
+            const pack = JSON.parse(decoder.decode(bytes));
+            return pack.success && pack.data?.storedFields ? Object.values(pack.data.storedFields) : [];
+        }),
+        post('/export_collection', {collectionId: collection}).then(bytes => bytes ? vectorRecords(bytes,signal) : []),
+    ]);
+    signal?.throwIfAborted();
+    const lex = lexical.status === 'fulfilled' ? lexical.value : [];
+    const vec = vector.status === 'fulfilled' ? vector.value : [];
+    const failed = [lexical, vector].find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    return {rows:[...lex,...vec], source:lex.length ? vec.length ? 'bm25+vector' : 'bm25' : vec.length ? 'vector' : null};
 }
 
 /** Reads summary candidates, without executing Anima or altering either extension's archive. */
@@ -177,7 +190,7 @@ export async function readAnimaMemories({ context, collectionId, signal, fetchIm
     const chatId = chatFile(context.chatId);
     if (!chatId) return { status: 'unavailable', items: [], collection: null };
     signal?.throwIfAborted();
-    // Chapter ranges locate historical floors; the recall container is never read.
+    // Persisted summary chapters and search indexes are independent of per-turn recall.
     const [book, db] = await cancellableRead(Promise.allSettled([
         readChapters(tavernHelper, context),
         collection && fetchImpl ? readCollection(context, collection, fetchImpl, signal) : null,
@@ -185,24 +198,35 @@ export async function readAnimaMemories({ context, collectionId, signal, fetchIm
     signal?.throwIfAborted();
     const chapters = book.status === 'fulfilled' ? book.value : [];
     const database = db.status === 'fulfilled' ? db.value : null;
+    if (db.status === 'rejected' || book.status === 'rejected') {
+        const oversized = db.status === 'rejected' && db.reason?.message === 'anima-memory-size';
+        return {status:oversized ? 'tooLarge' : 'incomplete',items:[],collection};
+    }
     const candidates = new Map();
+    const conflicts = new Set();
     for (const row of [...(database?.rows ?? []), ...chapters]) {
         if (typeof row?.text !== 'string' || !row.text.trim()) continue;
         if (row.doc_name || (row._source_db && row._source_db !== collection)) continue;
         if (row.source_file && chatFile(row.source_file) !== chatId) continue;
         const text = row.text.trim();
+        const batch = row.batch_id;
+        const rawId = row.unique_id ?? row.index ?? row.id ?? '';
+        const key = JSON.stringify([String(batch ?? String(rawId).split('_')[0]), rawId === '' ? text : String(rawId)]);
         if (row.range_start !== undefined || row.range_end !== undefined) {
             if (!limits(row.range_start, row.range_end)) {
-                if (candidates.get(text)?.start === undefined) candidates.delete(text);
+                if (candidates.get(key)?.start === undefined) candidates.delete(key);
                 continue;
             }
         }
-        const item = { text, batch: row.batch_id, id: String(row.index ?? row.id ?? ''),
+        const item = { text, batch, id: String(rawId),
             ...(limits(row.range_start, row.range_end) && { start: row.range_start, end: row.range_end }) };
-        if (item.start !== undefined || !candidates.has(text)) candidates.set(text, item);
+        const prior = candidates.get(key);
+        if (prior && (prior.text !== text || (prior.start !== undefined && item.start !== undefined
+            && (prior.start !== item.start || prior.end !== item.end)))) conflicts.add(key);
+        if (!prior || item.start !== undefined) candidates.set(key, item);
     }
+    for (const key of conflicts) candidates.delete(key);
     const items = [...candidates.values()];
-    const exceeded = db.status === 'rejected' && db.reason?.message === 'anima-memory-size';
-    const status = items.length ? 'available' : exceeded ? 'tooLarge' : 'unavailable';
-    return { status, items, collection, source: database?.source ?? (chapters.length ? 'chapters' : null) };
+    const status = items.length ? 'available' : 'unavailable';
+    return { status, items, collection, conflicts:conflicts.size, source: database?.source ?? (chapters.length ? 'chapters' : null) };
 }

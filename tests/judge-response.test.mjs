@@ -149,14 +149,17 @@ test('emotion target is stripped with missing, unknown or cross-message attribut
 test('one bad state field does not retract evidenced siblings（R-CALL-06）', () => {
     const result = resolve({ state: entry({
         characterId: 'actor',
-        pad: { p: '偏高', a: 101, ...observation('许秋一路奔跑') },
-        motion: '强烈',
+        pad: {
+            p: { value: 37, ...observation('许秋一路奔跑') },
+            a: { value: 101, ...observation('许秋一路奔跑') },
+        },
+        motion: 89,
         motionEvidence: observation('我替你解释。'),
         stressDelta: { amount: '12', cause: '跑动', ...observation('许秋一路奔跑') },
         fatigueDelta: { amount: 8.5, cause: '跑动', ...observation('累得坐下') },
     }) });
     const [state] = result.sections.state.characters;
-    assert.equal(state.pad.p, '偏高');
+    assert.equal(state.pad.p, 37);
     assert.equal(state.pad.a, undefined);
     assert.equal(state.motion, undefined);
     assert.equal(state.stressDelta, undefined);
@@ -186,26 +189,41 @@ test('PAD readings retain exact evidence per axis and motion accepts evidenced r
     assert.equal(state.motionEvidence.quote, '他停下来坐着休息。');
 });
 
-test('grouped PAD evidence still validates numbers and legacy labels independently of per-axis evidence（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
+test('新判定只写入有本轴数值与原句的 PAD，旧式共享原句不能补齐缺项（R-TST-05）', () => {
     const shared = observation('许秋没什么特别的感觉。');
     const current = [{ messageRef: 'a', speakerId: 'actor', text: shared.quote + '他松开了握把。' }];
-    const mixed = {
-        p: 0, a: '中等', d: { value: -21, ...observation('他松开了握把。') }, ...shared,
-    };
+    const d = { value: -21, ...observation('他松开了握把。') };
     const read = pad => resolve({ state: entry({ characterId: 'actor', pad }) }, { current }).sections.state.characters[0].pad;
-    const pad = read(mixed);
-    assert.deepEqual([pad.p, pad.a, pad.d, pad.quote], [0, '中等', -21, shared.quote]);
-    assert.deepEqual(Object.keys(pad.evidenceByAxis), ['d']);
-    assert.equal(read({ ...mixed, d: { value: -21 } }).d, undefined);
-    const missingGroup = read({ ...mixed, messageRef: 'old' });
-    assert.equal(missingGroup.p, undefined);
-    assert.equal(missingGroup.d, -21);
-    assert.equal(missingGroup.quote, undefined);
+    for (const invalid of [0, '中等', { value: '中等', ...shared }, { value: 0 },
+        { value: 0, messageRef: 'old', quote: shared.quote }, { value: 0, messageRef: 'a' }]) {
+        const pad = read({ p: invalid, a: { value: 0, ...shared }, d, ...shared });
+        assert.deepEqual([pad.p, pad.a, pad.d], [undefined, 0, -21]);
+        assert.deepEqual(Object.keys(pad.evidenceByAxis), ['a', 'd']);
+        assert.equal(pad.evidenceByAxis.a.quote, shared.quote);
+        assert.equal(pad.evidenceByAxis.d.quote, d.quote);
+        assert.equal(pad.quote, undefined);
+    }
+});
+
+test('同档的两份新判定分别保留模型给出的 PAD 和运动整数（R-TST-05）', () => {
+    const pleasure = observation('许秋对这个成绩很满意。');
+    const activity = observation('他奋力冲向终点。');
+    const current = [{ messageRef: 'a', speakerId: 'actor', text: pleasure.quote + activity.quote }];
+    for (const [p, motion] of [[26, 86], [39, 92]]) {
+        const { sections, diagnostics } = resolve({ state: entry({
+            characterId: 'actor', pad: { p: { value: p, ...pleasure } }, motion, motionEvidence: activity,
+        }) }, { current, roles: [{ ...actor, modules: ['state'] }] });
+        assert.deepEqual(diagnostics, []);
+        assert.equal(sections.state.characters[0].pad.p, p);
+        assert.equal(sections.state.characters[0].motion, motion);
+    }
 });
 
 test('out-of-range, fractional, null or string readings are dropped without inventing a value（v2 §5.5 实时状态，自包含用例 R-TST-05）', () => {
     const source = observation('许秋一路奔跑');
-    for (const [invalidPad, invalidMotion] of [[-101, -1], [101, 101], [1.2, 1.2], ['0', '0'], [null, null]]) {
+    for (const [invalidPad, invalidMotion] of [
+        [-101, -1], [101, 101], [1.2, 1.2], ['0', '0'], ['偏高', '强烈'], [null, null],
+    ]) {
         const result = resolve({ state: entry({
             characterId: 'actor', pad: { p: { value: invalidPad, ...source }, a: { value: 80, ...source } },
             motion: invalidMotion, motionEvidence: source,

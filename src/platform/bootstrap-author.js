@@ -23,7 +23,7 @@ function replaceReadings(values, mentioned, readings) {
 /** Current, most recent eligible history, then registered prior snapshot.
  * Evidence from previous floors stays addressed to its own source message. */
 export function bootstrapAuthorStatuses(context, turn, { sources, enabled, history = turn.frame.bootstrapHistory ?? [],
-    resolveMessageId, previousStatuses = [], preprocessRules, excludeVariableUpdates }) {
+    resolveMessageId, previousStatuses = [], preprocessRules, excludeVariableUpdates, progressByActor }) {
     const { frame } = turn;
     const current = frame.current.at(-1);
     const result = new Map();
@@ -93,7 +93,8 @@ export function bootstrapAuthorStatuses(context, turn, { sources, enabled, histo
         }
         if (current.speakerId === id) {
             const seenFields = new Set();
-            const [live] = readAuthorStatus(frame, { sources: [source], activeText: turn.authorMarkup, seenFields });
+            const [live] = readAuthorStatus(frame, { sources: [source], activeText: turn.authorMarkup, seenFields,
+                progress:progressByActor?.get(id) });
             const readings = (live?.readings ?? []).map(reading => ({ ...reading, messageIndex: current.messageIndex }));
             replaceReadings(values, seenFields, readings);
         }

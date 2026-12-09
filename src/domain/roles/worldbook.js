@@ -87,7 +87,7 @@ export function worldbookRoleRows(book, data) {
         const disabled = Boolean(entry.disable || entry.disabled);
         const markers = [title, ...keys, content].join('\n');
         const narrativeArchive = entry.sourceType === 'anima-history' || entry.sourceType === 'anima-knowledge'
-            || /[<\[]\/?ANIMA_(?:Chat_History|Knowledge)_Container(?=[\s>\]])/iu.test(markers);
+            || /[<\[]\/?ANIMA_(?:Chat_History|Knowledge)_Container(?=[\s>\]])|<\/?(?:recalledMemories|immediateHistory)\b/iu.test(markers);
         const entryId = JSON.stringify([book, String(uid)]);
         return [{
             entryId, book, title, keys, content, keysAreRegex, disabled,
@@ -112,7 +112,7 @@ function matchesKnownName(role, key) {
         || (Array.isArray(role.aliases) && role.aliases.some(alias => nameKey(alias) === key));
 }
 
-export function worldbookImportCandidates(entries, knownCharacters, importedRoles = []) {
+export function worldbookImportCandidates(entries, knownCharacters, importedRoles = [], interpretations) {
     const characters = normalizeKnownCharacters([...knownCharacters, ...importedRoles]);
     const known = characters.filter(character => character.characterKind !== 'user');
     const { otherEntries } = suggestRoleImport({
@@ -127,11 +127,18 @@ export function worldbookImportCandidates(entries, knownCharacters, importedRole
     }
     return otherEntries.map(entry => {
         const hint = entry.sourceMatch;
-        const declaredName = entry.declaredName;
-        const matched = hint.status === 'matched' && known.find(role => role.characterId === hint.characterId);
+        const person = interpretations?.get(entry.entryId)?.person;
+        const attested = entry.canImport && typeof person?.reason === 'string' && person.reason.trim()
+            && typeof person.quote === 'string' && person.quote.trim() && entry.content.includes(person.quote);
+        const excluded = attested && person.excluded === true;
+        const semanticName = attested && !excluded && typeof person.name === 'string'
+            && person.name.trim() === person.name && person.name.length > 0 && person.name.length <= 80
+            && !/[\u0000-\u001f\u007f]/u.test(person.name) && person.quote.includes(person.name) && person.quote.trim() !== person.name;
+        const declaredName = excluded ? '' : semanticName ? person.name : entry.declaredName;
+        const matched = !excluded && !semanticName && hint.status === 'matched' && known.find(role => role.characterId === hint.characterId);
         const declaredKey = nameKey(declaredName);
         const declared = declaredKey ? characters.filter(role => matchesKnownName(role, declaredKey)) : [];
-        const conflicting = hint.status === 'ambiguous' || declared.length > 1
+        const conflicting = (!semanticName && !excluded && hint.status === 'ambiguous') || declared.length > 1
             || Boolean(declaredKey && matched && !matchesKnownName(matched, declaredKey));
         const existing = conflicting ? null : declared[0] || matched;
         const confirmedRoles = importedEntries.get(entry.entryId) ?? [];

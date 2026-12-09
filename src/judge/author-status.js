@@ -59,23 +59,50 @@ function cellEvidence(message, cell, value, sourceId, panel) {
     return null;
 }
 
-function stageRows(cell, stage, sourceId, message, panel) {
+function readProgress(cell, tail, proposals, message, sourceId) {
+    const matches = (proposals ?? []).filter(row => row?.parentKey === cell.key);
+    const item = matches.length === 1 ? matches[0] : null;
+    if (!item || !Array.isArray(item.children)) return null;
+    if (item.exclusion && nonempty(item.exclusion.reason) && nonempty(item.exclusion.quote)
+        && cell.value.includes(item.exclusion.quote) && !item.children.length) return [];
+    const children = [];
+    for (const child of item.children) {
+        if (!child || ![child.key,child.rawText,child.quote,child.reason].every(nonempty)
+            || child.key === cell.key || !tail.includes(child.quote) || !child.quote.includes(child.key)
+            || item.children.filter(other => other?.key === child.key).length !== 1) continue;
+        const offset = child.quote.indexOf(child.rawText, child.quote.indexOf(child.key) + child.key.length);
+        if (offset < 0) continue;
+        // Do not turn 12%, 12/20, or 120 into a different printed quantity.
+        const at = tail.indexOf(child.quote) + offset;
+        const next = tail[at + child.rawText.length];
+        if (/[\d.％%/／]/u.test(tail[at - 1] ?? '') ||
+            (next && (/[%％/／.]/u.test(next) || !/[\s\p{P}]/u.test(next)))) continue;
+        const evidence = evidenceFor(message, child.quote, sourceId);
+        if (evidence) children.push({ key:child.key, rawText:child.rawText, parentKey:cell.key, ...evidence });
+    }
+    return children.length ? children : null;
+}
+
+function stageRows(cell, stage, sourceId, message, panel, progress) {
     const evidence = cellEvidence(message, cell, stage.literal, sourceId, panel);
     if (!evidence) return [];
     const rows = [{ key: cell.key, stageName: stage.name, stageNumber: stage.number, ...evidence }];
     const rest = cell.value.slice(stage.literal.length);
+    const children = readProgress(cell, rest, progress, message, sourceId);
+    if (children?.length === 0) return rows;
+    if (children) rows.push(...children);
     const annotation = /^\s*[（(]([^）)]*)[）)]/u.exec(rest);
     for (const reading of annotation?.[1].matchAll(progressPattern) ?? []) {
         const [, key, rawText, current, , target] = reading;
         if (!Number.isSafeInteger(Number(current)) || !Number.isSafeInteger(Number(target)) || Number(target) === 0) continue;
         const quote = reading[0].replace(/^[｜|；;，,]\s*/u, '');
         const basis = evidenceFor(message, quote, sourceId);
-        if (basis) rows.push({ key, rawText, parentKey: cell.key, ...basis });
+        if (basis && !rows.some(row => row.key === key)) rows.push({ key, rawText, parentKey: cell.key, ...basis });
     }
     return rows;
 }
 
-function resolvedRows(rendered, template, stages, sourceId, fields, message) {
+function resolvedRows(rendered, template, stages, sourceId, fields, message, progress) {
     const rows = [];
     for (const field of template.cells) {
         const definition = fields.find(item => item.key === field.key);
@@ -86,7 +113,7 @@ function resolvedRows(rendered, template, stages, sourceId, fields, message) {
         const [cell] = occurrences;
         if (definition.kind === 'stage') {
             const stage = stageReading(cell.value, stages);
-            if (stage) rows.push(...stageRows(cell, stage, sourceId, message, rendered));
+            if (stage) rows.push(...stageRows(cell, stage, sourceId, message, rendered, progress));
             continue;
         }
         if (definition.kind !== 'number') continue;
@@ -122,7 +149,7 @@ function liveStatusMarkup(markup) {
 }
 
 /** Read author-owned cells only from retained markup of the active role reply. */
-export function readAuthorStatus(frame, { sources = [], activeText, seenFields, requirePlayerTitle = false } = {}) {
+export function readAuthorStatus(frame, { sources = [], activeText, seenFields, requirePlayerTitle = false, progress } = {}) {
     const message = frame.current?.at(-1);
     const characterId = message?.speakerId;
     if (!nonempty(activeText) || !nonempty(characterId) || message.isUser !== false
@@ -146,7 +173,7 @@ export function readAuthorStatus(frame, { sources = [], activeText, seenFields, 
                 if (candidates.some(rendered => rendered.cells.some(cell => cell.key === field.key))) seenFields.add(field.key);
             }
             if (candidates.length !== 1) continue;
-            for (const row of resolvedRows(candidates[0], panel, stages, sourceId, declared, message)) {
+            for (const row of resolvedRows(candidates[0], panel, stages, sourceId, declared, message, progress)) {
                 if (!byKey.has(row.key)) byKey.set(row.key, new Map());
                 byKey.get(row.key).set(row.evidenceId, row);
             }

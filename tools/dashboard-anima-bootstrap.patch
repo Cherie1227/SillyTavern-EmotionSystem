@@ -1,0 +1,46 @@
+--- a/src/bootstrap-panel.tsx
++++ b/src/bootstrap-panel.tsx
+@@ -6,7 +6,7 @@
+ 
+ const DRAFT_KEY = 'hearttrace.emotion-system.bootstrap.draft.v1'
+ const HISTORY_OPTIONS = [
+-  { value: 'quick' as const, title: '快速建档 · 最近楼层', description: '读取近期正文，适合较快开始；可用 ANIMA 辅助定位需要回看的早期原文。' },
++  { value: 'quick' as const, title: '快速建档', description: '默认读取最近楼层。也可选用本聊天的 Anima 切片建档。' },
+   { value: 'fromNow' as const, title: '从本楼开始', description: '不回看此前聊天，只从当前接入楼建立后续状态。' },
+   { value: 'full' as const, title: '完整回看 · 当前分支', description: '逐层读取当前楼之前的有效正文，再由插件执行历史核对和本轮判定。' },
+ ]
+@@ -72,7 +72,7 @@
+       const result = await onAnima(actor[0].id)
+       setOffers(result)
+       setSelectedOffer(-1)
+-      onStatus(result.length ? `找到 ${result.length} 条可核对的关系背景，请选择是否采用。` : '本聊天没有可核对的关系背景；仍可手动填写。')
++      onStatus(result.length ? `找到 ${result.length} 条相关切片，可选作补充背景。` : '未找到同时提到这两人的切片。')
+     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+     finally { setLoadingOffers(false) }
+   }
+@@ -107,19 +107,19 @@
+         </fieldset>
+         {draft.mode === 'full' && <div className="bootstrap-cost"><FileSearch size={18} /><div><strong>全文核对需要模型参与</strong><p>{embedded ? '实际楼层、批次和调用次数以插件执行时的有效正文为准；可能产生多次模型调用费用，本页面不预先虚构估算。' : '插件会按真实历史有效文字计算回看楼层、批次与模型调用。本原型未连接聊天，不伪造楼数或调用数。'}</p></div></div>}
+         {draft.mode === 'quick' && <div className="bootstrap-anima">
+-          <Toggle checked={draft.useAnima} disabled={Boolean(selection) || busy} onChange={checked => update({ useAnima: checked })} label="参考本聊天的 Anima 记忆" description="辅助定位相关早期原文；仍以可核对的真实消息为准，不直接采用摘要。" />
++          <Toggle checked={draft.useAnima} disabled={Boolean(selection) || busy} onChange={checked => update({ useAnima: checked })} label="使用本聊天的 Anima 全量切片建档" description="读取接入点之前的切片建立初始状态。后续按新楼层更新。" />
+           {draft.useAnima && <div className="bootstrap-anima-detail">
+             {actor.length === 1 ? <>
+-              <Button icon={loadingOffers ? LoaderCircle : FileSearch} disabled={Boolean(selection) || busy || loadingOffers || !onAnima} title={onAnima ? '从当前聊天查找可核对的关系背景' : '只有插件宿主才能检索真实 ANIMA；原型不生成伪造结果'} onClick={() => void findOffers()}>{loadingOffers ? '正在核对记忆' : '查找可核对的关系背景'}</Button>
++              <Button icon={loadingOffers ? LoaderCircle : FileSearch} disabled={Boolean(selection) || busy || loadingOffers || !onAnima} title={onAnima ? '从当前聊天查看关系背景切片' : '只有插件宿主才能检索真实 ANIMA；原型不生成伪造结果'} onClick={() => void findOffers()}>{loadingOffers ? '正在核对记忆' : '查看关系背景切片'}</Button>
+               {!onAnima && <small>需在插件内检索；原型不会伪造记忆、原文或匹配结果。</small>}
+-              {offers.length > 0 && <div className="settings-field"><label htmlFor="bootstrap-anima-offer">可核对的关系背景（选填）</label><select id="bootstrap-anima-offer" value={selectedOffer} disabled={Boolean(selection) || busy} onChange={event => { setSelectedOffer(Number(event.target.value)); setError('') }}><option value={-1}>不选用记忆背景</option>{offers.map((offer, index) => <option value={index} key={`${offer.messageIndex}-${index}`}>第 {offer.messageIndex + 1} 楼 · {offer.text}</option>)}</select><small>仅选用当前检索结果；插件保存时会再次核对角色、玩家与原文位置。</small></div>}
+-            </> : <p><Info size={15} />选择一位角色后，可在插件内查找该角色与当前玩家的可核对关系背景。</p>}
++              {offers.length > 0 && <div className="settings-field"><label htmlFor="bootstrap-anima-offer">关系背景切片（选填）</label><select id="bootstrap-anima-offer" value={selectedOffer} disabled={Boolean(selection) || busy} onChange={event => { setSelectedOffer(Number(event.target.value)); setError('') }}><option value={-1}>不选用记忆背景</option>{offers.map((offer, index) => <option value={index} key={`${offer.messageIndex}-${index}`}>{offer.text}</option>)}</select><small>选中的切片作为这两人的补充背景。</small></div>}
++            </> : <p><Info size={15} />选择单个角色可查看与当前玩家相关的切片。</p>}
+           </div>}
+         </div>}
+         {draft.mode !== 'fromNow' && <div className="bootstrap-background">
+-          {actor.length === 1 ? <div className="settings-field"><label htmlFor="bootstrap-background">自行填写的关系背景（选填） · {actor[0].name} → {currentUserName}</label><textarea id="bootstrap-background" rows={3} maxLength={2000} disabled={Boolean(selection) || busy || selectedOffer >= 0} value={selectedOffer >= 0 ? '' : draft.backgroundFact} onChange={event => update({ backgroundFact: event.target.value })} placeholder={selectedOffer >= 0 ? '已选择可核对的 ANIMA 背景，改用手动背景请先取消选择。' : '例如：两人曾经交往，后来分手。'} /><small>{selectedOffer >= 0 ? '本次使用上方选中的原文背景' : `${[...draft.backgroundFact].length} / 2000 字 · 只作为这位角色对当前玩家的背景补充`}</small></div> : <p className="bootstrap-background-empty">只选择一位角色时，可另外填写该角色对当前玩家的关系背景。</p>}
++          {actor.length === 1 ? <div className="settings-field"><label htmlFor="bootstrap-background">自行填写的关系背景（选填） · {actor[0].name} → {currentUserName}</label><textarea id="bootstrap-background" rows={3} maxLength={2000} disabled={Boolean(selection) || busy || selectedOffer >= 0} value={selectedOffer >= 0 ? '' : draft.backgroundFact} onChange={event => update({ backgroundFact: event.target.value })} placeholder={selectedOffer >= 0 ? '已选关系背景切片。' : '例如：两人曾经交往，后来分手。'} /><small>{selectedOffer >= 0 ? '本次使用上方选中的切片' : `${[...draft.backgroundFact].length} / 2000 字 · 只作为这位角色对当前玩家的背景补充`}</small></div> : <p className="bootstrap-background-empty">只选择一位角色时，可另外填写该角色对当前玩家的关系背景。</p>}
+         </div>}
+-        {selection && <div className="bootstrap-locked"><LockKeyhole size={16} /><p>已保存：{option.title}{selection.useAnima ? ' · 参考 ANIMA' : ''} · {selection.roleIds.length} 位角色。此处不会静默更改历史范围；如需补全或重建，请使用插件的明确重建流程。</p></div>}
++        {selection && <div className="bootstrap-locked"><LockKeyhole size={16} /><p>已保存：{option.title}{selection.useAnima ? ' · 使用 Anima 全量切片' : ''} · {selection.roleIds.length} 位角色。此处不会静默更改历史范围；如需补全或重建，请使用插件的明确重建流程。</p></div>}
+         {error && <p className="role-inline-feedback error" role="alert">{error}</p>}
+         {!selection && <div className="role-bootstrap-actions"><p>{embedded ? `本次名单：${actor.length} 位非玩家角色 · 保存到当前聊天` : `当前示例名单：${actor.length} 位非玩家角色 · 只保存到当前浏览器`}</p><Button variant="primary" icon={busy ? LoaderCircle : Save} disabled={busy || !actor.length} onClick={() => void save()}>{busy ? '正在保存建档选择' : '保存建档选择'}</Button></div>}
+       </div>

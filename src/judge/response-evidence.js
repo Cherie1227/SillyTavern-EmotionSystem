@@ -51,6 +51,10 @@ export function backgroundProvenance(frame, note) {
 }
 
 export function exactEvidence(record, context) {
+    if (record?.occurrence === 'recalled') {
+        context.report('repeated-past-event');
+        return null;
+    }
     const { messageRef, quote } = record ?? {};
     const message = context.current.get(messageRef);
     if (message && nonempty(quote) && message.text.includes(quote) && withinEvidenceExcerpt(message, quote)) {
@@ -70,9 +74,18 @@ export function exactEvidence(record, context) {
             context.report('private-evidence-other-observer');
             return null;
         }
+        const fragment = record.factQuote;
+        if (fragment !== undefined && (!nonempty(fragment) || !quote.includes(fragment)
+            || quote.indexOf(fragment) !== quote.lastIndexOf(fragment))) {
+            context.report('invalid-fact-quote');
+            return null;
+        }
+        const factStart = fragment ? start + quote.indexOf(fragment) : start;
         return {
             messageRef, quote, passageStart: start, passageEnd: end,
-            evidenceId: passageEvidenceId(message, context.characterId ?? record.characterId, start, end),
+            ...(fragment && { factQuote: fragment }),
+            evidenceId: passageEvidenceId(message, context.characterId ?? record.characterId, factStart,
+                fragment ? factStart + fragment.length : end),
         };
     }
     context.report('invalid-evidence');
@@ -147,11 +160,37 @@ function nameAlternatives(names) {
     return names.sort((a, b) => b.length - a.length).map(escapeRegex).join('|');
 }
 
+// A semantic decision binds its participants and predicate to this occurrence.
+// A reported counterfactual, wrong participant, or an invented quote cannot
+// fall through to a matching legacy phrase.
+function sceneAttribution(basis, evidence, context, actorId, expectedKind, targetId) {
+    if (!isRecord(basis)) return undefined;
+    const message = context.current.get(evidence.messageRef);
+    const quote = evidence.quote;
+    if (!message || basis.actual === false || (basis.actorId && basis.actorId !== actorId)
+        || (basis.kind && basis.kind !== expectedKind) || (targetId && basis.targetId && basis.targetId !== targetId)) return false;
+    if (basis.actual !== true || basis.kind !== expectedKind || !nonempty(basis.factQuote)
+        || !nonempty(basis.actorQuote) || (targetId && !nonempty(basis.targetQuote))) return undefined;
+    const fact = basis.factQuote.trim();
+    if (!quote.includes(fact) || !quote.includes(basis.actorQuote) || !ownerNames(actorId, context).includes(basis.actorQuote)
+        || (targetId && (!quote.includes(basis.targetQuote) || !ownerNames(targetId, context).includes(basis.targetQuote)))
+        || fact === basis.actorQuote || fact === basis.targetQuote) return false;
+    const before = message.text.slice(0, evidence.passageStart).split(/[。！？!?；;\n]/u).at(-1);
+    const after = message.text.slice(evidence.passageEnd).split(/[。！？!?；;\n]/u)[0];
+    const factContext = (before + quote.slice(0, quote.indexOf(fact) + fact.length)).split(/[。！？!?；;\n]/u).at(-1);
+    if (/(?:如果|假如|假设|要是|假想|梦见|想象中|并未发生|\b(?:if|imagined)\b)/iu.test(factContext)) return false;
+    if (/(?:如果|假如|假设|想象|听说|梦见|并非|要是|would have|imagined)\s*$/iu.test(before)
+        || /^(?:只是猜测|并未发生|只是想象)/u.test(after)) return false;
+    return true;
+}
+
 /** Limit this floor to an observed separation of the actual actor/player pair. */
 export function witnessedSeparation(characterId, observation, context) {
     if (observation?.targetId !== context.currentUserId || !context.separationEligible?.includes(characterId)) return null;
     const evidence = exactEvidence(observation, context);
     if (!evidence) return null;
+    const attribution = sceneAttribution(observation.basis, evidence, context, characterId, 'apart', context.currentUserId);
+    if (attribution !== undefined) return attribution ? { ...evidence, targetId: context.currentUserId } : null;
     const owners = ownerNames(characterId, context);
     const players = ownerNames(context.currentUserId, context);
     const message = context.current.get(evidence.messageRef);
@@ -189,7 +228,17 @@ export function verifiedPersonalitySource(characterId, record, evidence, context
     const verified = context.verifyPersonalitySource?.({ characterId, record, message });
     if (verified === 'user' || verified === 'nonUser') return verified;
     if (record.sourceTag === 'user' && message.isUser === true) return 'user';
-    if (record.sourceTag !== 'nonUser' || message.speakerId !== characterId || message.isUser) return;
+    if (record.sourceTag !== 'nonUser' || message.isUser) return;
+    const basis = record.sourceBasis;
+    if (basis) {
+        const other = basis.targetId;
+        if (other === context.currentUserId || other === characterId || basis.kind === 'user') return;
+        if (basis.kind === 'solo' || (basis.kind === 'nonUser' && other && ownerNames(other, context).length)) {
+            const attributed = sceneAttribution(basis, evidence, context, characterId, basis.kind, other);
+            if (attributed !== undefined) return attributed ? 'nonUser' : undefined;
+        } else if (basis.actual === false || other) return;
+    }
+    if (message.speakerId !== characterId) return;
     const actors = ownerNames(characterId, context);
     if (!actors.length) return;
     const actor = '(?:' + nameAlternatives(actors) + ')';
@@ -235,8 +284,10 @@ export function hasExplicitEmotionTarget(characterId, evidence, context, actorId
 
 // Membership in an emotion quote suffices to retain its general observation.
 // For the directed cross-scene channel, also bind the actor to that addressee.
-export function directedEmotionTarget(actorId, targetId, evidence, context) {
+export function directedEmotionTarget(actorId, targetId, evidence, context, basis) {
     if (typeof context.verifyEmotionTarget === 'function') return true; // Already checked for this actor and evidence.
+    const attribution = sceneAttribution(basis, evidence, context, actorId, 'directed', targetId);
+    if (attribution !== undefined) return attribution;
     const actors = ownerNames(actorId, context), targets = ownerNames(targetId, context);
     if (!actors.length || !targets.length) return false;
     const actor = '(?:' + nameAlternatives(actors) + ')', target = '(?:' + nameAlternatives(targets) + ')';

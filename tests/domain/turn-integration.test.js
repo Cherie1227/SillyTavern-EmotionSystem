@@ -173,7 +173,7 @@ test('T-INT-13 a removed actor keeps its values, ages at the actual clock and re
     const fact = { messageRef: 'base', quote };
     const previous = decodeTurn(undefined, base, {
         emotion: { characters: [{ characterId, roots: [{ rootId: 'anxiety', stimulus: [{ ...fact, sourceId: '担心', strength: 85 }] }] }] },
-        state: { characters: [{ characterId, pad: { p: -48, ...fact }, motion: 8, motionEvidence: fact }] },
+        state: { characters: [{ characterId, pad: { p: { value: -48, ...fact } }, motion: 8, motionEvidence: fact }] },
     });
     const scene = input(previous, 'absent', '这段时间只有林澄在外地生活。', '2028-12-01 12:00');
     scene.frame.roles = [];

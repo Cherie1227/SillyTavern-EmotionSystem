@@ -1,8 +1,11 @@
 import { ownerNames } from './response-evidence.js';
+import { desireDecision } from './desire-decision.js';
 
 // Ending a goal is permanent. Resolve the complete local utterance, including negation
 // immediately outside a model-selected quote. Never infer retirement from a lack of action.
 export function confirmsGoalRetirement(raw, evidence, goal, context) {
+    const semantic = desireDecision(raw, 'wholeGoal', evidence, goal, context);
+    if (semantic !== undefined) return semantic;
     const message = context.current.get(evidence.messageRef);
     if (!message) return false;
     const start = evidence.passageStart;

@@ -11,6 +11,7 @@
  *   不能指望收到通知。
  */
 
+import { createRecallCapture } from './anima-recall.js';
 import { st } from '../st.js';
 import { invalidateAnalysis } from './context.js';
 
@@ -57,11 +58,19 @@ export function installEventHooks(handlers = {}) {
     return () => disposers.forEach((fn) => fn());
 }
 
-export function turnEventHandlers({ runtime, getContext, getConfig, resetChat, onHistoryChanged, onGeneration, report }) {
+export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUserId, resetChat, onHistoryChanged, onGeneration, report }) {
+    const recall = getCurrentUserId && createRecallCapture(getContext,getCurrentUserId);
+    const reset = (...args) => { recall?.clear(); return resetChat(...args); };
     return {
-        CHAT_CHANGED: resetChat,
-        CHAT_LOADED: resetChat,
-        CHAT_DELETED: resetChat,
+        CHAT_CHANGED: reset,
+        CHAT_LOADED: reset,
+        CHAT_DELETED: reset,
+        WORLD_INFO_ACTIVATED(entries) { recall?.activated(entries); },
+        GENERATE_AFTER_COMBINE_PROMPTS({ prompt, dryRun } = {}) {
+            if (getContext().mainApi !== 'openai') recall?.promptReady(prompt, dryRun);
+        },
+        CHAT_COMPLETION_PROMPT_READY({ chat, dryRun } = {}) { recall?.promptReady(chat, dryRun); },
+        GENERATION_STOPPED() { recall?.clear(); },
         MESSAGE_EDITED: onHistoryChanged,
         MESSAGE_DELETED: onHistoryChanged,
         MESSAGE_SWIPED: onHistoryChanged,
@@ -70,13 +79,19 @@ export function turnEventHandlers({ runtime, getContext, getConfig, resetChat, o
         MESSAGE_RECEIVED(index, type) {
             if (Number.isInteger(index) && index !== getContext().chat.length - 1) return;
             if (type === 'quiet' || type === 'impersonate') return;
+            // The host unlocks the UI and emits GENERATION_ENDED before this on streamed replies.
+            recall?.finish(Number.isInteger(index) ? index : getContext().chat.length - 1, type);
             if (['swipe', 'regenerate'].includes(type) && !getConfig().triggerOnRegenerate) return runtime.refresh();
             // The host waits for this event before painting the message. Join only after rendering.
             void runtime.run().catch(report);
         },
         CHARACTER_MESSAGE_RENDERED: () => runtime.pending(),
-        GENERATION_STARTED(type, options, dryRun) {
-            if (!dryRun && type !== 'quiet') return onGeneration();
+        async GENERATION_STARTED(type, options, dryRun) {
+            if (dryRun) return;
+            if (type === 'quiet') return recall?.quietStarted();
+            recall?.clear();
+            if (type !== 'impersonate' && getConfig().enabled !== false) await recall?.start(type, options?.signal);
+            return onGeneration();
         },
     };
 }

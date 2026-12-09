@@ -66,6 +66,17 @@ test('配置保存、方案载入、更新检测与错误均走真实宿主命�
     await assert.rejects(commands.handle('config-save', { patch: { nope: 1 } }), /不支持的配置字段/);
 });
 
+test('打开世界书栏目只读本地，主动同步才允许语义扫描', async () => {
+    const analysis=[];
+    const {commands}=harness({importer:{ async list({analyze}) {
+        analysis.push(analyze);
+        return {loadedBooks:[], entries:[], failedBooks:[], books:[]};
+    } }});
+    await commands.handle('worldbook-list');
+    await commands.handle('worldbook-list',{analyze:true});
+    assert.deepEqual(analysis,[false,true]);
+});
+
 test('独立 API 单项保存保留历史方案与作者条目，失败时可重试', async () => {
     const profile = { name: '旧方案', model: 'old-model', oldLabel: '历史字段' };
     const author = { key: '心动', characterId: 'actor', targetId: 'player', kind: 'number' };

@@ -8,12 +8,14 @@ import { readRelationshipStatus } from '../judge/relationship-status.js';
 import { activeSwipeText } from '../platform/anchor.js';
 import { previewFullHistory } from '../platform/bootstrap-history.js';
 import { bootstrapAuthorStatuses } from '../platform/bootstrap-author.js';
+import { prepareAuthorReview } from '../platform/author-review.js';
 import { historyReviewBatches } from '../platform/history-review.js';
 import { buildJudgeTurn } from '../platform/judge-turn.js';
 import { ROOT_KEY } from '../platform/context.js';
 import { bindJudgementResult } from './judgement-result.js';
 
 const SKIP_REASON = {
+    missingAnimaSlices: '未取得当前接入点之前可用的 Anima 切片。请检查聊天记忆库后重试，或选择其他建档方式。',
     noReadableRoleReply: '末楼没有可判定的角色回复。',
     shortBody: '清洗后的角色正文少于 20 个字符。',
     noEligibleRoles: '请至少勾选一个可判定角色。',
@@ -264,20 +266,29 @@ export function bindJudgementPanel(root, {
     }
 
     async function authorStatuses(context, turn, signal, isCurrent, includeAuthorMarkup, historyOptions = {}) {
-        const sources = turn.frame.currentUserId ? await getAuthorSources?.(context, turn.frame.roles, signal, isCurrent) ?? [] : [];
+        const sources = turn.frame.currentUserId
+            ? historyOptions.worldbookSources ?? await getAuthorSources?.(context, turn.frame.roles, signal, isCurrent) ?? []
+            : [];
         if (signal.aborted || !isCurrent()) return [];
         const cfg = getConfig();
         const filterBasis = sha256(JSON.stringify([cfg.preprocessRules, cfg.excludeVariableUpdates]));
-        const authorReadings = bootstrapAuthorStatuses(context, turn, { ...historyOptions, sources, enabled: includeAuthorMarkup,
-            preprocessRules: cfg.preprocessRules, excludeVariableUpdates: cfg.excludeVariableUpdates });
-        return turn.frame.roles.filter(role => role.modules.includes('relationship')).map(({ characterId }) => {
-            const source = sources.find(row => row.characterId === characterId);
+        const review = prepareAuthorReview(includeAuthorMarkup ? sources : [], turn.frame, historyOptions.reviewCaches ?? historyOptions.previousStatuses);
+        function finish(responses, completedIds) {
+          const resolved = review.resolve(responses, completedIds);
+          const registered = includeAuthorMarkup ? resolved.sources : sources;
+          const authorReadings = bootstrapAuthorStatuses(context, turn, { ...historyOptions, sources:registered, enabled:includeAuthorMarkup,
+              progressByActor:resolved.progress, preprocessRules:cfg.preprocessRules, excludeVariableUpdates:cfg.excludeVariableUpdates });
+          return turn.frame.roles.filter(role => role.modules.includes('relationship')).map(({ characterId }) => {
+            const source = registered.find(row => row.characterId === characterId);
             const prior = (historyOptions.previousStatuses ?? []).find(row => row.characterId === characterId
                 && row.filterBasis === filterBasis)?.assessment;
             return { characterId, filterBasis, ...authorReadings.get(characterId),
+                ...(resolved.reviews.has(characterId) && { authorReview:resolved.reviews.get(characterId) }),
                 authorDefinesStage: Boolean(source?.stages?.length || source?.stageConflict), authorEnabled: includeAuthorMarkup,
                 authorUnavailable: source?.unavailable, assessment: readRelationshipStatus(turn.frame, characterId, prior) };
-        });
+          });
+        }
+        return historyOptions.collectReview ? { requests:review.requests, finish } : finish();
     }
     const runtime = makeRuntime({ authorStatuses,
         onBootstrapProgress({ phase, done, total, floors }) {
@@ -403,7 +414,7 @@ export function bindJudgementPanel(root, {
             if (controller.signal.aborted || loadingOffers !== controller) return;
             offers = result;
             factSelect.replaceChildren(factOption('不选用', ''), ...offers.map((item, index) =>
-                factOption(`第 ${item.messageIndex} 楼 · ${item.text}`, String(index + 1))));
+                factOption(`切片 ${item.sliceId} · ${item.text}`, String(index + 1))));
             initStatus.textContent = offers.length ? `可选 ${offers.length} 条。` : '本聊天没有可核对的关系背景。';
         } catch (error) {
             if (!controller.signal.aborted) initStatus.textContent = `记忆未读取 · ${error.message}`;

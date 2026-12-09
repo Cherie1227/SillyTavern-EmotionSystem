@@ -146,7 +146,8 @@ function stateData(rows, computation, committedVitals) {
         const band = describe(typeof observation === 'string' ? observation : value);
         if (band) lines.push(`${label} · ${band}`);
     }
-    for (const { pad, motion, motionEvidence, stressDelta, fatigueDelta } of rows) {
+    for (const { pad, motion, motionEvidence, stressDelta, fatigueDelta, recovery } of rows) {
+        if (recovery?.quote) evidence.push({ quote: recovery.quote, label: recovery.kind === 'sleep' ? '睡眠恢复' : '场景结束' });
         for (const [key, label] of Object.entries(PAD_LABELS)) {
             if (pad?.[key] === undefined) continue;
             recordReading(label, pad[key], state.pad[key], value => padReadingLabel(key, value));
@@ -230,11 +231,11 @@ function relationshipData(rows, computation, status, currentUserId, targetName, 
     const explicitStates = assessment?.states ?? [];
     const stateLabels = explicitStates.map(relationshipStateLabel);
     let stage;
-    if (status?.authorDefinesStage) {
+    if (status?.authorDefinesStage && status.authorEnabled !== false) {
         if (author?.stageName) {
             const numberText = Number.isSafeInteger(author.stageNumber) ? `阶段${stageNumberFormat.format(author.stageNumber)} · ` : '';
             stage = numberText + author.stageName;
-        } else stage = status.authorEnabled ? '作者阶段待确认' : '作者阶段未读取';
+        } else stage = '作者阶段待确认';
         for (const [index, row] of explicitStates.entries()) {
             if (row.line === 'acquaintance') continue;
             lines.push(stateLabels[index]);
@@ -243,7 +244,7 @@ function relationshipData(rows, computation, status, currentUserId, targetName, 
     } else if (explicitStates.length) {
         stage = stateLabels.join(' / ');
         evidence.push(...explicitStates);
-    } else if (status?.authorUnavailable) {
+    } else if (status?.authorUnavailable && status.authorEnabled !== false) {
         stage = '作者阶段待确认';
     } else if (computation) {
         stage = RELATIONSHIP_STAGES[computation.stage];

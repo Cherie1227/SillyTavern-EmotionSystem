@@ -198,6 +198,30 @@ export function parseAnyTimeExpression(quote) {
     return timeExpressions(quote).next().value ?? null;
 }
 
+// The observer supplies the narrative meaning; the original interval supplies
+// the units and quantity. Never read the model's own estimate as elapsed time.
+export function elapsedObservation(row, message) {
+    if (!row || !message || message.isUser || row.messageRef !== message.messageRef
+        || typeof row.quote !== 'string' || !row.quote.trim() || typeof row.durationQuote !== 'string'
+        || !row.durationQuote.trim() || !row.quote.includes(row.durationQuote)) return;
+    const start = message.text.indexOf(row.quote);
+    if (start < 0 || message.text.indexOf(row.quote, start + 1) !== -1) return;
+    const startClause = message.text.slice(0, start).split(/[。！？!?；;\r\n]/u).at(-1);
+    const endClause = /[。！？!?；;\r\n]$/u.test(row.quote) ? '' : message.text.slice(start + row.quote.length).split(/[。！？!?；;\r\n]/u)[0];
+    const clause = startClause + row.quote + endClause;
+    if (row.actual !== true || isHypotheticalClause(clause)
+        || /(?:之?后再|之后要|以后要|后将|后会|以后见)/u.test(clause)
+        || /(?:回想起|回忆起|设想|曾经|当年)/u.test(clause)) return;
+    if (typeof row.transitionQuote !== 'string' || !row.transitionQuote.trim()
+        || !row.quote.includes(row.transitionQuote) || row.transitionQuote.trim() === row.durationQuote.trim()) return;
+    const duration = row.durationQuote.trim();
+    const parts = [...timeExpressions(duration)];
+    if (!parts.length || duration.replace(/\s|零/gu, '') !== parts.map(part => part.raw).join('').replace(/\s|零/gu, '')) return;
+    const minutes = parts.reduce((sum, part) => sum + part.minutes, 0);
+    if (!Number.isSafeInteger(Math.ceil(minutes))) return;
+    return { messageRef: row.messageRef, quote: row.quote, durationQuote: duration, transitionQuote: row.transitionQuote, minutes };
+}
+
 /**
  * 闸 2｜正文独立证实（R-CLK-03）
  *
@@ -243,7 +267,8 @@ export function resolveElapsedDelta(quote, proposedMinutes) {
             const narrative = after.match(/^(?:之后|过后|后)\s*[，,]?\s*(.+)/u)?.[1];
             const completed = narrative && /了|已经|完毕/u.test(narrative)
                 && !/才能|就能|会再|再见|尚未|不能|还得|就要/u.test(narrative);
-            if ((startsElapsed || completed) && Number.isFinite(minutes)) candidates.push(minutes);
+            const sceneHeading = startsClause && /^(?:之后|过后|后)\s*$/u.test(after);
+            if ((startsElapsed || completed || sceneHeading) && Number.isFinite(minutes)) candidates.push(minutes);
         }
     }
     if (candidates.length !== 1) return { minutes: 0, source: 'no-evidence', agreed: null };
@@ -478,7 +503,7 @@ export function computeTurnDelta(points, prevEndAbsMinutes) {
 }
 
 /** 轮前计算。调用方只在整轮成功提交后采用 end。 */
-export function resolveStoryClock(previousAcceptedEnd, body, { proposedMinutes, elapsedText = body } = {}) {
+export function resolveStoryClock(previousAcceptedEnd, body, { proposedMinutes, elapsedText = body, elapsedEvidence } = {}) {
     const timestamps = parseTimestamps(body, { prevAbsMinutes: previousAcceptedEnd });
     const absolute = computeTurnDelta(timestamps.points, previousAcceptedEnd);
     const diagnostics = {
@@ -489,7 +514,8 @@ export function resolveStoryClock(previousAcceptedEnd, body, { proposedMinutes, 
     };
     if (absolute.kind !== 'undefined') return { ...absolute, source: 'absolute', diagnostics };
     if (absolute.end !== null) {
-        const elapsed = resolveElapsedDelta(elapsedText, proposedMinutes);
+        const verified = elapsedObservation({ ...elapsedEvidence, actual: true }, { messageRef: elapsedEvidence?.messageRef, text: elapsedText ?? '' });
+        const elapsed = verified ? { source: 'text', minutes: verified.minutes, agreed: null } : resolveElapsedDelta(elapsedText, proposedMinutes);
         if (elapsed.source === 'text') {
             return {
                 ...computeTurnDelta([{ absMinutes: absolute.end + elapsed.minutes }], absolute.end),
