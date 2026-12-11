@@ -215,3 +215,15 @@ test('后台更新不创建判定卡；打开插件结果页只构建最新一�
     await Promise.resolve();
     assert.equal(cards.children.length, 0);
 });
+
+
+test('单条人格历史复核显示实际通过数，回复失败不会宣称保存成功', async () => {
+    const { panel, lookup } = panelFixture();
+    const output = await publishFrom(JSON.stringify({ emotion: { characters: [{ characterId: 'actor', roots: [] }] } }));
+    const info = { code: 'personality-history-fact-review', requested: 2, recovered: 1 };
+    for (const [extra, expected] of [[{}, /共 2 项，通过 1 项/u], [{ reason:'invalid-response', recovered:0 }, /未从本次复核添加记录/u]]) {
+        panel.clear();
+        panel.publish({ ...output, diagnostics: [{...info,...extra}] }, turn);
+        assert.match(lookup('#emov2_judge_diagnostic_list').children[0].textContent, expected);
+    }
+});

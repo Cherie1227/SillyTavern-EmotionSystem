@@ -284,7 +284,7 @@ test('T-INJ-36/48/49/50 fixed guide structure, sentence dependencies, editable t
     assert.match(trimmed.xml, /<read_emotion>/u);
     assert.deepEqual(subtree(trimmed.xml, 'characters'), subtree(base.xml, 'characters'));
     const desireOnly = assemble({ settings: { injectEmotion: false, injectPersonality: false, injectRelationship: false } });
-    assert.match(subtree(desireOnly.xml, 'combine'), /几条欲望同时存在/u);
+    assert.match(subtree(desireOnly.xml, 'combine'), /多条欲望并存时全数考量/u);
     assert.doesNotMatch(subtree(desireOnly.xml, 'combine'), /先由情绪|性格解释/u);
 });
 

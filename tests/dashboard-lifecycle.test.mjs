@@ -233,6 +233,29 @@ test('manual judge requests expose pending state, reject duplicates, and always 
     assert.deepEqual(messages.filter(message => message.type === 'judging').map(message => message.busy), [false, true, false, true, false]);
 });
 
+test('旧档重置后立即释放判定按钮，迟到的旧请求不会终止新的判定', async t => {
+    const pending = [];
+    const { board, ready, receive, messages } = fixture(t, async () => ({}), undefined, {
+        onRequest: () => new Promise(resolve => pending.push(resolve)),
+    });
+    board.open();
+    ready();
+    const request = id => receive({ source: 'emotion-system-dashboard', type: 'role-judge', requestId: id, roster: ['actor'] });
+    const busy = () => messages.filter(row => row.type === 'judging').at(-1).busy;
+    request('before-reset');
+    assert.equal(busy(), true);
+    board.releaseCancelledJudgement();
+    assert.equal(busy(), false);
+    request('after-reset');
+    pending[0]({ message: '旧判定' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(busy(), true);
+    assert.ok(!messages.some(row => row.type === 'notice' && row.message === '旧判定'));
+    pending[1]({ message: '新判定' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(busy(), false);
+});
+
 test('an old cancelled judgement cannot mark its replacement as finished', async t => {
     const pending = [];
     const { board, ready, receive, messages } = fixture(t, async () => ({}), undefined, {

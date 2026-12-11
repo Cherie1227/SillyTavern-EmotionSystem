@@ -35,7 +35,7 @@ import { bindExtensionUpdate } from './src/panel/extension-update.js';
 import { bindDiagnosticCopy, chatDiagnostics } from './src/panel/diagnostics.js';
 import { createChatArchive } from './src/platform/chat-archive.js';
 import { createExtensionUpdater } from './src/platform/extension-update.js';
-import { makeGuard } from './src/platform/context.js';
+import { invalidateAnalysis, makeGuard } from './src/platform/context.js';
 import { createRequestInputs } from './src/platform/request-inputs.js';
 import { createTurnRuntime } from './src/platform/turn-runtime.js';
 import { createVitalProjection } from './src/platform/turn-vitals.js';
@@ -134,8 +134,9 @@ function requestInputOwner() {
 function observeRequest() {
     const owner = requestInputOwner();
     return payload => {
-        requestInputs.record(owner, payload);
+        const update = requestInputs.record(owner, payload);
         if (owner === requestInputOwner()) notifyRequestInputs?.();
+        return update;
     };
 }
 
@@ -572,7 +573,7 @@ async function mount() {
         makeRuntime(options) {
             liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
                 getRoles: () => participantRows(listJudgementParticipants()),
-                call:callObserved,
+                call:callObserved, personalityAnchorValueVersion:3,
                 getWorldbookSources,
                 getPlayerProfile: (context, id) => loadPersonaMaterial(context, id, name => loadWorldbook(name, context)),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
@@ -615,11 +616,31 @@ async function mount() {
     }
     const commands = createDashboardCommands({
         getConfig: () => cfg, persist: persistDashboard, getPeople: listJudgementParticipants, getRoleStore,
+        inspectArchive: archive.inspectReset,
+        async changeArchive(action, token) {
+            const metadata = getContext().chatMetadata;
+            let started = false;
+            try {
+                await archive.changeReset(action, token, () => {
+                    started = true;
+                    invalidateAnalysis();
+                    cancelPendingRewrite();
+                    judgementPanel.resetChat();
+                    dashboard.releaseCancelledJudgement();
+                    liveRuntime.clearInjection({ forgetGeneration: true });
+                });
+            } finally {
+                if (started && getContext().chatMetadata === metadata) {
+                    void liveRuntime.refresh().catch(error => log('warn', error.message));
+                }
+            }
+        },
         // Manual judgement includes the panel's initialization and result flow;
         // the low-level turn runtime deliberately does not expose runManual.
         importer, runtime: judgementPanel.runtime, runManual: judgementPanel.runManual, updater,
         listRequestInputs: () => requestInputs.list(requestInputOwner()),
         readRequestInput: id => requestInputs.read(requestInputOwner(), id),
+        readRequestOutput: (id, revision) => requestInputs.readOutput(requestInputOwner(), id, revision),
         fetchModelList: patch => fetchModelList(Date.now, dashboardConfigWithPatch(cfg, patch), true),
         testConnection: async patch => {
             const result = await testApiConnection(dashboardConfigWithPatch(cfg, patch));
@@ -659,7 +680,7 @@ async function mount() {
         liveRuntime.clearInjection();
         return liveRuntime.refresh();
     };
-    installEventHooks({ ...turnEventHandlers({
+    const { cancelPendingRewrite, ...turnHooks } = turnEventHandlers({
         runtime: liveRuntime, getContext, getCurrentUserId, getConfig: () => cfg, resetChat: resetChatViews,
         onHistoryChanged: invalidatePreviews, report: error => log('warn', error.message),
         waitForRewrite: waitForInstalledRewrite,
@@ -667,7 +688,8 @@ async function mount() {
             judgementPanel.invalidate();
             return liveRuntime.refresh({ forGeneration: true });
         },
-    }), PERSONA_CHANGED: () => notifyRequestInputs(true) });
+    });
+    installEventHooks({ ...turnHooks, PERSONA_CHANGED: () => notifyRequestInputs(true) });
     void liveRuntime.refresh().catch(error => log('warn', error.message));
     paint();
     redrawMatrix();

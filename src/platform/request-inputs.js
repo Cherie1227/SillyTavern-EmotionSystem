@@ -1,5 +1,6 @@
 const MAX_REQUESTS = 30;
 const MAX_CHARACTERS = 2_000_000;
+const MAX_OUTPUT_CHARACTERS = 262_144;
 const CREDENTIAL_FIELD = /^(?:api[-_]?key|authorization|cookie|credentials|password|token|access[-_]?token|refresh[-_]?token|client[-_]?secret|custom_include_headers)$/iu;
 
 function redact(value, secret, escaped) {
@@ -69,18 +70,57 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
     let size = 0;
     const rows = [];
 
-    function record(owner, { stage, mode, floor, trigger, input, secret }) {
+    function trim() {
+        while (rows.length > 1 && (rows.length > limit || size > budget)) {
+            const old = rows.shift();
+            size -= old.raw.length + (old.output?.text.length ?? 0);
+        }
+    }
+
+    function record(owner, { stage, mode, floor, trigger, runId, preparationMs, sinceStartMs, input, secret, trackOutput = false }) {
         const escaped = secret && JSON.stringify(secret).slice(1, -1);
         const raw = JSON.stringify(input, (key, value) => CREDENTIAL_FIELD.test(key) ? undefined : redact(value, secret, escaped));
         const entry = {
-            id: String(++sequence), time: now(), stage, mode,
+            id: String(++sequence), time: now(), stage, mode, ...(runId && { runId, preparationMs, sinceStartMs }),
             ...(Number.isSafeInteger(floor) && { floor }), ...(trigger && { trigger }),
             ...(input.model && { model:redact(input.model, secret, escaped) }),
             ...(typeof input.stream === 'boolean' && { stream:input.stream }),
         };
-        rows.push({ owner, entry, raw });
+        const output = trackOutput ? { state:'waiting', revision:0, text:'' } : null;
+        const row = { owner, entry, raw, output, secret, escaped };
+        rows.push(row);
         size += raw.length;
-        while (rows.length > 1 && (rows.length > limit || size > budget)) size -= rows.shift().raw.length;
+        trim();
+        if (!output) return;
+
+        return update => {
+            if (!rows.includes(row)) return;
+            const previous = output.text.length;
+            if (update.type === 'delta' || update.type === 'response') {
+                if (update.text) output.firstTextMs ??= now() - entry.time;
+                const cap = Math.max(0, Math.min(MAX_OUTPUT_CHARACTERS, budget - raw.length));
+                const total = update.type === 'response' ? update.text.length : previous + update.text.length;
+                output.text = update.type === 'response' ? update.text.slice(0, cap)
+                    : output.text + update.text.slice(0, Math.max(0, cap - previous));
+                output.truncated = total > cap || (update.type === 'delta' && Boolean(output.truncated));
+                output.revision++;
+                output.state = update.type === 'response' ? 'received' : 'streaming';
+            } else if (update.type === 'error') {
+                output.state = update.kind === 'abort' ? 'cancelled' : 'failed';
+                output.message = redact(update.message, secret, escaped);
+                output.kind = update.kind;
+            } else if (update.type === 'judgement') {
+                output.judgement = update.state;
+                output.reason = redact(update.reason, secret, escaped);
+            } else if (update.type === 'save') {
+                output.save = update.state;
+                output.saveReason = redact(update.reason, secret, escaped);
+                Object.assign(output, pick(update, ['archiveRevision','recordId','turnMs','writeMs']));
+            }
+            Object.assign(output, pick(update, ['status', 'latencyMs', 'finishReason']));
+            size += output.text.length - previous;
+            trim();
+        };
     }
 
     return {
@@ -90,6 +130,21 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
             const row = rows.find(row => row.owner === owner && row.entry.id === id);
             if (!row) return null;
             return { entry: row.entry, groups: inputGroups(JSON.parse(row.raw)), raw: row.raw };
+        },
+        readOutput(owner, id, revision) {
+            const row = rows.find(item => item.owner === owner && item.entry.id === id);
+            if (!row?.output) return null;
+            const { output, entry, secret, escaped } = row;
+            const { text, ...status } = output;
+            let displayText = redact(text, secret, escaped);
+            // Withhold an incomplete credential while its remaining characters may be in the next chunk.
+            if (secret && output.state === 'streaming') for (const value of new Set([secret, escaped])) {
+                for (let n = Math.min(value.length - 1, displayText.length); n > 0; n--) {
+                    if (displayText.endsWith(value.slice(0, n))) { displayText = displayText.slice(0, -n); break; }
+                }
+            }
+            return { ...status, ...(revision !== status.revision && { text:displayText }),
+                elapsedMs:now() - entry.time };
         },
     };
 }

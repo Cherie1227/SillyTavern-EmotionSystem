@@ -16,7 +16,7 @@ export const JUDGEMENT_SECTION_LABELS = Object.freeze({
 
 // Labels from E-EMO-ROOT and the relationship definitions in the v2 specification.
 const PAD_LABELS = { p: '愉悦度', a: '唤醒度', d: '掌控感' };
-const RELATIONSHIP_LABELS = {
+export const RELATIONSHIP_LABELS = {
     liking: '好感', trust: '信任', respect: '尊重', attachment: '依恋', tension: '紧张', resentment: '积怨',
 };
 const RELATIONSHIP_GRADES = { daily: '日常', light: '轻微', meaningful: '有意义', major: '重大', decisive: '决定性' };

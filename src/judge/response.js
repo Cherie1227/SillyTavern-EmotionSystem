@@ -1,3 +1,4 @@
+import { expandPersonalityFinding } from './personality-intake.js';
 import { p } from '../domain/params/index.js';
 import { clamp } from '../domain/primitives/index.js';
 import { emotionRootId } from '../domain/emotion/roots.js';
@@ -583,8 +584,36 @@ function normalizeRelationship(character, context) {
 }
 
 function normalizePersonality(character, context) {
-    const anchors = readPersonalityAnchors(character.anchors, character.characterId, context);
-    if (context.cardOnlyInitialization) return { observations: [], ...(anchors.length && { anchors }) };
+    const audit=context.personalityAnchorValueVersion>=3 && context.personalityAuditCodes?.[character.characterId];
+    const invalidFindingCodes = new Set();
+    const findings=audit && Array.isArray(character.findings) ? character.findings.map(f=>{
+        const a=expandPersonalityFinding(f,context.currentUserId);
+        if (!a || !audit.includes(a.code)) {invalidFindingCodes.add(f?.code);context.report('invalid-personality-finding',{characterId:character.characterId,facet:f?.code});return null}
+        return a;
+    }).filter(Boolean) : [];
+    const records=findings.length?[...(Array.isArray(character.anchors)?character.anchors:[]),...findings]:character.anchors;
+    const anchors = readPersonalityAnchors(records, character.characterId, context);
+    const proposed = new Set((Array.isArray(records) ? records : [])
+        .filter(row => !anchors.some(anchor => anchor.scope === 'conditional' && anchor.code === row?.code
+            && anchor.quote === row.quote && anchor.materialIndex === row.materialIndex
+            && anchor.messageIndex === row.messageIndex)).map(row => row?.code));
+    for (const anchor of anchors) if (anchor.scope !== 'conditional') proposed.add(anchor.code);
+    const unsubstantiated = context.personalityAnchorValueVersion >= 3 && context.initializePersonality
+        && Array.isArray(character.noEvidenceCodes) ? [...new Set(character.noEvidenceCodes.filter(code =>
+            typeof code === 'string' && Object.hasOwn(personalityCodes, code) && !proposed.has(code) && !invalidFindingCodes.has(code)))] : [];
+    const claims=context.personalityClaimReview?.filter(c=>c.characterId===character.characterId)??[];
+    const intakeReviews=Array.isArray(character.intakeReviews)?character.intakeReviews.filter(r=>
+        claims.some(c=>c.ref===r?.ref && r.factQuote===c.factQuote) && ['scope','unsupported'].includes(r.decision)
+        && (r.decision!=='unsupported' || claims.some(c=>c.ref===r.ref
+            && typeof r.counterQuote==='string' && r.counterQuote.trim()
+            && typeof c.factQuote==='string' && typeof c.quote==='string'
+            && !c.factQuote.includes(r.counterQuote) && !r.counterQuote.includes(c.factQuote)
+            && c.quote.includes(r.counterQuote) && c.quote.indexOf(r.counterQuote)===c.quote.lastIndexOf(r.counterQuote)))
+        && typeof r.reason==='string' && r.reason.trim() && typeof r.test==='string' && r.test.trim()
+        && character.intakeReviews.filter(x=>x?.ref===r.ref).length===1)
+        .map(({ref,decision,factQuote,reason,test,counterQuote})=>({ref,decision,factQuote,reason,test,...(decision==='unsupported'&&{counterQuote})})): [];
+    const initial = { ...(intakeReviews.length && {intakeReviews}), ...(anchors.length && { anchors }), ...(unsubstantiated.length && { noEvidenceCodes: unsubstantiated }) };
+    if (context.cardOnlyInitialization) return { observations: [], ...initial };
     const candidateReviews = collect(character.candidateReviews,
         record => readPersonalityReview(record, character.characterId, context), context.report);
     const observations = collect(character.observations, record => {
@@ -605,7 +634,7 @@ function normalizePersonality(character, context) {
         else if (record.sourceTag !== undefined) context.report('unverified-personality-source');
         return result;
     }, context.report);
-    return { observations, ...(anchors.length ? { anchors } : {}), ...(candidateReviews.length ? { candidateReviews } : {}) };
+    return { observations, ...initial, ...(candidateReviews.length ? { candidateReviews } : {}) };
 }
 
 const normalizeCharacter = {
@@ -621,7 +650,7 @@ const characterFields = {
     desire: ['inferredCandidates', 'desires', 'goalCorrections'],
     state: ['pad', 'motion', 'stressDelta', 'fatigueDelta', 'recovery'],
     relationship: ['initialization', 'baselines', 'effects', 'identities'],
-    personality: ['anchors', 'observations', 'candidateReviews'],
+    personality: ['anchors', 'observations', 'candidateReviews', 'noEvidenceCodes', 'intakeReviews', 'findings'],
 };
 const characterPayloadFields = new Set(Object.values(characterFields).flat());
 

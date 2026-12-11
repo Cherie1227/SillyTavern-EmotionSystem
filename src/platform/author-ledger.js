@@ -1,7 +1,7 @@
-import { authorStatusPanels, authorValueSlot } from '../input/author-template.js';
+import { authorCompoundSlots, authorStatusPanels, authorValueSlot } from '../input/author-template.js';
 import { containsQuote, provedExclusion, validText } from '../judge/material-semantics.js';
 import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
-import { AUTHOR_NUMBER_TOKEN, parseAuthorNumber } from '../domain/author-number.js';
+import { AUTHOR_NUMBER_TOKEN, parseAuthorNumber, parseAuthorRange } from '../domain/author-number.js';
 
 const stageHeading = /(?:关系.*(?:阶段|进展|发展|进程)|(?:感情|情感|恋爱).*(?:发展|阶段|进阶)|阶段.*(?:感情|情感|恋爱))/u;
 const stageOrdinal = '[一二三四五六七八九十\\d]+';
@@ -131,8 +131,11 @@ function interpretedMetrics(source, row) {
             && /\p{L}/u.test(meaningQuote.replaceAll(key,''));
         const field = interpretable && RELATIONSHIP_FIELDS.includes(metric.field) && metric.field !== 'resentment' ? metric.field : undefined;
         const range = metric.range;
-        const values = range && typeof range.quote === 'string'
+        const interval = parseAuthorRange(range?.quote);
+        const values = !interval && typeof range?.quote === 'string'
             ? [...range.quote.matchAll(/[+−-]?\d+(?:\.\d+)?/gu)].map(match => Number(match[0].replace('−','-'))) : [];
+        const rangeMatches = interval ? interval.min === range.min && interval.max === range.max
+            : values.length === 2 && values[0] === range?.min && values[1] === range?.max;
         const initial = metric.initial;
         const initialValue = parseAuthorNumber(initial?.rawText);
         const exactInitial = initialValue && containsQuote(material, initial.quote)
@@ -141,7 +144,7 @@ function interpretedMetrics(source, row) {
         return [{ key, definitionQuote, reason, sourceId: source.sourceId, ...(field && { field, meaningQuote }),
             ...(exactInitial && { initial: { rawText: initial.rawText, quote: initial.quote } }),
             ...(Number.isFinite(range?.min) && Number.isFinite(range?.max) && range.min < range.max
-                && containsQuote(material, range.quote) && values.includes(range.min) && values.includes(range.max)
+                && containsQuote(material, range.quote) && rangeMatches
                 && { range: [range.min, range.max], rangeQuote: range.quote }) }];
     });
 }
@@ -179,7 +182,35 @@ function declaredMetricNames(sources, scopedElsewhere) {
     return names;
 }
 
-function fieldsOf(source, stages, registered, scopedElsewhere) {
+function declaredIntervals(source) {
+    if (!relationshipContext.test(source.title)) return [];
+    return source.text.split(/\r?\n/u).flatMap(line => {
+        const heading = /^\s*(?:(?:#{1,6}|[-*])\s+)?([^（(：:\n]+?)\s*[（(]([^）)\n]+)[）)]\s*[:：]?\s*$/u.exec(line);
+        if (!heading) return [];
+        const [, key, rangeQuote] = heading;
+        const range = parseAuthorRange(rangeQuote);
+        return range && simpleKey.test(key) ? [{ key, sourceId:source.sourceId, definitionQuote:line.trim(),
+            range:[range.min, range.max], rangeQuote }] : [];
+    });
+}
+
+function compoundFields(cell, metrics) {
+    const layout = authorCompoundSlots(cell.value);
+    if (!layout) return [];
+    const labels = cell.key.split(/[/／|｜、，,;；·]/u).map(label => label.trim());
+    if (labels.length > 1 && labels.length !== layout.slots.length) return [];
+    const bindings = layout.slots.map(({ label }, slotIndex) => {
+        const name = labels.length === 1 ? '' : labels[slotIndex];
+        const candidates = metrics.filter(metric => name
+            ? label.includes(name) && metric.key.startsWith(name)
+            : label.includes(metric.key));
+        const metric = candidates.length === 1 ? candidates[0] : candidates.find(row => row.key === name);
+        return metric && { key:metric.key, kind:'number', cellKey:cell.key, slotIndex };
+    });
+    return bindings.every(Boolean) && new Set(bindings.map(item => item.key)).size === bindings.length ? bindings : [];
+}
+
+function fieldsOf(source, stages, registered, scopedElsewhere, metrics) {
     const unique = new Map(), conflicts = new Set();
     const panels = authorStatusPanels(source.text);
     const panelFields = panels.map(panel => {
@@ -189,7 +220,15 @@ function fieldsOf(source, stages, registered, scopedElsewhere) {
         for (const cell of panel.cells) {
             const { key } = cell;
             const slot = cell.structured && authorValueSlot(cell.value);
-            if (!slot || !simpleKey.test(key) || scopedElsewhere(key)) continue;
+            if (!cell.structured || !simpleKey.test(key) || scopedElsewhere(key)) continue;
+            if (!slot) {
+                for (const field of compoundFields(cell, metrics)) {
+                    if (unique.has(field.key)) conflicts.add(field.key);
+                    else unique.set(field.key, field);
+                    keys.push(field.key);
+                }
+                continue;
+            }
             if (slot.kind === 'stage') {
                 if (!stages?.length) continue;
             } else if (!(scoped || registered.has(key) || startsWithRelationship.test(key))) continue;
@@ -201,7 +240,7 @@ function fieldsOf(source, stages, registered, scopedElsewhere) {
     });
     const fields = [...unique.values()].filter(item => !conflicts.has(item.key));
     const needsPanelScope = panels.some((panel, i) => panel.cells.some(cell =>
-        fields.some(field => field.key === cell.key) && !panelFields[i].includes(cell.key)));
+        fields.some(field => (field.cellKey ?? field.key) === cell.key && !panelFields[i].includes(field.key))));
     // Keep the original registration and archive fingerprint when there is no
     // same-named cell in a different scope.
     return { fields, ...(needsPanelScope && { panelFields: panelFields.map(keys => keys.filter(key => !conflicts.has(key))) }) };
@@ -232,8 +271,10 @@ export function registerAuthorMaterials(characterId, sources, currentUserName, i
     const templates = [];
     const seen = new Set();
     const registered = declaredMetricNames(sources, scopedElsewhere);
-    const metricCandidates = sources.flatMap(source => scopedElsewhere(source.title)
-        ? [] : interpretedMetrics(source, interpretations?.get(source.sourceId)));
+    const ownedSources = sources.filter(source => !scopedElsewhere(source.title));
+    const interpreted = ownedSources.flatMap(source => interpretedMetrics(source, interpretations?.get(source.sourceId)));
+    const declared = ownedSources.flatMap(declaredIntervals);
+    const metricCandidates = [...interpreted, ...declared.filter(row => !interpreted.some(metric => metric.key === row.key))];
     const metrics = [...new Set(metricCandidates.map(row => row.key))].flatMap(key => {
         const matches = metricCandidates.filter(row => row.key === key);
         const definitions = new Set(matches.map(({ field, range, initial, definitionQuote }) =>
@@ -244,7 +285,7 @@ export function registerAuthorMaterials(characterId, sources, currentUserName, i
     for (const source of sources) {
         const { sourceId, text } = source;
         if (seen.has(text) || !(text.includes('[') || text.includes('{'))) continue;
-        const registration = fieldsOf(source, stages, registered, scopedElsewhere);
+        const registration = fieldsOf(source, stages, registered, scopedElsewhere, metrics);
         if (registration.fields.length) {
             seen.add(text);
             templates.push({ sourceId, text, ...registration });

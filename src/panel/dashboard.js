@@ -1,7 +1,7 @@
 import { injectionKeys } from './dashboard-commands.js';
 
 const CHANNEL = 'emotion-system-dashboard';
-const chatEdits = new Set(['role-save-overrides', 'role-save-roster', 'role-init', 'role-judge', 'worldbook-import']);
+const chatEdits = new Set(['role-save-overrides', 'role-save-roster', 'role-init', 'role-judge', 'worldbook-import', 'archive-change']);
 
 function roleSettingsKey(settings, overrides) {
     return JSON.stringify([injectionKeys.map(key => Boolean(settings[key])), overrides ?? {}]);
@@ -230,6 +230,7 @@ export function mountDashboard({ moduleDir, version, getSnapshot, getBusy, onJud
         },
         refresh,
         syncJudging,
+        releaseCancelledJudgement() { endJudging(activeJudge); },
         requestInputsChanged(scopeChanged = false) { if (canRead()) send('request-inputs-changed', { scopeChanged }); },
         setCovered(value) {
             if (value === covered) return;

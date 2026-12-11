@@ -1,3 +1,5 @@
+import { personalityProtocolForView } from './personality-protocol.js';
+import { createTurnReceipt } from './request-receipt.js';
 import { replyRecall } from './anima-recall.js';
 import { callDirect } from '../api.js';
 import { buildTurnInjection } from '../domain/injection/index.js';
@@ -15,6 +17,7 @@ import { createVitalProjection } from './turn-vitals.js';
 import { restoreRelationshipFacts } from './relationship-rejudgement.js';
 import { readRelationshipStatus } from '../judge/relationship-status.js';
 import { missingPersonalityAnchorCodes } from '../domain/personality/index.js';
+import { sha256 } from '../domain/history/digest.js';
 import { readBootstrapHistory, isBootstrapHistoryCurrent, matchesAnimaBackground, markAnimaBackgrounds } from './bootstrap-history.js';
 import { reviewHistory } from './history-review.js';
 import { mergeOpening } from '../domain/bootstrap-conditions.js';
@@ -36,7 +39,7 @@ function rebuildOriginInput(prior, updated) {
     const sections = { ...prior.sections };
     const source = (module, row) => updated.sections[module]?.characters?.find(candidate =>
         candidate.characterId === row.characterId && candidate.targetId === row.targetId);
-    for (const [module, keys] of [['relationship', ['initialization', 'baselines']], ['personality', ['anchors']]]) {
+    for (const [module, keys] of [['relationship', ['initialization', 'baselines']], ['personality', ['anchors','noEvidenceCodes']]]) {
         const before = prior.sections[module]?.characters ?? [];
         const next = updated.sections[module]?.characters ?? [];
         if (!before.length && !next.length) continue;
@@ -219,6 +222,7 @@ export function mergeJudgedTurn(prior, fresh, rejectedStateFields) {
 }
 
 export function createTurnRuntime({ archive, getContext, getConfig, getRoles, getCurrentUserId, getGuard,
+    personalityAnchorValueVersion = 2,
     authorStatuses = async () => [], getWorldbookSources, getPlayerProfile = currentPersonaMaterial,
     call = callDirect, publish, onView = () => {}, onResult = () => {},
     onActivityChange = () => {}, onBootstrapProgress, readHistory = readBootstrapHistory }) {
@@ -300,7 +304,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const currentUserId = await getCurrentUserId();
         const view = await archive.open({ currentUserId });
         if (!guard.isValid() || signal?.aborted || !currentUserId) return [];
-        const turn = buildJudgeTurn({ chat: context.chat, currentUserId, currentUserName: context.name1,
+        const turn = buildJudgeTurn({ chat: context.chat, currentUserId, currentUserName: context.name1, personalityAnchorValueVersion: personalityProtocolForView(view, personalityAnchorValueVersion),
             roles: getRoles(), selectedIds: new Set([characterId]), contextWindow: cfg.contextWindow, sliceOrigin:true,
             preprocessRules: cfg.preprocessRules, excludeVariableUpdates: cfg.excludeVariableUpdates,
             resolveMessageId: view.resolveMessageId, allowCardOnly: true });
@@ -314,7 +318,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             ? bundle.animaFacts ?? [] : [];
     }
 
-    async function judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride }) {
+    async function judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace }) {
         const cfg = getConfig();
         const live = getContext();
         const guard = getGuard();
@@ -323,6 +327,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         if (!fresh()) return { status: 'stale' };
         const headView = await archive.open({ currentUserId });
         if (!fresh()) return { status: 'stale' };
+        if (headView.awaitingResetSetup) return { status: 'skipped', reason: 'resetNeedsInit' };
         const rebuilding = trigger === 'manual' && bootstrapOverride?.rebuild === true;
         if (rebuilding && (!headView.known || !selectedIds?.size)) return { status: 'skipped', reason: 'missingOrigin' };
         const origin = rebuilding ? await archive.expansionOrigin(headView, { roleIds: [...selectedIds] }) : null;
@@ -352,7 +357,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             && !role.paused && (!selectedIds || selectedIds.has(role.characterId))
             && Object.entries(role.modules).some(([key, value]) => value.analyze && needsOpening(
                 previousActors[role.characterId], key === 'relation' ? 'relationship' : key, currentUserId))));
-        const turnOptions = { chat: context.chat, currentUserId, currentUserName: context.name1,
+        const turnOptions = { chat: context.chat, currentUserId, currentUserName: context.name1, personalityAnchorValueVersion: personalityProtocolForView(view, personalityAnchorValueVersion),
             previousClockEnd: rebuilding ? undefined : view.beforeState?.clock?.end,
             deferCardMaterials: Boolean(getWorldbookSources),
             allowCardOnly: !view.beforeState?.turnId || roles.some(role => !previousActors[role.characterId] && (!selectedIds || selectedIds.has(role.characterId))),
@@ -374,7 +379,13 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         if (mayNeedSlices && !sliceOrigin) turn = buildJudgeTurn(turnOptions);
         if (!turn.ok) return { status: 'skipped', reason: turn.reason };
         if (!view.turnId) return { status: 'skipped', reason: 'ambiguousMessageRef' };
-        const callForTurn = (config, messages, options) => call(config, messages, { ...options, trigger, floor: turn.targetMessageIndex });
+        const callForTurn = (config, messages, options) => call(config, messages, {
+            ...options, trigger, floor: turn.targetMessageIndex, trace
+        });
+        const saveFailure = error => {
+            trace.finish(error?.message === 'archive-stale' ? 'stale' : 'failed', error?.message);
+            throw error;
+        };
         if (origin && (turn.frame.current.length !== origin.input.frame.current.length || !turn.frame.current.every((item, index) => {
             const stored = origin.input.frame.current[index];
             return item.messageRef === stored.messageRef && item.text === stored.text && item.speaker === stored.speaker && item.isUser === stored.isUser;
@@ -406,6 +417,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             resolveMessageId: view.resolveMessageId, signal: controller.signal };
         const storedFrame = view.storedInput?.frame;
         const savedSliceFrame = sliceOrigin && !bootstrapOverride && storedFrame?.bootstrapCoverage?.mode === 'anima'
+            && !storedFrame.bootstrapCoverage.personalityReviewIncomplete
             && storedFrame.currentUserId === currentUserId && historyRoles.every(role =>
                 storedFrame.roles.some(old => old.characterId === role.characterId
                     && role.modules.every(key => old.modules.includes(key)))) ? storedFrame : null;
@@ -415,6 +427,8 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         if (!isCurrent()) return { status: 'stale' };
         let history = savedSliceFrame?.bootstrapHistory ?? markAnimaBackgrounds(sources,
             sliceOrigin && !bootstrapOverride ? view.init?.animaBackground : undefined, currentUserId);
+        let personalityHistory;
+        const personalityReviewIssues = [];
         let bootstrapIssue = sliceOrigin && sources?.coverage.cutoff > 0
             && !history.length && !sources.coverage.anima?.accepted ? 'missingAnimaSlices' : undefined;
         if ((mode === 'full' || sliceOrigin) && history.length && !savedSliceFrame) {
@@ -426,7 +440,9 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                     ({ characterId, name, modules })), knownTargets: turn.frame.knownTargets,
                     player: { id: currentUserId, name: context.name1 }, config: cfg,
                     scope: [context.chatId, context.groupId, context.characterId, currentUserId], signal: controller.signal,
-                    isCurrent, progress: onBootstrapProgress, storage });
+                    isCurrent, progress: onBootstrapProgress, storage,
+                    ...(turn.frame.personalityAnchorValueVersion >= 3 && {onPersonalityHistory: rows => { personalityHistory = rows; },
+                        onPersonalityReviewIssue: issue => personalityReviewIssues.push(issue)}) });
             } catch (error) {
                 if (!sliceOrigin) throw error;
                 if (!isCurrent()) return { status: 'stale' };
@@ -445,7 +461,8 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             sources = null;
             history = [];
         }
-        const storyMaterials = history.flatMap(row => row.isUser ? [] : row.sourceKind === 'animaSlice'
+        const storyMaterials = !bootstrapIssue && savedSliceFrame?.storyMaterials ? savedSliceFrame.storyMaterials.filter(row=>turn.frame.roles.some(role=>role.characterId===row.characterId))
+            : (bootstrapIssue ? [] : personalityHistory ?? history).flatMap(row => row.isUser ? [] : row.sourceKind === 'animaSlice'
             ? turn.frame.roles.filter(role => [role.name,...(role.aliases ?? [])].some(name => name && row.text.includes(name)))
                 .map(role => ({...row,characterId:role.characterId}))
             : row.speakerId ? [{...row,characterId:row.speakerId}] : []);
@@ -453,6 +470,21 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const codes = source => Object.fromEntries(personalityRoles.map(({ characterId }) =>
             [characterId, missingPersonalityAnchorCodes(previousActors[characterId]?.personality, source)]));
         const personalityInitCodes = codes('card'), personalityStoryInitCodes = codes('story');
+        const personalityCardKeys = {};
+        const identities = turn.frame.roles.map(role => [role.characterId,role.name,role.aliases]);
+        for (const role of personalityRoles) {
+            const id = role.characterId;
+            if (!(turn.frame.personalityAnchorValueVersion >= 3)) continue;
+            if (!storyMaterials.some(item => item.characterId === id)) personalityStoryInitCodes[id] = [];
+            if (!role.materials?.length) { personalityInitCodes[id] = []; continue; }
+            const fingerprint = sha256(JSON.stringify([turn.frame.personalityAnchorValueVersion, id, currentUserId, context.name1,
+                identities, turn.frame.knownTargets, cfg.apiMode, cfg.apiUrl, cfg.model, cfg.judgePromptPrefix, role.materials]));
+            personalityCardKeys[id] = fingerprint;
+            const reviewed = previousActors[id]?.personality?.reviewedCard;
+            if (!bootstrapOverride && trigger !== 'manual' && reviewed?.key === fingerprint && Array.isArray(reviewed.codes)) {
+                personalityInitCodes[id] = personalityInitCodes[id].filter(code => !reviewed.codes.includes(code));
+            }
+        }
         const personalityInitIds = Object.keys(personalityInitCodes).filter(id => personalityInitCodes[id].length || personalityStoryInitCodes[id].length);
         const openingActors = Object.fromEntries(turn.frame.roles.flatMap(role => {
             const modules = actorNeeds[role.characterId].filter(key => ['emotion', 'state', 'desire'].includes(key));
@@ -477,10 +509,14 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const frame = prepareTurnFrame(view.beforeState, { ...turn.frame, ...(animaRecall && {animaRecall}), bootstrapVersion: 1,
             authorScale: true,
             loadEnabled: cfg.loadEnabled !== false, allowRelationshipBaselineRepair: !bootstrapIssue && (firstRead || Boolean(bootstrapOverride)),
+            allowPersonalityAudit: !bootstrapIssue && (Boolean(bootstrapOverride) || personalityRoles.some(
+                role => actorNeeds[role.characterId]?.includes('personality'))),
             initializePersonality: personalityInitIds.length > 0,
+            ...(Object.keys(personalityCardKeys).length && {personalityCardKeys}),
             personalityInitIds, personalityInitCodes, personalityStoryInitCodes, relationshipInitIds,
             allowRelationshipInitialization: relationshipInitIds.length > 0, openingActors,
-            ...(sources && { bootstrapHistory: history, bootstrapCoverage: sources.coverage }),
+            ...(sources && { bootstrapHistory: history, bootstrapCoverage: personalityReviewIssues.length
+                ? {...sources.coverage, personalityReviewIncomplete:true} : sources.coverage }),
             ...(confirmedBackground && { confirmedBackground }),
             ...(storyMaterials.length && { allowStoryInitialization: true, storyMaterials }),
             ledgerEntries: authorEntriesForTurn(cfg, turn.frame.roles.map(role => role.characterId), currentUserId) }, turn.timing);
@@ -527,13 +563,19 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 { trigger, replacing: view.known, mode: cfg.judgeMode, maxTokens: cfg.maxTokens, promptPrefix: cfg.judgePromptPrefix,
                     ...(!Array.isArray(authorReview) && { verifyAuthorReadouts: reviewReadouts }),
                 call: (messages, opts) => callForTurn(cfg, messages, opts), signal: controller.signal, isCurrent });
-        const result = bootstrapIssue ? { ...judged, bootstrapIssue } : judged;
-        if (!isCurrent() || await getCurrentUserId() !== currentUserId || (sources && !savedSliceFrame && !isBootstrapHistoryCurrent(sources, sourceOptions))) return { status: 'stale' };
+        const result = bootstrapIssue ? { ...judged, bootstrapIssue } : personalityReviewIssues.length
+            ? { ...judged, diagnostics:[...(judged.diagnostics ?? []), ...personalityReviewIssues] } : judged;
+        if (!isCurrent() || await getCurrentUserId() !== currentUserId
+            || (sources && !savedSliceFrame && !isBootstrapHistoryCurrent(sources, sourceOptions))) {
+            trace.finish('stale', '判定期间聊天、回复或建档资料发生变化');
+            return { status: 'stale' };
+        }
         const degraded = result.status === 'failed' && trigger === 'automatic';
         const reviewedRoles = result.status === 'accepted' && !result.parsed?.truncated && !result.parsed?.failedSections?.includes('relationship')
             ? (result.evaluatedRoles ?? frame.roles).filter(role => role.modules.includes('relationship')).map(role => role.characterId) : [];
         relationshipStatuses ??= authorReview.finish(result.parsed?.authorReview, reviewedRoles);
         if (result.status !== 'accepted' && result.status !== 'no-change' && !degraded) {
+            trace.finish('failed', result.reason);
             onResult(result, turn, { relationshipStatuses }, trigger);
             return result;
         }
@@ -561,16 +603,22 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             else input.relationshipStatuses = [...input.relationshipStatuses, { characterId: role.characterId, assessment }];
         }
         if (origin) {
-            if (!evaluatedRoles.length || failedSections.length) return { status: 'failed', reason: 'incomplete-rebuild' };
+            if (!evaluatedRoles.length || failedSections.length) {
+                trace.finish('failed', 'incomplete-rebuild');
+                return { status: 'failed', reason: 'incomplete-rebuild' };
+            }
+            trace.pending();
             const rebuilt = await archive.rebuildFromOrigin(headView, { recordId: origin.recordId,
                 input: rebuildOriginInput(origin.input, input), isCurrent,
                 summary: (state, record) => readingSummary(state, record.frame.roles),
                 present: (state, before, record, previousDisplay) => ({ ...project(record, state, before, getConfig()),
-                    ...(previousDisplay?.consumed && { consumed: previousDisplay.consumed }) }) });
+                    ...(previousDisplay?.consumed && { consumed: previousDisplay.consumed }) }) }).catch(saveFailure);
+            trace.finish('saved', undefined, rebuilt);
             if (!fresh()) return { status: 'stale' };
             await refresh();
             return { status: 'rebuilt', replayedFloors: rebuilt.replayed, position: origin.position };
         }
+        trace.pending();
         const saved = await archive.commit(view, { input, isCurrent, summary: state => readingSummary(state, input.frame.roles),
             present(state, previous) {
                 const output = project(input, state, previous, getConfig());
@@ -578,7 +626,8 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                     ? { sourceTurnId: previous?.turnId, xml: generation.xml, forcedDesires: generation.forcedDesires } : null;
                 return consumed ? { ...output, consumed } : output;
             },
-        });
+        }).catch(saveFailure);
+        trace.finish(degraded ? 'degraded' : 'saved', result.reason, saved);
         if (generation && lastGeneration === generation) lastGeneration = undefined;
         if (!fresh()) return { status: 'stale' };
         refreshGeneration++;
@@ -600,9 +649,16 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const controller = new AbortController();
         const operation = { key, controller };
         active = operation;
-        operation.promise = judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride })
+        const trace = createTurnReceipt();
+        operation.promise = judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace })
+            .then(result => {
+                trace.finish(['stale','cancelled'].includes(result.status) ? 'stale' : 'skipped', result.reason ?? result.status);
+                return result;
+            })
             .catch(error => {
-                if (controller.signal.aborted || error?.message === 'archive-stale') return { status: 'stale' };
+                const stale = controller.signal.aborted || error?.message === 'archive-stale';
+                trace.finish(stale ? 'stale' : 'failed', error?.message);
+                if (stale) return { status: 'stale' };
                 throw error;
             })
             .finally(() => {
@@ -613,5 +669,9 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         onActivityChange();
         return operation.promise;
     }
-    return { run, refresh, initialize, setRoster, listAnimaBackgrounds, pending: () => active?.promise, cancel: invalidated, clearInjection: () => inject('') };
+    return { run, refresh, initialize, setRoster, listAnimaBackgrounds, pending: () => active?.promise, cancel: invalidated,
+        clearInjection({ forgetGeneration = false } = {}) {
+            if (forgetGeneration) lastGeneration = undefined;
+            inject('');
+        } };
 }

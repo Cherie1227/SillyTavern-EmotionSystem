@@ -1,4 +1,4 @@
-import { alignArchive, appendArchive, readArchiveRecord, replayArchive } from '../domain/history/archive.js';
+import { ARCHIVE_VERSION, alignArchive, appendArchive, readArchiveRecord, replayArchive } from '../domain/history/archive.js';
 import { findExpansionOrigin, rebuildActiveInputs } from '../domain/history/rebuild.js';
 import { p } from '../domain/params/index.js';
 import { desirePresentation } from '../domain/desire/values.js';
@@ -57,7 +57,7 @@ function messagesOf(chat, effectiveBody) {
 
 // The host's convenience save resolves even on some failed writes. Read back this
 // specific chat so a failed disk save never advances the committed revision.
-async function saveToHost(ctx, updated) {
+async function saveToHost(ctx, updated, resetChange) {
     const grouped = ctx.groupId !== undefined && ctx.groupId !== null && ctx.groupId !== '';
     const character = ctx.characters?.[ctx.characterId];
     const path = grouped ? '/api/chats/group/get' : '/api/chats/get';
@@ -69,9 +69,12 @@ async function saveToHost(ctx, updated) {
     const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify(query), cache: 'no-store' });
     if (!response.ok) throw new Error('archive-host-readback-failed');
     const saved = await response.json();
-    if (!Array.isArray(saved) || JSON.stringify(saved[0]?.chat_metadata?.[ROOT_KEY]?.archive) !== JSON.stringify(updated)) {
+    const stored = Array.isArray(saved) && saved[0]?.chat_metadata?.[ROOT_KEY];
+    if (!stored || JSON.stringify(stored.archive) !== JSON.stringify(updated)
+        || (resetChange && JSON.stringify(stored.resetBackup) !== JSON.stringify(resetChange.backup))) {
         throw new Error('archive-host-write-unconfirmed');
     }
+    if (resetChange?.restoring) return; // The backed-up index can describe older messages or an older archive format.
     for (const [index, entry] of updated.index.entries.entries()) {
         if (entry.messageId?.startsWith('local:') && saved[index + 1]?.extra?.[LOCAL_ID] !== entry.messageId) {
             throw new Error('archive-host-identity-unconfirmed');
@@ -82,17 +85,21 @@ async function saveToHost(ctx, updated) {
 export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, effectiveBody = activeSwipeText,
     hotLimit = p('P-STOR-01'), save = saveToHost, isHostSaving, now = Date.now }) {
     const tickets = new WeakMap();
+    let resetPreview, previewSequence = 0;
 
-    function prepare(currentUserId) {
+    function capture() {
         const ctx = getContext();
         if (!ctx?.chatMetadata || !Array.isArray(ctx.chat) || !ctx.chatId) throw new Error('archive-chat-unavailable');
         const metadata = ctx.chatMetadata;
         const stored = metadata[ROOT_KEY]?.archive;
         const owner = ownerOf(ctx);
-        const messages = messagesOf(ctx.chat, effectiveBody);
-        const aligned = alignArchive(stored, { messages, owner, currentUserId, rulesVersion });
-        return { metadata, stored, owner, aligned, messages, currentUserId, session: currentSession(),
-            guard: getGuard?.() };
+        return { metadata, stored, owner, session: currentSession(), guard: getGuard?.() };
+    }
+
+    function prepare(currentUserId, ticket) {
+        const messages = messagesOf(getContext().chat, effectiveBody);
+        const aligned = alignArchive(ticket.stored, { messages, owner: ticket.owner, currentUserId, rulesVersion });
+        return { ...ticket, aligned, messages, currentUserId };
     }
 
     function ownsTicket(ctx, ticket) {
@@ -107,7 +114,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             && messagesOf(ctx.chat, effectiveBody).every((item, index) => item === ticket.messages[index]);
     }
 
-    async function prepareAfterWrites(currentUserId) {
+    async function waitForWrites() {
         const ctx = getContext();
         const metadata = ctx?.chatMetadata;
         const owner = ctx && ownerOf(ctx);
@@ -119,9 +126,15 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             if (latest === pending) break;
             pending = latest;
         }
-        const ticket = prepare(currentUserId);
+        const ticket = capture();
         if (ticket.metadata !== metadata || ticket.owner !== owner || ticket.session !== session) throw new Error('archive-stale');
         return ticket;
+    }
+
+    async function prepareAfterWrites(currentUserId) {
+        const ticket = await waitForWrites();
+        if (!ownsTicket(getContext(), ticket)) throw new Error('archive-stale');
+        return prepare(currentUserId, ticket);
     }
 
     async function loadHead(currentUserId) {
@@ -167,6 +180,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             activeHeadPresentation: payload?.presentation, turnId: last?.variant.turnId,
             revision: aligned.archive.revision, diagnostics: aligned.diagnostics,
             init: structuredClone(aligned.archive.init), roster: structuredClone(aligned.archive.roster),
+            awaitingResetSetup: !aligned.archive.init && Boolean(ticket.metadata[ROOT_KEY]?.resetBackup),
             requiresInitChoice: !aligned.archive.init && !aligned.archive.records.length
                 && ticket.messages.filter(message => !message.hidden && message.effectiveBody.trim()).length >= 2,
             resolveMessageId: (_source, index) => aligned.index.entries[index]?.variant?.turnId,
@@ -209,7 +223,7 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         return result;
     }
 
-    async function persist(ticket, archive, isCurrent) {
+    async function persist(ticket, archive, isCurrent, resetChange) {
         // The host's saveMetadata can silently give up after a short wait for its
         // current save. Wait here before changing the metadata or assigning any IDs.
         const deadline = performance.now() + HOST_SAVE_WAIT_MS;
@@ -223,11 +237,15 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         const metadata = ctx.chatMetadata;
         const root = metadata[ROOT_KEY] ?? {};
         if (!root || typeof root !== 'object' || Array.isArray(root)) throw new Error('archive-invalid-root');
-        const revision = archive.revision + 1;
-        const updated = { ...archive, revision };
+        const revision = resetChange
+            ? Math.max(Number.isSafeInteger(ticket.stored?.revision) ? ticket.stored.revision : 0,
+                Number.isSafeInteger(archive.revision) ? archive.revision : 0) + 1
+            : archive.revision + 1;
+        const updated = resetChange?.restoring && archive.version !== ARCHIVE_VERSION ? archive : { ...archive, revision };
+        const previousBackup = root.resetBackup;
         const undo = [];
         try {
-            for (const [index, entry] of archive.index.entries.entries()) {
+            for (const [index, entry] of (resetChange?.restoring ? [] : archive.index.entries).entries()) {
                 const message = ctx.chat[index];
                 if (!entry.messageId?.startsWith('local:') || message.extra?.[LOCAL_ID] === entry.messageId) continue;
                 const previous = message.extra?.[LOCAL_ID];
@@ -242,18 +260,71 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
                 });
             }
             root.archive = updated;
+            if (resetChange) {
+                if (resetChange.backup) root.resetBackup = resetChange.backup;
+                else delete root.resetBackup;
+            }
             metadata[ROOT_KEY] = root;
-            await save(ctx, updated);
+            await save(ctx, updated, resetChange);
         } catch (error) {
             if (root.archive === updated) {
                 if (ticket.stored) root.archive = ticket.stored;
                 else delete root.archive;
+                if (resetChange) {
+                    if (previousBackup !== undefined) root.resetBackup = previousBackup;
+                    else delete root.resetBackup;
+                }
                 if (metadata[ROOT_KEY] === root && !Object.keys(root).length) delete metadata[ROOT_KEY];
             }
             for (const restore of undo) restore();
             throw error;
         }
         return revision;
+    }
+
+    async function inspectReset() {
+        const ticket = await waitForWrites();
+        const ctx = getContext();
+        if (!ownsTicket(ctx, ticket)) throw new Error('archive-stale');
+        const backup = ticket.metadata[ROOT_KEY]?.resetBackup;
+        if (!resetPreview || !ownsTicket(ctx, resetPreview) || resetPreview.backup !== backup) {
+            resetPreview = { ...ticket, backup, token: String(++previewSequence) };
+        }
+        const archive = ticket.stored;
+        const records = Array.isArray(archive?.records) ? archive.records.length : null;
+        const canReset = Boolean(archive && (records === null || records > 0 || archive.init || archive.head));
+        const canRestore = Boolean(backup?.owner === ticket.owner && backup.archive);
+        return { token: resetPreview.token, chat: ctx.chatId, records, canReset, canRestore,
+            ...(canRestore && Number.isFinite(backup.at) && { backupAt: backup.at }) };
+    }
+
+    async function changeReset(action, token, onBegin) {
+        const preview = resetPreview;
+        if (!preview || token !== preview.token || !ownsTicket(getContext(), preview)
+            || preview.metadata[ROOT_KEY]?.resetBackup !== preview.backup) throw new Error('聊天或存档已变化，请重新确认。');
+        const restoring = action === 'restore';
+        if (action !== 'reset' && !restoring) throw new Error('存档操作无效。');
+        const { stored, owner, backup } = preview;
+        if (restoring && (!backup?.archive || backup.owner !== owner)) throw new Error('本聊天没有可恢复的备份。');
+        if (!restoring && (!stored || (stored.records?.length === 0 && !stored.head && !stored.init))) {
+            throw new Error('本聊天已是待建档状态。');
+        }
+        resetPreview = undefined;
+        onBegin?.();
+        const ticket = capture();
+        if (ticket.stored !== stored || ticket.metadata !== preview.metadata || ticket.owner !== owner) throw new Error('archive-stale');
+        ticket.messages = messagesOf(getContext().chat, effectiveBody);
+        return serialize(ticket, async () => {
+            let next = backup?.archive;
+            if (!restoring) {
+                next = alignArchive(undefined, { messages: ticket.messages, owner, currentUserId: null, rulesVersion }).archive;
+                if (Array.isArray(stored.roster?.roleIds)) next.roster = stored.roster;
+                else if (Array.isArray(stored.init?.roleIds)) next.roster = { roleIds: stored.init.roleIds };
+            }
+            return persist(ticket, next, () => ticket.metadata[ROOT_KEY]?.resetBackup === backup, {
+                restoring, backup: restoring ? undefined : { owner, at: now(), archive: stored },
+            });
+        });
     }
 
     async function commit(view, { input, summary, present, isCurrent }) {
@@ -359,5 +430,6 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         return open({ currentUserId: ticket.currentUserId });
     }
 
-    return { readCurrent, readRoleSetup, open, commit, sync, chooseInit, setRoster, expansionOrigin, rebuildFromOrigin };
+    return { readCurrent, readRoleSetup, open, commit, sync, chooseInit, setRoster, expansionOrigin, rebuildFromOrigin,
+        inspectReset, changeReset };
 }

@@ -28,6 +28,10 @@ class CompletionEvents {
     data = [];
     event = '';
 
+    constructor(onContent) {
+        this.onContent = onContent;
+    }
+
     dispatch() {
         const data = this.data.join('\n');
         const event = this.event;
@@ -64,12 +68,19 @@ class CompletionEvents {
         }
         const choice = packet.choices.find((item, index) => (item?.index ?? index) === 0);
         if (!choice) return;
-        const raw = choice.delta?.content ?? choice.text;
-        const content = completionText(raw);
+        const snapshot = choice.delta?.content == null && choice.text == null ? choice.message?.content : undefined;
+        const raw = choice.delta?.content ?? choice.text ?? snapshot;
+        let content = completionText(raw);
         if (raw != null && content === undefined) throw new StreamFormatError('流式正文格式无效');
+        if (snapshot != null && content && this.content.length) {
+            const received = this.content.join('');
+            if (!content.startsWith(received)) throw new StreamFormatError('流式正文与最终回包不一致');
+            content = content.slice(received.length);
+        }
         if (content) {
             if (this.finishReason) throw new StreamFormatError('结束标记后仍有流式正文');
             this.content.push(content);
+            this.onContent?.(content);
         }
         if (choice.finish_reason != null) {
             const reason = String(choice.finish_reason).trim().toLowerCase();
@@ -119,8 +130,8 @@ class CompletionEvents {
 }
 
 /** SillyTavern's relay can forward bytes without the provider's Content-Type. */
-export async function readCompletionBody(response, signal) {
-    const events = new CompletionEvents();
+export async function readCompletionBody(response, signal, onContent) {
+    const events = new CompletionEvents(onContent);
     const json = [];
     let mode;
     const consume = text => {

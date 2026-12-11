@@ -2,6 +2,7 @@ import { currentPlayerRelationships, nativeRelationshipSource, readNativeRelatio
 import { projectEmotionReadings } from '../domain/emotion/index.js';
 import { projectTurnCalculation } from '../domain/judgement-preview.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
+import { presentPersonality } from './personality-readings.js';
 
 function relationshipSection(input, characters, currentUserId) {
     const original = input?.sections?.relationship;
@@ -158,10 +159,11 @@ function savedRelationshipReadings(character, characterId, targetId, effectiveFi
     const fields = effectiveFields ?? withMappedRelationshipFields(readNativeRelationshipFields(character, characterId, targetId), author);
     // Complete native ledgers define neutral scores as well. A legacy partial view
     // establishes only the fields it actually saved; projection would fill the rest.
+    const unobserved = new Set(character?.relationship?.unobservedFields ?? []);
     const complete = Array.isArray(native?.entries) || (Number.isFinite(native?.stage) && Number.isFinite(native?.position));
     return Object.fromEntries(Object.entries(fields).filter(([field]) => author?.mappedFields?.includes(field)
         ? Number.isFinite(author.fields?.[field])
-        : complete || Number.isFinite((native?.fields ?? native?.values)?.[field]) || Number.isFinite(character?.relationship?.fields?.[field])));
+        : !unobserved.has(field) && (complete || Number.isFinite((native?.fields ?? native?.values)?.[field]) || Number.isFinite(character?.relationship?.fields?.[field]))));
 }
 
 function relationshipReadingChanges(current, previous, characterId, targetId, effectiveFields) {
@@ -235,7 +237,11 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
             },
             emotion: projected?.emotion ?? saved?.emotion, desire: projected?.desire ?? saved?.desire,
             desireProjections: saved?.desireProjections, realtime: projected?.realtime ?? saved?.realtime,
-            loadChanges: saved?.loadChanges, personality: projected?.personality ?? saved?.personality,
+            loadChanges: saved?.loadChanges, personality: presentPersonality(projected?.personality ?? saved?.personality, {
+                initialized: Boolean(saved?.personality),
+                currentUserId, currentUserName, turnId: paired?.frame?.current?.at(-1)?.messageRef,
+                relationshipEntries: saved?.relationshipState?.entries,
+            }),
             relationship: projected?.relationship, relationshipState: saved?.relationshipState, authorRelationship: saved?.authorRelationship,
             relationshipPresentation: samePair ? presentation : undefined,
             vitals: vitals[id],

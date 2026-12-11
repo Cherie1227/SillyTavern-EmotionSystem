@@ -13,6 +13,7 @@ import { bindJudgementResult } from './judgement-result.js';
 import { claimReplyFinalization } from '../platform/reply-finalization.js';
 
 const SKIP_REASON = {
+    resetNeedsInit: '本聊天旧档已重置，请先在角色管理中选择并保存首次建档来源。',
     missingAnimaSlices: '未取得当前接入点之前可用的 Anima 切片。请检查聊天记忆库后重试，或选择其他建档方式。',
     incompleteAnimaReview: 'Anima 切片回看未完成。可重试建档。',
     noReadableRoleReply: '末楼没有可判定的角色回复。',

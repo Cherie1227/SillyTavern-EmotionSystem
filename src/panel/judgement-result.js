@@ -39,6 +39,9 @@ const DIAGNOSTIC_LABELS = {
     'duplicate-relationship-fact': '该项关系事实已计入',
     'incomplete-relationship-history': '关系历史不完整',
     'invalid-personality-condition': '卡片引句未明确支持该对象或场景',
+    'unverified-personality-basis': '人格提名缺少能在引文中定位的判断依据',
+    'unsupported-personality-estimate': '档内分数或依据未通过校验，保留已证档位',
+    'personality-baseline-audit': '已核对首次建档中遗漏的维度',
     'unverified-personality-source': '人格观察的交互来源未能确认',
     'target-specific-personality-observation': '该观察只针对特定对象，已跳过人格计票',
     'conflicting-personality-fact': '同一人格事实被用于冲突维度或方向，已跳过',
@@ -70,9 +73,12 @@ function failureMessage(reason, diagnostics) {
 
 function diagnosticLines(diagnostics) {
     const counts = new Map();
-    for (const { code, section, characterId, index, fields } of diagnostics) {
+    for (const { code, section, characterId, index, fields, requested, recovered, reason } of diagnostics) {
         const sectionName = Object.hasOwn(JUDGEMENT_SECTION_LABELS, section) ? JUDGEMENT_SECTION_LABELS[section] : null;
-        const explanation = DIAGNOSTIC_LABELS[code] ?? '有观察字段未通过校验';
+        const explanation = code === 'personality-history-fact-review'
+            ? reason ? '历史人格条件复核未取得完整有效回复，未从本次复核添加记录'
+                : '历史人格条件复核共 ' + requested + ' 项，通过 ' + recovered + ' 项'
+            : DIAGNOSTIC_LABELS[code] ?? '有观察字段未通过校验';
         const location = fields?.length ? [characterId, `characters[${index}].${fields.join(' / ')}`].filter(Boolean).join(' · ') : '';
         const message = [sectionName, explanation, location].filter(Boolean).join(' · ');
         counts.set(message, (counts.get(message) ?? 0) + 1);

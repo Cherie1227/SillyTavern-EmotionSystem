@@ -1,11 +1,18 @@
+import { createArchiveControls } from './chat-archive.js';
+
 const CHANNEL = 'emotion-system-dashboard';
 const STAGE = {
-    scout:'判定侦察', detail:'正式判定', 'baseline-repair':'关系建档补判',
+    scout:'判定侦察', detail:'正式判定', 'baseline-repair':'关系建档补判', 'personality-audit':'人格建档补核',
     'bootstrap-history':'建档历史回看', 'material-people':'世界书人物扫描',
     'material-stages':'作者阶段读取', 'material-progress':'作者进度读取',
     'connection-test':'连接测试', 'model-list':'拉取模型',
 };
 const timestamp = new Intl.DateTimeFormat('zh-CN', { hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23' });
+const outputStates = { waiting:'等待回包', streaming:'正在接收正文', received:'回包已收齐', failed:'接收失败', cancelled:'请求已取消' };
+const judgementStates = { accepted:'通过校验', partial:'部分通过校验', rejected:'校验未通过' };
+const saveStates = { saving:'正在写入并读回', skipped:'本轮未写入', saved:'本轮已写入并读回', failed:'未写入判定', stale:'判定已过期', degraded:'已保存本轮状态推进' };
+const failures = { 'invalid-detail':'返回的判定未通过格式或原文校验', 'detail-incomplete':'模型未完成正式回复',
+    'incomplete-rebuild':'建档重建结果不完整', 'invalid-history-review':'历史依据校验失败' };
 let sequence = 0;
 
 function node(tag, text, className) {
@@ -25,12 +32,16 @@ function disclosure(label, text) {
 
 function entryLabel(entry) {
     return [
-        STAGE[entry.stage] ?? '模型请求',
+        (entry.runId ? '判定 ' + entry.runId + ' · ' : '') + (STAGE[entry.stage] ?? '模型请求'),
         entry.trigger === 'manual' ? '手动' : entry.trigger === 'automatic' ? '自动' : '',
         Number.isSafeInteger(entry.floor) ? '第 ' + entry.floor + ' 楼' : '',
         entry.model ?? (entry.mode === 'quiet' ? '酒馆当前连接' : ''),
         entry.stream === true ? '流式' : entry.stream === false ? '非流式' : '',
     ].filter(Boolean).join(' · ');
+}
+
+function seconds(ms) {
+    return Math.round(ms / 1000) + ' 秒';
 }
 
 class RequestInputs extends HTMLElement {
@@ -43,26 +54,44 @@ class RequestInputs extends HTMLElement {
         const panel = node('section', '', 'settings-subsection request-input-panel');
         const heading = node('div', '', 'settings-subsection-heading');
         const title = node('div');
-        title.append(node('h3', '请求输入'), node('p', '记录保留在本次酒馆页面中，最多查看最近 30 次。'));
+        title.append(node('h3', '判定请求'));
         const refresh = node('button', '刷新', 'button ghost request-input-refresh');
         refresh.type = 'button';
         heading.append(title, refresh);
+        const views = node('div', '', 'request-input-views');
+        const inputTab = node('button', '输入管理', 'button ghost');
+        const outputTab = node('button', '输出管理', 'button ghost');
+        inputTab.type = outputTab.type = 'button';
+        views.append(inputTab, outputTab);
+        inputTab.setAttribute('aria-pressed', 'true');
+        outputTab.setAttribute('aria-pressed', 'false');
         const status = node('p', '', 'request-input-status');
         status.setAttribute('role', 'status');
         const list = node('ul', '', 'request-input-list');
         list.setAttribute('aria-label', '本聊天的请求');
         const selected = node('div', '', 'request-input-selected');
-        panel.append(heading, status, list, selected);
-        this.replaceChildren(panel);
+        panel.append(heading, views, status, list, selected);
+        const archive = createArchiveControls(request);
+        this.replaceChildren(archive.panel, panel);
 
         const requests = new Map();
-        let scope = 0, listVersion = 0, selectedId = null, detailVersion = 0;
+        let scope = 0, listVersion = 0, selectedId = null, detailVersion = 0, view = 'input', entries = [];
+        let pollTimer, visible = true;
         const receive = event => {
             if (event.source !== window.parent || event.origin !== location.origin || event.data?.source !== CHANNEL) return;
             const message = event.data;
+            if (message.type === 'visibility') {
+                visible = message.visible === true;
+                clearTimeout(pollTimer);
+                if (!visible) { archive.invalidate(); return; }
+            }
+            if (message.type === 'snapshot' && visible) void archive.reload();
             if (message.type === 'request-inputs-changed' || (message.type === 'visibility' && message.visible)) {
                 if (message.scopeChanged || message.type === 'visibility') {
+                    archive.invalidate();
+                    void archive.reload();
                     scope++;
+                    clearTimeout(pollTimer);
                     selectedId = null;
                     list.replaceChildren();
                     selected.replaceChildren();
@@ -80,6 +109,8 @@ class RequestInputs extends HTMLElement {
         };
         window.addEventListener('message', receive, { signal:lifetime.signal });
         lifetime.signal.addEventListener('abort', () => {
+            archive.invalidate();
+            clearTimeout(pollTimer);
             for (const waiter of requests.values()) {
                 clearTimeout(waiter.timer);
                 waiter.reject(new Error('已离开请求输入'));
@@ -87,33 +118,31 @@ class RequestInputs extends HTMLElement {
             requests.clear();
         }, { once:true });
 
-        function request(type, payload = {}) {
+        function request(type, payload = {}, timeoutMs = 8000) {
             return new Promise((resolve, reject) => {
                 const requestId = 'request-input-' + (++sequence);
-                const timer = setTimeout(() => {
+                const timer = timeoutMs && setTimeout(() => {
                     requests.delete(requestId);
                     reject(new Error('读取超时，请刷新'));
-                }, 8000);
+                }, timeoutMs);
                 requests.set(requestId, { resolve, reject, timer });
                 window.parent.postMessage({ source:CHANNEL, type, requestId, ...payload }, location.origin);
             });
         }
 
         async function show(entry) {
+            clearTimeout(pollTimer);
             selectedId = entry.id;
             const version = ++detailVersion, owner = scope;
             for (const button of list.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.id === entry.id));
+            if (view === 'output') return showOutput(entry, version, owner);
             selected.replaceChildren(node('p', '正在读取请求…', 'request-input-status'));
             try {
                 const { detail } = await request('request-input-detail', { id:entry.id });
                 if (lifetime.signal.aborted || owner !== scope || version !== detailVersion || selectedId !== entry.id) return;
                 const summary = node('h4', entryLabel(entry));
                 const parts = detail.groups.map(group => disclosure(group.label, group.text));
-                const ordinary = entry.stage === 'detail' || entry.stage === 'scout';
                 selected.replaceChildren(summary, ...parts, disclosure('完整请求输入 JSON', detail.raw));
-                if (ordinary && !detail.groups.some(group => group.label === 'Anima 召回记忆')) {
-                    summary.after(node('p', '本次未发送 Anima 召回记忆', 'request-input-status'));
-                }
             } catch (error) {
                 if (!lifetime.signal.aborted && owner === scope && version === detailVersion && selectedId === entry.id) {
                     selected.replaceChildren(node('p', error.message, 'request-input-status'));
@@ -121,11 +150,69 @@ class RequestInputs extends HTMLElement {
             }
         }
 
+        async function showOutput(entry, version, owner) {
+            const metadata = node('p', '正在读取输出…', 'request-input-status');
+            const code = node('pre', '', 'request-input-text');
+            code.tabIndex = 0;
+            code.setAttribute('aria-label', '模型输出正文');
+            selected.replaceChildren(node('h4', entryLabel(entry)), metadata, code);
+            let revision;
+            const current = () => visible && !lifetime.signal.aborted && owner === scope && version === detailVersion;
+            async function poll() {
+                if (!current()) return;
+                try {
+                    const { output } = await request('request-output-detail', { id:entry.id, revision });
+                    if (!current()) return;
+                    if (!output) {
+                        metadata.textContent = '本条请求没有模型正文';
+                        return;
+                    }
+                    revision = output.revision;
+                    if (typeof output.text === 'string') code.textContent = output.text;
+                    const reason = output.saveReason ?? output.reason;
+                    metadata.textContent = [
+                        outputStates[output.state],
+                        Number.isFinite(output.latencyMs ?? output.elapsedMs) && seconds(output.latencyMs ?? output.elapsedMs),
+                        entry.stream && Number.isFinite(output.firstTextMs) && '首段正文 ' + seconds(output.firstTextMs),
+                        Number.isFinite(entry.preparationMs) && '首次请求前准备 ' + seconds(entry.preparationMs),
+                        Number.isFinite(output.writeMs) && '写入及核对 ' + seconds(output.writeMs),
+                        Number.isFinite(output.turnMs) && '整次判定 ' + seconds(output.turnMs),
+                        Number.isSafeInteger(output.archiveRevision) && '存档版本 ' + output.archiveRevision,
+                        output.recordId && '记录 ' + output.recordId.slice(0,12),
+                        output.status && 'HTTP ' + output.status,
+                        output.finishReason && '结束原因 ' + output.finishReason,
+                        judgementStates[output.judgement], saveStates[output.save],
+                        output.message ?? failures[reason] ?? reason,
+                        output.truncated && '记录仅保留输出开头',
+                    ].filter(Boolean).join(' · ');
+                    if (['waiting', 'streaming'].includes(output.state)
+                        || (entry.runId && (!output.save || output.save === 'saving'))) {
+                        pollTimer = setTimeout(() => void poll(), 500);
+                    }
+                } catch (error) {
+                    if (current()) metadata.textContent = error.message;
+                }
+            }
+            await poll();
+        }
+
+        for (const [button, name] of [[inputTab, 'input'], [outputTab, 'output']]) {
+            button.addEventListener('click', () => {
+                if (view === name) return;
+                view = name;
+                inputTab.setAttribute('aria-pressed', String(view === 'input'));
+                outputTab.setAttribute('aria-pressed', String(view === 'output'));
+                const entry = entries.find(row => row.id === selectedId) ?? (view === 'output' ? entries[0] : null);
+                if (entry) void show(entry);
+            }, { signal:lifetime.signal });
+        }
+
         async function loadList() {
             const version = ++listVersion;
             try {
-                const { entries } = await request('request-input-list');
+                const { entries: result } = await request('request-input-list');
                 if (lifetime.signal.aborted || version !== listVersion) return;
+                entries = result;
                 if (selectedId && !entries.some(entry => entry.id === selectedId)) {
                     selectedId = null;
                     selected.replaceChildren();
@@ -144,11 +231,13 @@ class RequestInputs extends HTMLElement {
                     item.append(button);
                     return item;
                 }));
+                if (view === 'output' && !selectedId && entries.length) void show(entries[0]);
             } catch (error) {
                 if (!lifetime.signal.aborted && version === listVersion) status.textContent = error.message;
             }
         }
-        refresh.addEventListener('click', () => void loadList(), { signal:lifetime.signal });
+        refresh.addEventListener('click', () => { void archive.reload(); void loadList(); }, { signal:lifetime.signal });
+        void archive.reload();
         void loadList();
     }
 

@@ -1,4 +1,5 @@
 import { filterJudgeText } from './filter.js';
+import { AUTHOR_NUMBER_VALUE, readPrintedAuthorNumber } from '../domain/author-number.js';
 
 const panelPattern = /<details\b([^>]*)>\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>([\s\S]*?)<\/details\s*>/giu;
 const cellPattern = /<(span|label|strong|b)\b([^>]*)>([^<>]+)<\/\1\s*>\s*<(span|strong|b|output)\b([^>]*)>([\s\S]*?)<\/\4\s*>/giu;
@@ -37,6 +38,45 @@ export function authorValueSlot(value) {
     }
     return /数值|读数|数字|分数|点数|当前值|百分比|值$|\b(?:number|value|score|points?)\b/iu.test(label)
         ? { kind: 'number' } : null;
+}
+
+const placeholder = /\[([^\[\]]+)\]|\{\{([^{}]+)\}\}|\{([^{}]+)\}/gu;
+const separatorMark = /^([%％]|[/／]\s*\d+(?:\.\d+)?)?\s*([/／|｜、，,;；·])$/u;
+const escape = value => value.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
+
+/** Identify separate numeric slots only when the template actually declares them. */
+export function authorCompoundSlots(value) {
+    const tokens = [...value.matchAll(placeholder)];
+    if (tokens.length < 2 || value.slice(0, tokens[0].index).trim()) return null;
+    const slots = [], separators = [];
+    for (const [index, token] of tokens.entries()) {
+        const end = token.index + token[0].length;
+        const next = tokens[index + 1];
+        const tail = value.slice(end, next?.index).trim();
+        const delimiter = next ? separatorMark.exec(tail) : null;
+        if (next && !delimiter) return null;
+        const slot = authorValueSlot(token[0] + (next ? delimiter[1] ?? '' : tail));
+        if (slot?.kind !== 'number') return null;
+        slots.push({ ...slot, label: (token[1] ?? token[2] ?? token[3]).trim() });
+        if (delimiter) separators.push(delimiter[2]);
+    }
+    return { slots, separators };
+}
+
+export function readAuthorCompoundValues(value, { slots, separators }) {
+    const parts = slots.map((slot, index) => {
+        const suffix = slot.percent ? '\\s*[%％]' : slot.denominator === undefined ? ''
+            : '\\s*[/／]\\s*' + AUTHOR_NUMBER_VALUE;
+        const separator = index < separators.length ? '\\s*' + escape(separators[index]) + '\\s*' : '';
+        return '(' + AUTHOR_NUMBER_VALUE + suffix + '(?:\\s*[（(][^)）\\r\\n]*[)）])?)' + separator;
+    });
+    const matched = new RegExp('^\\s*' + parts.join('') + '\\s*$', 'u').exec(value);
+    if (!matched) return [];
+    return matched.slice(1).map((text, index) => {
+        const amount = readPrintedAuthorNumber(text);
+        const slot = slots[index];
+        return amount && (slot.denominator === undefined || slot.denominator === amount.denominator) ? amount : null;
+    });
 }
 
 function classes(attributes) {

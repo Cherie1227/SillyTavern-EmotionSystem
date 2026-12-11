@@ -1,3 +1,4 @@
+import { buildPersonalityIntake, personalitySources, INITIAL_SCOPE_GUIDE } from './personality-intake.js';
 import { availableRelationshipFacts, relationshipInitializationTargets } from './relationship.js';
 import { RELATIONSHIP_EFFECT_GUIDE } from './relationship-effect-basis.js';
 import { authorInterpretationGuide } from './material-semantics.js';
@@ -5,6 +6,7 @@ import { DESIRE_REACTION_GUIDE, DESIRE_MOTIVE_GUIDE } from './desire-reaction.js
 import { DESIRE_DECISION_GUIDE } from './desire-decision.js';
 import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
 import { PERSONALITY_LABEL_INDEX } from '../domain/personality-labels.js';
+import { PERSONALITY_CRITERIA, PERSONALITY_EVIDENCE_GUIDE } from './personality-criteria.js';
 import { realtimeScaleGuide } from '../domain/realtime/scales.js';
 import { JUDGE_MODULES } from './response.js';
 import { personalityCandidatesFor } from './personality-candidates.js';
@@ -99,6 +101,12 @@ function toRelationshipCandidate(candidate) {
 }
 
 function personalityAnchorGuide(frame) {
+    if (frame.personalityAnchorValueVersion >= 3) {
+        return ' 用 level=-5…+5 表达该维的方向与程度，0 仅限有据中性，13 负侧为报复。只能定方向时省略 level，给 direction=-1 或 1。54/55 只报有据时间描述。'
+            + (frame.personalityAnchorValueVersion === 4
+                ? ' 正向 1 至 5 档依次为 51–61、62–69、70–77、78–85、86–90，负向与 50 镜像。确有档内轻重依据才附整数 value、从本条 quote 逐字摘取的 scoreQuote 和选分理由 scoreReason。只能定档只给 level。'
+                : ' 只需报档位和依据。');
+    }
     if (frame.personalityAnchorValueVersion === 2) return ' 人格建档按 level -5 至 +5 整数档；数值维基线为 50+8×level，范围 10–90。正式方向以各维定义为准，单极是程度、13 是宽恕（正）或报复（负）的立场。01–29 有本人原文只能证实方向时，可给 direction:+1/-1，缺方向和程度时省略。54、55 记录原描述和 level。条件画像可附 conditionEvidence:{conditionQuote,traitQuote,reason}，分别逐字摘录适用范围和特质，解释关联。';
     if (frame.personalityAnchorValueVersion !== 1) return ' 每项另填 level，为 -5 到 5 的整数。';
     return ' 数值维度填 value，为 0–100 的整数。根据原句表达的倾向及程度在范围内取值，保留限定条件，两端须有相应强度的证据。同一档可以取不同值。50 表示原文明示中性。54、55 是时间描述，只填原有的 level（-5 至 5）。条件画像可附 conditionEvidence:{conditionQuote,traitQuote,reason}，分别逐字摘录完整适用范围和特质，再说明两者联系。';
@@ -120,6 +128,9 @@ function rosterSection(frame, stage, focus, historical) {
     }
     if (!frame.cardOnlyInitialization) roster.elapsedGuide = '仅本楼叙事实际向前推进、能从最后一条正文核对确切时长时，可在顶层报 elapsed:{actual:true,messageRef,quote,durationQuote,transitionQuote}。quote 完整逐字保留限定语；durationQuote 是明确时长原词，transitionQuote 引能看出该段时间确已过去的表述。约定、回忆、持续的旧状态以及“很久”不报。';
     if (stage === 'detail' && !frame.cardOnlyInitialization) {
+        if (frame.personalityAnchorValueVersion >= 3 && roles.some(role => role.modules.includes('personality'))) {
+            roster.personalityFactGuide = '同一段正文可有多个独立事实。若分别支持不同人格维，每项在同一 quote 内用各自唯一的 factQuote 标出实际行为。重复描述同一行为仍按同一事实。';
+        }
         const allowed = new Set((focus ?? roles).map(role => role.characterId));
         const readouts = rows(frame.authorReadouts).filter(row => allowed.has(row.characterId));
         if (readouts.length) roster.currentAuthorReadouts = readouts.map(({ characterId, stageName, key, rawText, messageRef, quote }) =>
@@ -188,7 +199,8 @@ function rosterSection(frame, stage, focus, historical) {
         if (roster.desireOpportunityGuide) roster.desireOpportunityGuide += ' 已列出 opportunityPlan 的安排，用 conditionUpdates 逐项登记事实；单一 replySignal 不能代表整组条件已经满足。';
     }
     const personalityInitIds = roles.filter(role =>
-        (role.materials?.length || (frame.allowStoryInitialization && historical.some(row => row.speakerId === role.characterId)))
+        (role.materials?.length || (frame.allowStoryInitialization && (historical.some(row => row.speakerId === role.characterId)
+            || rows(frame.storyMaterials).some(row => row.characterId === role.characterId))))
         && role.modules.includes('personality')
         && (!frame.personalityInitIds || frame.personalityInitIds.includes(role.characterId))
         && (!focus || focus.some(item => item.characterId === role.characterId && item.modules.includes('personality'))))
@@ -202,10 +214,21 @@ function rosterSection(frame, stage, focus, historical) {
     }
     if (stage !== 'scout' && frame.initializePersonality === true && personalityInitIds.length) {
         roster.personalityInitIds = personalityInitIds;
-        roster.personalityInitialization = '本次建档可在获准的 personality.characters[] 内另附 anchors:[{code,stability,scope,materialIndex,quote,targetId?,contextId?}]。仅用本角色名册 materials，materialIndex 从 0 起。quote 逐字引用材料，stability 为 core/general/local。一般倾向用 scope=shared，仅限特定情境的倾向用 conditional 并在引句中保留条件。若只对当前玩家有此倾向，附 targetId；场景或事物范围用 contextId，逐字保留完整范围（包括“以外／之外”等限定）。例如“对工作之外的事缺乏耐心”，contextId 为“工作之外的事”。quote 必须同时包含条件和倾向。两者只选一个。可分别提名同维度的通用倾向与条件画像。只报资料有依据的维度。本轮 observations 仍须取自 current。' + personalityAnchorGuide(frame);
+        if (frame.personalityAnchorValueVersion >= 3) {
+            const allowed = frame.personalityAuditCodes ? new Set(Object.values(frame.personalityAuditCodes).flat()) : null;
+            roster.facetCriteria = Object.fromEntries(Object.entries(PERSONALITY_CRITERIA).filter(([code]) => !allowed || allowed.has(code)));
+            roster.personalityEvidenceGuide = PERSONALITY_EVIDENCE_GUIDE + (frame.allowStoryInitialization && !frame.cardOnlyInitialization ? INITIAL_SCOPE_GUIDE : '');
+            if (frame.personalityAuditCodes) roster.personalityAudit = { codesByActor: frame.personalityAuditCodes,
+                ...(frame.personalityConditionRechecks?.length && { recheckConditions:frame.personalityConditionRechecks }),
+                task: '逐项回查材料，分清作者直接设定、自我包装、他人评价和具体行为。复核拒收项时，按原文独立判断。缺主体自评、动机或必要事实时保持缺证；只是标题、引句或领域格式错误时按原文补正。只在某条件下成立可给条件锚，同时核对有无共享依据。仅输出 personality.characters 的依据或 noEvidenceCodes。' };
+            roster.personalityInitialization = 'personality.characters[] 的 anchors 填 code、stability(core/general/local)、scope(shared/conditional)、本人材料 materialIndex 和逐字 quote。特定玩家给 targetId，限定情境给 contextId。对对象或场景的设定，要给完整原句及 conditionEvidence:{conditionQuote,traitQuote,reason}。从同句分别摘出标明条件的原词和显示特质或取舍的原词，两处各唯一且不重叠。单独的情境用 conditionQuote 原文作 contextId，时间、人生阶段和并列限制同理。多个条件只保留原文分别能支持该维度的分支。玩家和场景同时限定时，conditionQuote 包含玩家和场景，contextId 用其中限定场景的原词。可用选择中的对象和与之对照的另一个选项说明取舍。' + personalityAnchorGuide(frame);
+        } else {
+            roster.personalityInitialization = '本次建档可在获准的 personality.characters[] 内另附 anchors:[{code,stability,scope,materialIndex,quote,targetId?,contextId?}]。仅用本角色名册 materials，materialIndex 从 0 起。quote 逐字引用材料，stability 为 core/general/local。一般倾向用 scope=shared，仅限特定情境的倾向用 conditional 并在引句中保留条件。若只对当前玩家有此倾向，附 targetId；场景或事物范围用 contextId，逐字保留完整范围（包括“以外／之外”等限定）。例如“对工作之外的事缺乏耐心”，contextId 为“工作之外的事”。quote 必须同时包含条件和倾向。两者只选一个。可分别提名同维度的通用倾向与条件画像。只报资料有依据的维度。本轮 observations 仍须取自 current。' + personalityAnchorGuide(frame);
+        }
     }
     if (roster.personalityInitialization && roster.personalityInitCodes) {
-        roster.personalityInitialization += ' 通用倾向只补 personalityInitCodes 列出的维度；同维度有独立原文的特定对象或情境倾向仍可单独建档。明确的角色卡锚优先于剧情锚。';
+        if (frame.personalityAnchorValueVersion >= 3 && frame.allowStoryInitialization && !frame.cardOnlyInitialization) roster.personalityInitialization += ' 卡片通用基线只查 personalityInitCodes。历史通用基线另查本人的 personalityStoryInitCodes；卡片列表为空不限制历史。已核过卡中无共享证据不能替历史或条件画像作答。';
+        else roster.personalityInitialization += ' 通用倾向只补 personalityInitCodes 列出的维度；同维度有独立原文的特定对象或情境倾向仍可单独建档。明确的角色卡锚优先于剧情锚。';
     }
     if (isText(frame.currentUserId)) {
         const { currentUserId: id, currentUserName: name } = frame;
@@ -223,13 +246,17 @@ function rosterSection(frame, stage, focus, historical) {
             }
         }
         if (materials.length) {
-            roster.storyInitialization = '首次回看建档。仅可在该角色 anchors 内用 source="story",messageIndex,quote,code,stability,scope="shared" 引用已列出的旧楼，quote 逐字引用该角色的性格表现。角色卡对同一维的定义优先。历史楼不得作为本轮任何模块的 observations。' + personalityAnchorGuide(frame);
+            roster.storyInitialization = frame.personalityAnchorValueVersion >= 3
+                ? '在 anchors 用 source="story"、messageIndex、逐字 quote、code、scope、stability 和 basis 引用获准的旧楼。不同阶段保留范围。历史不作本轮 observations。'
+                : '首次回看建档。仅可在该角色 anchors 内用 source="story",messageIndex,quote,code,stability,scope="shared" 引用已列出的旧楼，quote 逐字引用该角色的性格表现。角色卡对同一维的定义优先。历史楼不得作为本轮任何模块的 observations。' + personalityAnchorGuide(frame);
             roster.storyMaterials = materials.map(({ characterId, messageIndex, messageRef, sourceKind }) => ({ characterId, messageIndex,
                 ...(sourceKind === 'animaSlice' && {messageRef, sourceKind}) }));
             if (materials.some(row => row.sourceKind === 'animaSlice')) roster.storyInitialization += ' 切片内人格建档另附准确的 messageRef，引用能确定该角色为主体的原句。';
             if (frame.personalityStoryInitCodes) roster.personalityStoryInitCodes = Object.fromEntries([...actors].map(id =>
                 [id, frame.personalityStoryInitCodes[id] ?? []]));
             roster.storyInitialization += ' 人物须由引文中的言行主体确认，多人同楼不能仅凭楼层署名归属。判断其跨情境的稳定倾向或叙事明确交代的长期特质。单次临时反应、角色只对玩家的特殊态度和作者写的未来条件都不建通用人格。';
+            if (frame.personalityAnchorValueVersion >= 3) roster.storyInitialization += ' 历史明确交代只在某一情境长期如此、或角色明示自己重视什么时，可按材料能证实的最窄范围提报条件画像；适用范围须有可核对的原文。';
+            if (frame.personalityAnchorValueVersion >= 3) roster.storyInitialization += ' 同一可见旧楼、同一人物的连续叙述可在前句交代活动，后句明示对此活动的稳定取舍。引用一段连续完整原文。跨句情境用 scope=conditional，省略 contextId，在 conditionEvidence 里给 contextQuotes（按次序摘出必需的活动、有则同时摘触发条件）、linkQuotes（逐字摘出使前后叙述相连的原词，覆盖中间各句）、traitQuote（本人的实质取舍，抄自 basis.factQuote 或包含该事实）、reason。找不到连接、只是一次反应、有转场或换人时保持缺证。';
         }
     }
 
@@ -261,11 +288,11 @@ function rosterSection(frame, stage, focus, historical) {
             roster.relationshipBaselines = '阶段只说明相处程度。只为 relationshipBaselineFields 明列的字段提交 baselines，可单独报一项，也可同时报有独立依据的多项。field 为 liking 好感、trust 信任、respect 尊重（-100～100），attachment 依恋、tension 紧张、resentment 积怨（0～100）。按原文所表明的已有态度及程度取 value，极值须有相应的极端表述，不取固定分位。角色对当前玩家长期喜欢、戒备、不自在、怨恨等各归对应一项；刚发生的单次邀约、情绪和态度变化请走相应的观察，不作为原有态度。同一事实同一项仅报一次。有明确的原有积怨才报非零；没有证据省略，不填零补齐。身份、相处阶段、作者指标及对第三人的态度都不能换算。用角色和玩家在原文中的实际指代与上下文理解不同语言的叙述，可据长期行为、内心及习惯表达判断，无须出现字段词。复杂句可附 fieldEvidence:{actorQuote,targetQuote,predicateQuote,reason}，前三项从同条 quote 中逐字摘取，reason 简述为何这处表示该角色对玩家的已有态度。每项附自己的 source、quote 和当前 messageRef 或角色资料 materialIndex。';
             roster.relationshipInitialization = '只为 relationshipStageInitIds 检查 与当前玩家的通用关系起点。有证据时，即使本轮无态度变化也单独返回 relationship.characters[] 的 {characterId,targetId,initialization:{stage,position,source,quote,messageRef 或 materialIndex},effects:[]}；有本轮变化时照常附 effects。stage 0陌生、1初识、2熟识、3亲近、4亲密。按实际相处深度判断：直接接触、反复往来、相互信赖或长期亲密各看事实，不要求原文写出阶段名。首次见面属于初识。一次邀约不能证明恋人或亲密。恋人、配偶、好友、仇敌等身份由身份栏独立读取，单有身份不报通用起点；作者的攻略值、玩法阶段、假想或未来目标不得换算为通用起点。优先采用能反映目前关系的原文，不用过去的开场设定覆盖其后已发生的变化。position 在 0–1 内按原文确定，不取固定分位。source=current 从 current 取 messageRef 和连续完整原句；source=card 可用角色 materials（从 0 数）或 relationshipMaterials 该角色明列的 materialIndex。原文须能辨明双方及相处事实，可连引相邻上下文以解析指代。证据不足则省略 initialization。';
         }
+    }
+    if (roster.relationshipInitIds?.length) {
         if (stage === 'detail' && frame.allowRelationshipBaselineRepair === true && frame.relationshipCompletenessVersion === 1) {
             roster.relationshipInitialization += ' 给 relationshipInitIds 中的每个角色返回一条。逐项检查本次要求的熟悉度和六维。对已检查且找不到充分证据的项，在该角色行填 insufficientEvidence:{stage:true,fields:[字段码]}，只列实际缺证的项，勿填默认分。当轮无任何变化时依然返回这一项检查。';
         }
-    }
-    if (roster.relationshipInitIds?.length) {
         if (stage === 'detail') roster.relationshipInitialization += ' 原文直接陈述目前的相处深度时可给 stageBasis.stated=true，若从交往行为推断深度则省略。';
         if (stage === 'detail' && frame.relationshipBasisVersion === 1) roster.relationshipBaselines += ' 为每种没有直接点名的长期态度附 fieldEvidence，包括 actorQuote、targetQuote、predicateQuote、reason。predicateQuote 逐字引出该维度的态度或有选择性的投入，reason 说明它如何支持这个方向与程度。仅并列两人的姓名、共同看钟等中性动作没有方向性。';
         if (stage === 'detail') roster.relationshipInitialization += ' stageBasis:{owner,target,fact,indicator,reason,observed:true}：owner、target 为双方原称谓（卡中可用 {{char}}/{{user}}），fact 是有归属的完整事实分句，indicator 从其中摘取直接说明关系程度的表述或体现相处深度的事实，reason 解释它支持哪个阶段。各阶段均可由一句充分的原文认定。';
@@ -367,6 +394,12 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
     };
     const availableHistory = bootstrapMessages(frame);
     const roster = rosterSection(frame, stage, focus, availableHistory);
+    const personaSources = stage === 'detail' && frame.personalityAnchorValueVersion >= 3 && roster.personalityInitIds?.length
+        ? personalitySources(frame,roster,availableHistory) : [];
+    if (stage === 'detail' && frame.personalityAnchorValueVersion >= 3 && roster.personalityInitIds?.length
+        && frame.personalityAuditCodes) {
+        return buildPersonalityIntake({roster, sources:personaSources, reviewClaims:frame.personalityClaimReview, promptPrefix, scoreGuide:personalityAnchorGuide(frame)});
+    }
     const animaRecall = !frame.cardOnlyInitialization && frame.animaRecall;
     if (animaRecall) roster.animaRecallGuide = 'animaRecall 两段均为历史前情，仅用于辨明本楼人物指代、目标、既有约定、知情范围以及这次行为的含义。核对已发生的事实与本楼新增的后果。旧事被提及或重述不再次计算。只有本楼 current 中能核对的新反应、行动、答复或剧情时间才可以进入本轮变化；每项引用本楼原句。角色不能因模型见到前情而知道他人的秘密。';
     const history = (roster.bootstrapCitation || roster.storyInitialization || roster.openingGuide) ? availableHistory : [];
@@ -392,6 +425,10 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
                 ({ messageRef, messageIndex, speaker, speakerId, isUser, text, ...(sourceKind && {sourceKind,sliceId}),
                     ...(relationshipBackgroundFor && { relationshipBackgroundFor }),
                     ...(relationshipEligible === false && { relationshipEligible: false }) })) }) }),
+        ...((personaSources.some(s=>!history.some(r=>s.messageRef===r.messageRef && r.text.includes(s.text)))) ? [userMessage({
+            personalitySourcesOnly: true, task:'这些旧楼摘句只给标明归属的角色核对首次人格锚，不得用作当轮观察或其他模块的依据。',
+            sources:personaSources.filter(s=>!history.some(r=>s.messageRef===r.messageRef && r.text.includes(s.text))),
+        })] : []),
         userMessage({ current }),
     ]);
 }

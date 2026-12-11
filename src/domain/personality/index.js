@@ -2,7 +2,7 @@ import { p } from '../params/index.js';
 import { atStrict, boundedStep, boundsFor, clamp } from '../primitives/index.js';
 import { evidenceSpanOk } from '../time/evidence.js';
 import { spanTierFor } from '../time/index.js';
-import { baselineForAnchor, isDescriptiveFacet, isPersonalityLevel as isLevel, readAnchorValue } from './anchor-values.js';
+import { baselineForAnchor, isDescriptiveFacet, isPersonalityLevel as isLevel, personalityScoreRange, readAnchorValue } from './anchor-values.js';
 export { isDescriptiveFacet } from './anchor-values.js';
 
 const volatility = p('P-PER-01');
@@ -18,7 +18,8 @@ const isText = value => typeof value === 'string' && value.trim().length > 0;
 export function missingPersonalityAnchorCodes(previous, source = 'card') {
     return activeCodes.filter(code => {
         const facet = previous?.facets?.[code];
-        return facet?.baselineSource !== 'card' && (source !== 'story' || facet?.baselineSource !== 'story');
+        return facet?.precision === 'direction' || facet?.readingReview?.length
+            || (facet?.baselineSource !== 'card' && (source !== 'story' || facet?.baselineSource !== 'story'));
     });
 }
 
@@ -48,7 +49,8 @@ export function relationshipPersonalityAnchor(facet) {
 function restoreFacet(code, previous) {
     const priorLevel = Number.isFinite(previous?.baseline) ? (previous.baseline - 50) / p('P-PER-14') : null;
     const fromAnchor = ['card', 'story'].includes(previous?.baselineSource) && isLevel(priorLevel) ? priorLevel : null;
-    const level = previous?.level ?? fromAnchor ?? (code > '29' ? null : code === '13' ? 0 : 1);
+    const level = previous?.readingVersion >= 3 ? previous.level
+        : previous?.level ?? fromAnchor ?? (code > '29' ? null : code === '13' ? 0 : 1);
     const baseline = isDescriptiveFacet(code) ? null : previous?.baseline ?? baselineForAnchor(code, level);
     const current = isDescriptiveFacet(code) ? null : previous?.current ?? baseline;
     return { ...previous, code, level, baseline, current,
@@ -62,23 +64,80 @@ export function restorePersonality(previous) {
     return { ...previous, facets };
 }
 
+function containsReviewedStoryFact(stored, anchor) {
+    if (!stored) return false;
+    return [stored, ...(Array.isArray(stored.supportingEvidence) ? stored.supportingEvidence : []),
+        ...(Array.isArray(stored.readingReview) ? stored.readingReview : [])].some(item => {
+        if (!item || item.baselineSource !== 'story') return false;
+        if (isText(item.evidenceId) && item.evidenceId === anchor.evidenceId) return true;
+        const oldFact=item.basis?.factQuote, newFact=anchor.basis?.factQuote;
+        return isText(item.messageRef) && item.messageRef === anchor.messageRef && item.quote === anchor.quote &&
+            isText(oldFact) && isText(newFact) && (oldFact.includes(newFact) || newFact.includes(oldFact));
+    });
+}
+
 function anchorReference(anchor) {
     return { evidenceId: anchor.evidenceId, quote: anchor.quote,
+        ...(anchor.readingVersion >= 3 && { basis: anchor.basis, level: anchor.level, baselineSource: anchor.baselineSource, stability: anchor.stability,
+            ...(anchor.direction !== undefined && { direction: anchor.direction }),
+            ...(anchor.value !== undefined && { value: anchor.value, scoreReason: anchor.scoreReason, scoreQuote: anchor.scoreQuote }) }),
         ...(isText(anchor.messageRef) && { messageRef: anchor.messageRef }),
         ...(Number.isSafeInteger(anchor.materialIndex) && { materialIndex: anchor.materialIndex }) };
 }
 
+function reconcileReadings(rows) {
+    const byClaim = new Map();
+    for (const row of rows) {
+        const claim = [row.evidenceId, row.baselineSource, row.stability, row.level, row.direction, row.value];
+        byClaim.set(JSON.stringify(claim), row);
+    }
+    const unique = [...byClaim].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, row]) => row);
+    const card = unique.filter(row => row.baselineSource === 'card');
+    const cardSigns = new Set(card.map(row => row.level == null ? row.direction : Math.sign(row.level)));
+    const corroboratedStory = card.length && card.every(row => row.precision === 'direction') && cardSigns.size === 1
+        ? unique.filter(row => row.baselineSource === 'story' && isLevel(row.level) && cardSigns.has(Math.sign(row.level))) : [];
+    const candidates = corroboratedStory.length ? corroboratedStory : card.length ? card : unique;
+    const references = unique.map(anchorReference);
+    const measured = candidates.filter(row => isLevel(row.level));
+    const degrees = measured.map(row => row.level);
+    const directions = new Set(candidates.map(row => row.level === null ? row.direction : Math.sign(row.level)));
+    const descriptive = isDescriptiveFacet(candidates[0].code);
+    if (!descriptive && directions.size > 1) {
+        return { ...candidates[0], readingReview: references };
+    }
+    const strongestCommonDegree = degrees.length ? degrees.reduce((a, b) => Math.abs(a) <= Math.abs(b) ? a : b) : null;
+    const primary = candidates.find(row => row.level === strongestCommonDegree) ?? candidates[0];
+    const stabilityDisputed = new Set(candidates.map(row => row.stability)).size > 1;
+    const result = { ...primary, ...(stabilityDisputed && { stabilityDisputed }), supportingEvidence: unique.filter(row => row !== primary).map(anchorReference) };
+    if (descriptive || !measured.length) return result;
+    const differentDegrees = new Set(degrees).size > 1;
+    if (differentDegrees || new Set(measured.map(row => row.value)).size > 1) {
+        delete result.value;
+        delete result.scoreReason;
+        delete result.scoreQuote;
+        const ends = degrees.flatMap(personalityScoreRange);
+        return { ...result, precision: differentDegrees ? 'degree-range' : 'band', range: [Math.min(...ends), Math.max(...ends)] };
+    }
+    return result;
+}
+
 function collectAnchors(anchors, characterId, diagnostics, keyFor = anchor => anchor.code) {
     const grouped = new Map();
+    const measured = new Map();
     for (const anchor of anchors) {
         if ((anchor?.characterId !== undefined && anchor.characterId !== characterId)
             || !Object.hasOwn(volatility, anchor?.code) || !baselineSources.has(anchor.baselineSource)
             || (!isLevel(anchor.level) && anchor.level !== null)
-            || (anchor.value !== undefined && !readAnchorValue(anchor, 1))
+            || ((anchor.readingVersion >= 3 || anchor.value !== undefined) && !readAnchorValue(anchor, anchor.readingVersion ?? 1))
             || (anchor.stability !== undefined && !tiers.has(anchor.stability))
             || (anchor.scope !== undefined && !['shared', 'conditional'].includes(anchor.scope))
             || !isText(anchor.evidenceId) || !isText(anchor.quote)) continue;
         const key = keyFor(anchor);
+        if (anchor.readingVersion >= 3) {
+            if (!measured.has(key)) measured.set(key, []);
+            measured.get(key).push(anchor);
+            continue;
+        }
         const group = grouped.get(key);
         if (group === null) continue;
         const previous = group?.anchor;
@@ -91,8 +150,14 @@ function collectAnchors(anchors, characterId, diagnostics, keyFor = anchor => an
             if (anchor.evidenceId !== previous.evidenceId) group.support.set(anchor.evidenceId, anchorReference(anchor));
         } else grouped.set(key, { anchor, support: new Map() });
     }
-    return new Map([...grouped].filter(([, group]) => group).map(([key, { anchor, support }]) => [key,
+    const result = new Map([...grouped].filter(([, group]) => group).map(([key, { anchor, support }]) => [key,
         support.size ? { ...anchor, supportingEvidence: [...support.values()] } : anchor]));
+    for (const [key, items] of measured) {
+        const anchor = reconcileReadings(items);
+        if (anchor.readingReview) diagnostics.push({ code: 'conflicting-personality-anchors', facet: anchor.code });
+        result.set(key, anchor);
+    }
+    return result;
 }
 
 function initialLevel(anchor) {
@@ -100,22 +165,45 @@ function initialLevel(anchor) {
     return anchor.code === '13' ? 0 : anchor.direction === -1 ? -1 : 1;
 }
 
+function sameEstimate(previous, anchor) {
+    if (anchor.readingVersion !== 4 || previous?.readingVersion !== 4
+        || previous.precision !== 'estimate' || !['estimate', 'band'].includes(anchor.precision)
+        || previous.level !== anchor.level || previous.baselineSource !== anchor.baselineSource
+        || previous.stability !== anchor.stability || previous.readingReview || anchor.readingReview
+        || previous.stabilityDisputed || anchor.stabilityDisputed) return false;
+    const ids = row => new Set([row, ...(row.supportingEvidence ?? [])].map(item => item.evidenceId));
+    const oldIds = ids(previous.anchorEvidence ?? previous), newIds = ids(anchor);
+    return oldIds.size === newIds.size && [...oldIds].every(id => id && newIds.has(id));
+}
+
 function applyAnchor(facet, anchor) {
+    if (anchor.readingReview) return { ...facet, readingReview: anchor.readingReview };
     // Incomplete quotes about an optional trait cannot erase a measured anchor.
-    if (anchor.level === null && facet.baselineSource !== 'unknown') return facet;
+    if (anchor.level === null && facet.baselineSource !== 'unknown' && facet.precision !== 'direction'
+        && !isDescriptiveFacet(facet.code)) return facet;
     if (facet.baselineSource === 'card' && anchor.baselineSource === 'story') return facet;
-    const level = initialLevel(anchor);
-    const stability = anchor.stability ?? facet.stability;
-    const baseline = baselineForAnchor(facet.code, level, anchor.value);
+    if (sameEstimate(facet, anchor)) return facet;
+    let level = initialLevel(anchor);
+    const stability = anchor.stabilityDisputed ? facet.stability : anchor.stability ?? facet.stability;
+    let baseline = baselineForAnchor(facet.code, level, anchor.value);
+    if (anchor.readingVersion >= 3 && anchor.value === undefined && anchor.range && facet.anchorEvidence
+        && facet.precision !== 'direction' && facet.baselineSource === anchor.baselineSource && isLevel(facet.level)
+        && facet.baseline >= anchor.range[0] && facet.baseline <= anchor.range[1]) {
+        baseline = facet.baseline;
+        level = facet.level;
+    }
     let current = null;
     if (baseline !== null) {
         const offset = Number.isFinite(facet.current) && Number.isFinite(facet.baseline) ? facet.current - facet.baseline : 0;
         const { lower, upper } = boundsFor(baseline, p('P-PER-03a')[stability]);
         current = clamp(baseline + offset, lower, upper);
     }
+    const { readingReview: previousReview, stabilityDisputed: previousStabilityReview, ...prior } = facet;
     return {
-        ...facet, level, baseline, current, stability, scope: anchor.scope ?? 'shared',
-        baselineSource: anchor.level === null && anchor.baselineSource !== 'story' ? 'unknown' : anchor.baselineSource,
+        ...prior, level, baseline, current, stability, scope: anchor.scope ?? 'shared',
+        ...(anchor.readingVersion >= 3 && { readingVersion: anchor.readingVersion, precision: anchor.precision, ...(anchor.stabilityDisputed && {stabilityDisputed:true}),
+            range: anchor.range ?? null, direction: anchor.level === null ? anchor.direction ?? null : Math.sign(anchor.level) }),
+        baselineSource: anchor.level === null && anchor.baselineSource !== 'story' && !isDescriptiveFacet(anchor.code) ? 'unknown' : anchor.baselineSource,
         anchorEvidence: { ...anchorReference(anchor),
             ...(anchor.supportingEvidence?.length && { supportingEvidence: anchor.supportingEvidence }) },
     };
@@ -186,25 +274,42 @@ function settleEvidence(facet, storyMinute, characterId, facetContinuity) {
  */
 export function reducePersonalityTurn(previous, {
     characterId, turnId, storyMinute, deltaMinutes, anchors = [], observations = [], consumedKeys = [],
-    reviewedEvidence = [], facetContinuity = false,
+    reviewedEvidence = [], facetContinuity = false, cardKey, noEvidenceCodes = [],
 }) {
     const diagnostics = [];
-    const hasSelector = anchor => anchor?.scope === 'conditional' && (isText(anchor.targetId) || isText(anchor.contextId));
+    const hasSelector = anchor => anchor?.scope === 'conditional' && (isText(anchor.targetId) || isText(anchor.contextId) || isText(anchor.stageQuote));
     const acceptedAnchors = collectAnchors(anchors.filter(anchor => !hasSelector(anchor)), characterId, diagnostics);
-    const profileKey = item => JSON.stringify([item.code, item.targetId, item.contextId]);
+    const profileKey = item => JSON.stringify([item.code, item.targetId, item.contextId, item.stageQuote]);
     const profiles = new Map((previous?.relationshipProfiles ?? []).map(profile => [profileKey(profile), profile]));
-    const scoped = anchors.filter(anchor => hasSelector(anchor) && anchor.baselineSource === 'card'
+    const qualified = new Map((previous?.conditionalEvidence ?? []).map(profile => [profileKey(profile), profile]));
+    const scoped = anchors.filter(anchor => hasSelector(anchor) && (anchor.readingVersion >= 3 || (anchor.baselineSource === 'card'
         && !(isText(anchor.targetId) && isText(anchor.contextId)) && (isLevel(anchor.level)
-            || (anchor.level === null && anchor.code <= '29' && [-1, 1].includes(anchor.direction))));
+            || (anchor.level === null && anchor.code <= '29' && [-1, 1].includes(anchor.direction))))));
     for (const [key, anchor] of collectAnchors(scoped, characterId, diagnostics, profileKey)) {
+        if (anchor.readingVersion >= 3 && (anchor.readingReview || anchor.stabilityDisputed || anchor.baselineSource === 'story' || anchor.stageQuote || anchor.conditionEvidence?.qualifierQuotes?.length
+            || (anchor.targetId && anchor.contextId) || (anchor.level === null && anchor.code > '29'))) {
+            if (anchor.conditionEvidence?.scopeCheck === 'historical-fact') {
+                const existing = [...qualified.values(), ...profiles.values()].filter(row => row.code === anchor.code);
+                const shared = previous?.facets?.[anchor.code];
+                if (qualified.has(key) || profiles.has(key) || containsReviewedStoryFact(shared?.anchorEvidence, anchor) ||
+                    (Array.isArray(shared?.readingReview) && shared.readingReview.some(item => containsReviewedStoryFact(item,anchor))) ||
+                    containsReviewedStoryFact(acceptedAnchors.get(anchor.code),anchor) ||
+                    existing.some(row => containsReviewedStoryFact(row,anchor))) continue;
+            }
+            if (sameEstimate(qualified.get(key), anchor)) continue;
+            qualified.set(key, { ...anchor, baseline: anchor.readingReview ? null : baselineForAnchor(anchor.code, initialLevel(anchor), anchor.value) });
+            continue;
+        }
         const directional = anchor.level === null;
         const saved = profiles.get(key);
+        if (anchor.readingVersion >= 3 && qualified.get(key)?.baselineSource === 'card') qualified.delete(key);
         if (saved) {
+            if (sameEstimate(saved, anchor)) continue;
             if (directional && isLevel(saved.level)) continue;
             const sameSource = saved.evidenceId === anchor.evidenceId
                 || (saved.sentenceDigest && saved.sentenceDigest === anchor.sentenceDigest);
             const clarifiedDegree = saved.level === null && !directional;
-            if (sameSource && !clarifiedDegree) continue;
+            if (sameSource && !clarifiedDegree && !(anchor.readingVersion >= 3)) continue;
         }
         profiles.set(key, { ...anchor, baseline: baselineForAnchor(anchor.code, initialLevel(anchor), anchor.value) });
     }
@@ -242,6 +347,7 @@ export function reducePersonalityTurn(previous, {
                 sourceType: row.candidateRef ? 'candidate' : row.sourceType,
                 ...(row.sourceTag === 'user' || row.sourceTag === 'nonUser' ? { sourceTag: row.sourceTag } : {}),
                 evidenceId: row.evidenceId, messageRef: row.messageRef, quote: row.quote,
+                ...(isText(row.factQuote) && { factQuote: row.factQuote }),
                 absMinutes: row.candidateRef ? (Number.isFinite(row.absMinutes) ? row.absMinutes : null)
                     : Number.isFinite(storyMinute) ? storyMinute : null,
                 ...(row.candidateRef && { candidateRef: row.candidateRef }),
@@ -261,6 +367,13 @@ export function reducePersonalityTurn(previous, {
             changes.push(change);
         }
     }
-    return { state: { facets, ...(profiles.size && { relationshipProfiles: [...profiles.values()] }) },
+    let reviewedCard = previous?.reviewedCard;
+    if (isText(cardKey)) {
+        const reviewed = new Set(reviewedCard?.key === cardKey && Array.isArray(reviewedCard.codes) ? reviewedCard.codes : []);
+        for (const code of noEvidenceCodes) if (Object.hasOwn(volatility, code)) reviewed.add(code);
+        reviewedCard = reviewed.size ? { key:cardKey,codes:[...reviewed].sort() } : undefined;
+    }
+    return { state: { facets, ...(reviewedCard && {reviewedCard}), ...(profiles.size && { relationshipProfiles: [...profiles.values()] }),
+        ...(qualified.size && { conditionalEvidence: [...qualified.values()] }) },
         changes, diagnostics, consumedKeys: [...consumed] };
 }

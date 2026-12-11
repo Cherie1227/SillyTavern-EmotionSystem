@@ -70,6 +70,7 @@ export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUs
     const reset = (...args) => { stopWaiting(); recall?.clear(); return resetChat(...args); };
     const historyChanged = (...args) => { stopWaiting(); return onHistoryChanged(...args); };
     return {
+        cancelPendingRewrite: stopWaiting,
         CHAT_CHANGED: reset,
         CHAT_LOADED: reset,
         CHAT_DELETED: reset,

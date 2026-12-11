@@ -65,7 +65,7 @@ function classifyHttp(status) {
 }
 
 /** The deadline and user signal cover the response body as well as headers. */
-async function fetchBody(url, init, { signal, timeoutMs, key, stream, inspect }) {
+async function fetchBody(url, init, { signal, timeoutMs, key, stream, inspect, onContent }) {
     if (signal?.aborted) throw new ApiError('abort', '请求已取消');
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new ApiError('config', '超时时间必须是非负整数');
     const controller = new AbortController();
@@ -80,7 +80,7 @@ async function fetchBody(url, init, { signal, timeoutMs, key, stream, inspect })
         response = await fetch(url, { ...init, signal: controller.signal });
         const isEventStream = response.headers?.get?.('content-type')?.toLowerCase().includes('text/event-stream');
         const body = response.ok && stream !== undefined && (stream || isEventStream)
-            ? await readCompletionBody(response, controller.signal) : { text: await response.text() };
+            ? await readCompletionBody(response, controller.signal, onContent) : { text: await response.text() };
         if (controller.signal.aborted) throw new ApiError('abort', '请求已取消');
         return { response, ...body, latencyMs: Math.round(performance.now() - startedAt) };
     } catch (error) {
@@ -98,7 +98,7 @@ async function fetchBody(url, init, { signal, timeoutMs, key, stream, inspect })
 }
 
 function recordRequest(inspect) {
-    try { inspect?.(); } catch { /* The input inspector must not interrupt a request. */ }
+    try { return inspect?.(); } catch { /* The inspector must not interrupt a request. */ }
 }
 
 function safeMessage(message, key) {
@@ -127,7 +127,7 @@ function readPayload({ response, text, payload, latencyMs }, key) {
 
 /** Route OpenAI-compatible calls through the configured SillyTavern CUSTOM connection. */
 export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIMEOUT_MS, maxTokens,
-    onRequest, stage = 'detail', trigger, floor } = {}) {
+    onRequest, stage = 'detail', trigger, floor, trace } = {}) {
     const base = requireBase(cfg.apiUrl);
     const key = requireKey(cfg.apiKey);
     const model = String(cfg.model ?? '').trim();
@@ -149,31 +149,44 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIME
         // The CUSTOM relay merges this map even on hosts that do not forward
         // newer provider parameters from the top-level request.
         ...(openAIParams && { custom_include_body: JSON.stringify(openAIParams) }) };
-    const result = await fetchBody(GENERATE_PATH, {
-        method: 'POST', headers: st.getRequestHeaders(), body: JSON.stringify(body),
-    }, { signal, timeoutMs, key, stream: body.stream,
-        inspect: onRequest && (() => onRequest({ stage, trigger, floor, mode:'direct', input, secret:key })) });
-    const payload = readPayload(result, key);
-    const { response: { status }, latencyMs } = result;
-    // SillyTavern can relay provider failures as an error object with HTTP 200.
-    if (payload?.error) {
-        const kind = payload.quota_error ? 'rate' : 'server';
-        const message = safeMessage(typeof payload.error === 'string' ? payload.error : payload.error.message, key);
-        throw new ApiError(kind, message || '酒馆转发返回错误', { status, latencyMs });
+    let observer;
+    const report = event => recordRequest(() => observer?.(event));
+    try {
+        const result = await fetchBody(GENERATE_PATH, {
+            method: 'POST', headers: st.getRequestHeaders(), body: JSON.stringify(body),
+        }, { signal, timeoutMs, key, stream: body.stream,
+            inspect: onRequest && (() => {
+                observer = onRequest({ stage, trigger, floor, ...trace?.context(), mode:'direct', input, secret:key, trackOutput:true });
+                trace?.dispatch(report);
+            }),
+            onContent: onRequest && (text => report({ type:'delta', text })) });
+        const payload = readPayload(result, key);
+        const { response: { status }, latencyMs } = result;
+        // SillyTavern can relay provider failures as an error object with HTTP 200.
+        if (payload?.error) {
+            const kind = payload.quota_error ? 'rate' : 'server';
+            const message = safeMessage(typeof payload.error === 'string' ? payload.error : payload.error.message, key);
+            throw new ApiError(kind, message || '酒馆转发返回错误', { status, latencyMs });
+        }
+        const choice = payload?.choices?.[0];
+        const content = completionText(choice?.message?.content ?? choice?.text);
+        const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason.trim().toLowerCase() : undefined;
+        if (typeof content === 'string') report({ type:'response', text:content, status, latencyMs, finishReason });
+        if (finishReason === 'content_filter') throw new ApiError('server', '供应商过滤了本次输出', { status, latencyMs, finishReason });
+        if (!content?.trim()) throw new ApiError('parse', '返回 200 但正文为空或格式无效', { status, latencyMs, finishReason });
+        return { content, finishReason, usage: payload?.usage ?? null, latencyMs, status,
+            ...(typeof observer === 'function' && { report }) };
+    } catch (error) {
+        report({ type:'error', kind:error.kind, message:safeMessage(error.message, key), ...error.detail });
+        throw error;
     }
-    const choice = payload?.choices?.[0];
-    const content = completionText(choice?.message?.content ?? choice?.text);
-    const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason.trim().toLowerCase() : undefined;
-    if (finishReason === 'content_filter') throw new ApiError('server', '供应商过滤了本次输出', { status, latencyMs, finishReason });
-    if (!content?.trim()) throw new ApiError('parse', '返回 200 但正文为空或格式无效', { status, latencyMs, finishReason });
-    return { content, finishReason, usage: payload?.usage ?? null, latencyMs, status };
 }
 
 /**
  * 兜底路径：沿用酒馆当前连接（零配置）。
  * 动态 import，这样 quiet 用不到时不引入一大坨。
  */
-export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2', onRequest, stage = 'detail', trigger, floor } = {}) {
+export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2', onRequest, stage = 'detail', trigger, floor, trace } = {}) {
     const generateQuietPrompt = st.generateQuietPrompt;
     if (typeof generateQuietPrompt !== 'function') {
         throw new ApiError('config', '酒馆接口 generateQuietPrompt 不可用');
@@ -181,14 +194,21 @@ export async function callQuiet(cfg, prompt, { quietName = 'emotion-v2', onReque
     const startedAt = performance.now();
     let content;
     const input = { quietPrompt: prompt, quietName, responseLength: Number(cfg.maxTokens ?? 1024) };
+    const observer = recordRequest(onRequest && (() => onRequest({ stage, trigger, floor, ...trace?.context(), mode:'quiet', input, secret:cfg.apiKey, trackOutput:true })));
+    const report = event => recordRequest(() => observer?.(event));
+    trace?.dispatch(report);
     try {
-        recordRequest(onRequest && (() => onRequest({ stage, trigger, floor, mode:'quiet', input, secret:cfg.apiKey })));
         content = await generateQuietPrompt(input);
-    } catch (error) {
-        throw new ApiError('server', `酒馆当前连接调用失败：${error?.message ?? error}`);
+        const latencyMs = Math.round(performance.now() - startedAt);
+        if (typeof content !== 'string' || !content.trim()) throw new ApiError('parse', '酒馆当前连接返回为空');
+        report({ type:'response', text:content, latencyMs });
+        return { content, usage:null, latencyMs, status:200, ...(typeof observer === 'function' && { report }) };
+    } catch (cause) {
+        const message = safeMessage(cause?.message ?? String(cause), cfg.apiKey);
+        const error = cause instanceof ApiError ? cause : new ApiError('server', '酒馆当前连接调用失败：' + message);
+        report({ type:'error', kind:error.kind, message:error.message, latencyMs:Math.round(performance.now()-startedAt) });
+        throw error;
     }
-    if (!content || !String(content).trim()) throw new ApiError('parse', '酒馆当前连接返回为空');
-    return { content: String(content), usage: null, latencyMs: Math.round(performance.now() - startedAt), status: 200 };
 }
 
 /* ————————————————— 模型列表 ————————————————— */

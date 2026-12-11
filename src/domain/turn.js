@@ -259,6 +259,8 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
                 || anchors.length || observations.length || votes.length) {
                 const result = reducePersonalityTurn(prior?.personality, { characterId, turnId, storyMinute, deltaMinutes: delta,
                     anchors, observations, reviewedEvidence: votes, consumedKeys: prior?.personalityKeys,
+                    cardKey: enabled('personality') && frame.personalityCardKeys?.[characterId],
+                    noEvidenceCodes: records.flatMap(row => row.noEvidenceCodes ?? []),
                     facetContinuity: timingVersionFor(frame, 'personality', characterId) === 1 });
                 character.personality = result.state;
                 character.personalityKeys = result.consumedKeys;

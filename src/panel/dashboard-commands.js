@@ -5,9 +5,18 @@ import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile,
 const commands = new Set(['config-load', 'config-save', 'config-models', 'config-test', 'config-profile',
     'roles-load', 'role-save-overrides', 'role-save-roster', 'worldbook-list', 'worldbook-import',
     'role-init', 'role-anima', 'role-judge', 'extension-check', 'extension-update',
-    'request-input-list', 'request-input-detail']);
+    'request-input-list', 'request-input-detail', 'request-output-detail', 'archive-inspect', 'archive-change']);
 const injectionKeys = ['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject'];
 const judgeKeys = ['emotion', 'desire', 'relation', 'personality', 'state'];
+const archiveErrors = {
+    'archive-chat-unavailable': '请先打开一个聊天。',
+    'archive-stale': '聊天或存档已变化，请重新确认。',
+    'archive-host-save-busy': '酒馆仍在保存当前聊天，请稍后重试。',
+    'archive-host-write-unconfirmed': '未能从酒馆核实写入，请重新打开聊天查看存档状态。',
+    'archive-host-identity-unconfirmed': '酒馆返回的楼层与存档不一致，请重新打开聊天核对。',
+    'archive-host-readback-failed': '读取酒馆存档失败，请重新打开聊天核对。',
+    'archive-host-readback-unavailable': '当前聊天无法从酒馆读回，请重新打开聊天核对。',
+};
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 const string = (value, label, max = 100000) => {
     if (typeof value !== 'string' || value.length > max) throw new TypeError(`${label}格式无效`);
@@ -32,18 +41,32 @@ function judgeSwitches(value) {
 
 export function createDashboardCommands({
     getConfig, persist, getPeople, getRoleStore, importer, runtime, runManual, updater, fetchModelList, testConnection,
-    listRequestInputs, readRequestInput,
+    listRequestInputs, readRequestInput, readRequestOutput, inspectArchive, changeArchive,
 }) {
     const configResult = message => ({ config: dashboardConfig(getConfig()), message });
     async function handle(type, payload = {}) {
         if (!commands.has(type)) throw new Error('看板不支持这个操作。');
         if (!object(payload)) throw new TypeError('操作参数格式无效');
+        if (type === 'archive-inspect' || type === 'archive-change') {
+            try {
+                if (type === 'archive-inspect') return { archive: await inspectArchive() };
+                const { action, token } = payload;
+                if (!['reset', 'restore'].includes(action)) throw new TypeError('存档操作无效。');
+                await changeArchive(action, string(token, '存档确认编号', 64));
+                return { message: action === 'reset' ? '已重置。可以在角色管理中重新选择建档来源。' : '已恢复重置前的插件存档。' };
+            } catch (error) {
+                if (Object.hasOwn(archiveErrors, error.message)) throw new Error(archiveErrors[error.message], { cause: error });
+                throw error;
+            }
+        }
         if (type === 'request-input-list') return { entries: listRequestInputs() };
         if (type === 'request-input-detail') {
             const detail = readRequestInput(string(payload.id, '请求编号', 24));
             if (!detail) throw new Error('这条请求已不在当前聊天的记录中。');
             return { detail };
         }
+        if (type === 'request-output-detail') return { output: readRequestOutput(
+            string(payload.id, '请求编号', 24), Number.isSafeInteger(payload.revision) ? payload.revision : undefined) };
         if (type === 'config-load') return configResult('已读取插件配置。');
         if (type === 'config-save') {
             const patch = dashboardPatch(payload.patch);

@@ -1,5 +1,5 @@
 import { readPrintedAuthorNumber } from '../domain/author-number.js';
-import { authorStatusPanels, authorValueSlot } from '../input/author-template.js';
+import { authorCompoundSlots, authorStatusPanels, authorValueSlot, readAuthorCompoundValues } from '../input/author-template.js';
 import { filterJudgeText } from '../input/filter.js';
 import { exactEvidence, nonempty, uniqueSourceQuote } from './response-evidence.js';
 
@@ -106,12 +106,26 @@ function stageRows(cell, stage, sourceId, message, panel, progress) {
 function resolvedRows(rendered, template, stages, sourceId, fields, message, progress) {
     const rows = [];
     for (const field of template.cells) {
-        const definition = fields.find(item => item.key === field.key);
-        const slot = authorValueSlot(field.value);
-        if (!field.structured || !definition || slot?.kind !== definition.kind) continue;
+        if (!field.structured) continue;
         const occurrences = rendered.cells.filter(cell => cell.key === field.key && cell.shape === field.shape);
         if (occurrences.length !== 1) continue;
         const [cell] = occurrences;
+        const compound = fields.filter(item => item.cellKey === field.key);
+        if (compound.length) {
+            const layout = authorCompoundSlots(field.value);
+            const evidence = layout && cellEvidence(message, cell, cell.value, sourceId, rendered);
+            if (!evidence) continue;
+            const values = readAuthorCompoundValues(cell.value, layout);
+            for (const { key, slotIndex } of compound) {
+                const amount = values[slotIndex];
+                if (amount) rows.push({ key, rawText: amount.rawText, ...evidence,
+                    ...(amount.changeQuote && { reportedDelta: amount.reportedDelta }) });
+            }
+            continue;
+        }
+        const definition = fields.find(item => item.key === field.key);
+        const slot = authorValueSlot(field.value);
+        if (!definition || slot?.kind !== definition.kind) continue;
         if (definition.kind === 'stage') {
             const stage = stageReading(cell.value, stages);
             if (stage) rows.push(...stageRows(cell, stage, sourceId, message, rendered, progress));
@@ -224,7 +238,7 @@ export function readAuthorStatus(frame, { sources = [], activeText, seenFields, 
             if (requirePlayerTitle && (!nonempty(frame.currentUserName) || !title?.includes(frame.currentUserName))) continue;
             const candidates = renderedPanels.filter(rendered => rendered.title === title && rendered.classes === panel.classes);
             if (seenFields) for (const field of declared) {
-                if (candidates.some(rendered => rendered.cells.some(cell => cell.key === field.key))) seenFields.add(field.key);
+                if (candidates.some(rendered => rendered.cells.some(cell => cell.key === (field.cellKey ?? field.key)))) seenFields.add(field.key);
             }
             if (candidates.length !== 1) continue;
             for (const row of resolvedRows(candidates[0], panel, stages, sourceId, declared, message, progress)) {
