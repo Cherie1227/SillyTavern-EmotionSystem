@@ -1,4 +1,4 @@
-import { availableRelationshipFacts } from './relationship.js';
+import { availableRelationshipFacts, relationshipInitializationTargets } from './relationship.js';
 import { RELATIONSHIP_EFFECT_GUIDE } from './relationship-effect-basis.js';
 import { authorInterpretationGuide } from './material-semantics.js';
 import { DESIRE_REACTION_GUIDE, DESIRE_MOTIVE_GUIDE } from './desire-reaction.js';
@@ -58,7 +58,8 @@ function toRole(role) {
     const roleMaterials = (Array.isArray(materials) ? materials : [materials]).filter(isText);
     const desires = rows(unresolvedDesires)
         .filter(item => isText(item?.id) && isText(item?.description))
-        .map(({ id, description, target, rootCategory, polarity, anchorQuote, goalCriterion, lastAction, lastActionRef, lastOutcome, opportunityClosed }) => ({ id, description,
+        .map(({ id, description, target, rootCategory, polarity, anchorQuote, goalCriterion, goalAliases, lastAction, lastActionRef, lastOutcome, opportunityClosed }) => ({ id, description,
+            ...(goalAliases?.length && {goalAliases}),
             ...(isText(rootCategory) && { rootCategory, target, polarity, anchorQuote }),
             ...(goalCriterion && { criterionQuote: goalCriterion.quote }),
             ...(lastOutcome && { lastOutcome: { status: lastOutcome.status, quote: lastOutcome.quote } }),
@@ -155,6 +156,7 @@ function rosterSection(frame, stage, focus, historical) {
         roster.desireGoalGuide = '每条欲望表示一个可以独立达成或放下的具体目标。相同角色、类别和对象可以有多个目标。新目标用 type 概括想实现的事（最多20字）；inferredCandidates 也填具体 type。已有目标换说法或进入执行下一步，沿用 unresolvedDesires 的 id，并附 goalMatch:{goal,messageRef,quote}，goal 照录该 id 的 description，quote 引出本轮指向该目标的原话。开场刚建立的目标用 openingGoal 代替 id。独立的约见、询问、隐瞒、借物等，只记录各自实际发生的行动和结果；只有原文把这些步骤明确系于另一个长期目标时才为长期目标另提观察。靠同一对象、类别或作者阶段无法归属旧目标时省略该旧目标的变化。多个近似目标不能用同一段未区分目标的动作/放弃凭据。';
         roster.desireGoalGuide += ' ' + DESIRE_DECISION_GUIDE + ' 条件已实际发生但描述与原约定不同时，conditionUpdates 可附 factBasis:{actuality:"observed",status,requiredSubject,actualSubject,actualState,reason}。requiredSubject 摘自登记条件，actualSubject、actualState 摘自本楼完整事实句。解释这次确是同一对象同一条件，以及条件已满足还是再次受阻。若名册已有同类 lastOutcome，持续障碍或回忆不再登记结果。确有新的行动时给行动证据；外界造成新的实际损失或进展时，在 outcome.additionalConsequence 中用 priorQuote 摘录该旧结果，changeQuote 摘录本轮真正新增的后果，并给出 reason。';
         roster.desireGoalGuide += ' 同类且对象相同的多个在册或开场目标并存时，goalMatch 另附 priorQuote，从被选目标的 description 或 anchorQuote 摘录可区分其他目标的具体目的。语义相同的不同说法仍可沿用同一 ID。';
+        if (frame.evidenceIdentityVersion===1) roster.desireGoalGuide += ' 同一结果用一个目标。可以用已登记的别称指认。如果没有带回 id，须用 goalMatch 的 goal、priorQuote 和本楼原文唯一指向原目标。同段有多个可分别完成的结果时分别摘录 criterionQuote 或 factQuote，同一目的的每次不同实际行动仍然分别上报。';
         roster.desireGoalGuide += ' 角色的原话或内心独白已明示自己争取、维持或避免的结果，直接填 desires；仅从情绪推测动机才填 inferredCandidates。“只要…就算…也愿意”一类权衡须按上下文区分本人在意的结果与假设中愿付的代价。普通条件句本身不证明愿望。手段若仅设想过，不另立目标或登记行动；若为达成该结果已经实施，按同一目标引用实际行动。';
         if (frame.desireGoalVersion >= 2) roster.desireGoalGuide += ' 当前、推断和开场共用命名规则：简单目标直接给 type，包括希望一直陪伴、现在想辞职。目标与随后才决定的事写在同一句时，quote（开场用 basis.quote）保留原句；objective 内用两段短且互不重叠的原文，不能两处都抄整句。name 直接用当前那段，可把确认的玩家占位符展开成姓名，保留对象、期限与数值。示例（desires 中的一项）：{"rootCategory":"求证","target":"","polarity":0,"messageRef":"m1","quote":"我想核实录取名单，然后决定要不要申请复查。","objective":{"name":"核实录取名单","criterionQuote":"核实录取名单","afterwardQuote":"决定要不要申请复查"}}。此刻另有独立愿望才另报。旧复合名可另报 goalCorrections:[{id,previousName,anchorQuote,objective}]，只核对名称。空字段和未观察到的分区省略。';
     }
@@ -239,14 +241,13 @@ function rosterSection(frame, stage, focus, historical) {
         if (stage === 'scout') roster.task += ' 角色与当前玩家新确立或改变某种身份，即使无态度变化也提名 relationship。';
         else roster.relationshipIdentityGuide = 'relationship.characters[].identities 可记录角色相对于当前玩家的身份。每项 {identity,label,line,source,quote,messageRef 或 materialIndex 或 originRef,basis:{owner,target,fact,indicator,reason,observed},changeQuote?}。identity 为角色一侧实际成立的身份，label 为原文支持的当前状态；line 表示同一条身份线，同类后续变化沿用。通用线可用 marriage/romance/family/friendship/cooperation/work/hostility/competition/acquaintance/attitude，作者自创的关系线直接用其自然名称。按本轮连续原句核实双方及方向，明确发生转变时在 changeQuote 抄导致身份改变的片段。首次建档可用已列的角色卡、历史或确认背景。人际表只给玩家那一侧称谓时，只在语义能唯一反推角色身份时报告，在 reason 说明方向；未知的自创对称或互称关系不得臆造另一侧。basis.owner、target 为原文中两人姓名或卡中占位符。fact 抄带语境的完整事实分句，indicator 抄支撑身份的行为或称谓，reason 解释其现在是否成立。假扮、传闻、设想、否认、玩笑、转述以及第三人的关系不得确认为现状。若原文明确否定此前看似成立的称谓，observed=false 标在被否定的那一句。本项与作者玩法阶段、六维分数各自独立。';
     }
-    const relationshipInitIds = [...detailRelationshipRoles].filter(id => (!frame.relationshipInitIds || frame.relationshipInitIds.includes(id))
-        && (!frame.relationshipStageInitIds || frame.relationshipStageInitIds.includes(id)
-            || !frame.relationshipBaselineFields || frame.relationshipBaselineFields[id]?.length));
-    if (isText(frame.currentUserId) && frame.allowRelationshipInitialization === true && relationshipInitIds.length) {
+    const initialRelationships = relationshipInitializationTargets(frame,
+        (focus ?? roles).filter(role => detailRelationshipRoles.has(role.characterId)));
+    const relationshipInitIds = initialRelationships.map(row => row.characterId);
+    if (relationshipInitIds.length) {
         roster.relationshipInitIds = relationshipInitIds;
-        roster.relationshipStageInitIds = relationshipInitIds.filter(id => !frame.relationshipStageInitIds || frame.relationshipStageInitIds.includes(id));
-        roster.relationshipBaselineFields = Object.fromEntries(relationshipInitIds.map(id => [id,
-            RELATIONSHIP_FIELDS.filter(field => !frame.relationshipBaselineFields || frame.relationshipBaselineFields[id]?.includes(field))]));
+        roster.relationshipStageInitIds = initialRelationships.filter(row => row.stage).map(row => row.characterId);
+        roster.relationshipBaselineFields = Object.fromEntries(initialRelationships.map(row => [row.characterId, row.fields]));
         const supplemental = rows(frame.roles).flatMap((role, index) => {
             if (!relationshipInitIds.includes(role.characterId)) return [];
             const offset = roles[index].materials?.length ?? 0;
@@ -259,6 +260,9 @@ function rosterSection(frame, stage, focus, historical) {
         } else {
             roster.relationshipBaselines = '阶段只说明相处程度。只为 relationshipBaselineFields 明列的字段提交 baselines，可单独报一项，也可同时报有独立依据的多项。field 为 liking 好感、trust 信任、respect 尊重（-100～100），attachment 依恋、tension 紧张、resentment 积怨（0～100）。按原文所表明的已有态度及程度取 value，极值须有相应的极端表述，不取固定分位。角色对当前玩家长期喜欢、戒备、不自在、怨恨等各归对应一项；刚发生的单次邀约、情绪和态度变化请走相应的观察，不作为原有态度。同一事实同一项仅报一次。有明确的原有积怨才报非零；没有证据省略，不填零补齐。身份、相处阶段、作者指标及对第三人的态度都不能换算。用角色和玩家在原文中的实际指代与上下文理解不同语言的叙述，可据长期行为、内心及习惯表达判断，无须出现字段词。复杂句可附 fieldEvidence:{actorQuote,targetQuote,predicateQuote,reason}，前三项从同条 quote 中逐字摘取，reason 简述为何这处表示该角色对玩家的已有态度。每项附自己的 source、quote 和当前 messageRef 或角色资料 materialIndex。';
             roster.relationshipInitialization = '只为 relationshipStageInitIds 检查 与当前玩家的通用关系起点。有证据时，即使本轮无态度变化也单独返回 relationship.characters[] 的 {characterId,targetId,initialization:{stage,position,source,quote,messageRef 或 materialIndex},effects:[]}；有本轮变化时照常附 effects。stage 0陌生、1初识、2熟识、3亲近、4亲密。按实际相处深度判断：直接接触、反复往来、相互信赖或长期亲密各看事实，不要求原文写出阶段名。首次见面属于初识。一次邀约不能证明恋人或亲密。恋人、配偶、好友、仇敌等身份由身份栏独立读取，单有身份不报通用起点；作者的攻略值、玩法阶段、假想或未来目标不得换算为通用起点。优先采用能反映目前关系的原文，不用过去的开场设定覆盖其后已发生的变化。position 在 0–1 内按原文确定，不取固定分位。source=current 从 current 取 messageRef 和连续完整原句；source=card 可用角色 materials（从 0 数）或 relationshipMaterials 该角色明列的 materialIndex。原文须能辨明双方及相处事实，可连引相邻上下文以解析指代。证据不足则省略 initialization。';
+        }
+        if (stage === 'detail' && frame.allowRelationshipBaselineRepair === true && frame.relationshipCompletenessVersion === 1) {
+            roster.relationshipInitialization += ' 给 relationshipInitIds 中的每个角色返回一条。逐项检查本次要求的熟悉度和六维。对已检查且找不到充分证据的项，在该角色行填 insufficientEvidence:{stage:true,fields:[字段码]}，只列实际缺证的项，勿填默认分。当轮无任何变化时依然返回这一项检查。';
         }
     }
     if (roster.relationshipInitIds?.length) {

@@ -16,7 +16,7 @@ const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 const separator = /[\p{P}\n\r]/u;
 const hypotheticalOpening = /^(?:如果|要是|假如|假设|倘若|示例|例如|想象|(?:if|suppose|imagine)\b)/iu;
 
-function hasName(text, name) {
+export function hasName(text, name) {
     if (!nonempty(name)) return false;
     let start = -1;
     while ((start = text.indexOf(name, start + 1)) !== -1) {

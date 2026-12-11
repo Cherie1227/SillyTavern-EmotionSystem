@@ -28,11 +28,12 @@ export function reduceEmotionAndRealtime(previous = {}, { participants, sections
             const queuedFeedback = (modules.includes('emotion') ? existing?.pendingEmotionFeedback ?? [] : []).map(item => ({
                 rootId: item.rootId, [item.operation]: [item],
             }));
+            const version = emotionVersion(characterId);
             const result = reduceEmotionTurn(existing?.emotion, {
                 characterId, observations, storyMinute, deltaMinutes: restored.get(characterId)?.has('emotion') ? 0 : deltaMinutes,
                 queuedFeedback, personality: existing?.personality,
-                emotionCalculationVersion: emotionVersion(characterId), messageOrder,
-                ...emotionBaselines(existing, currentUserId, separatedActors.includes(characterId)),
+                emotionCalculationVersion: version, messageOrder,
+                ...emotionBaselines(existing, currentUserId, separatedActors.includes(characterId), version, characterId),
                 consumedKeys: existing?.emotionEvidenceKeys,
             });
             next.emotion = result.state;

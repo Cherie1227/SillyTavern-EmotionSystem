@@ -6,6 +6,7 @@ import { sha256 } from './history/digest.js';
 import { restoreRealtimeOpening } from './realtime/index.js';
 import { createPrivateEvidenceCheck } from './private-evidence.js';
 import { authorEvidenceSpans, overlapsAuthorReadout } from './author-evidence.js';
+import { claimDetail, evidenceAddress, resolveOpeningFacts } from './evidence-identity.js';
 
 const supported = ['emotion', 'desire', 'state'];
 const list = value => Array.isArray(value) ? value : [];
@@ -23,6 +24,7 @@ export function openingGuide(frame, focus) {
         'emotion 每项 {rootId,sourceId,value,basis,still}，value 是接入时该来源仍存的强度 0–100。欲望的反馈性松一口气不在此补造。只接受角色仍存在的感受。可附 targetId 和 targetEvidence 明确指向。',
         'desire 每项 {type,rootCategory,polarity,target,drive,urgency,frustration,basis,still}，仅可复原原文已明确且仍未完成的目标。三项均为 0–100 的绝对量，分别按坚持投入、时间压力、受阻程度判，证据不足的项可省略。target 用已知对象 ID 或原文明示的事物。已采取行动待回应时另给 response="acted" 和 action:{messageRef,quote}。克制/暂缓同理用 restrained/deferred。',
         '简单目标填 type，含后续计划的按 desireGoalGuide 填 objective 即可。openingGoal 和 goalMatch.goal 照录相应的 type 或 objective.name，用本轮引文说明后续行动属于该目标。',
+        ...(frame.evidenceIdentityVersion === 1 ? ['同一件事换称呼或被回忆，只报一项。basis 引这件事最初可核的出处，still 可换用最近的原文。情绪 factQuote 摘出一种实际反应，目标 objective.criterionQuote 摘出一个可独立完成的结果；同段有不同反应、对象、结果或期限时分别摘明。原文同句出现两次时可在 basis.passageStart 给该次起点。明确是回忆时填 occurrence=recalled，再给 sameAs:{messageRef 或 materialIndex,quote,detail}，detail 为两处共同、完整且可定位的反应或结果原话。没有据可核的同一性不强并。'] : []),
         'state 每项 {field,value,basis,still}，p/a/d 据原文程度取 −100…100 的整数，motion 据实际活动取 0…100 的整数，stress/fatigue 为 0…100。只取接入时仍成立的场景与负荷，不按旧楼数臆测时间。'
     ].join('\n') };
 }
@@ -100,7 +102,43 @@ function readOpening(kind, row, frame, role) {
     return { field, value, ...refs };
 }
 
-export function normalizeOpening(raw, frame, { recheckStored = false } = {}) {
+function sliceOriginalAddress(frame,role,basis,fact,playerBound) {
+    if(basis.sourceKind!=='animaSlice')return null;
+    const history=list(frame.bootstrapHistory), slice=history.find(r=>r.messageRef===basis.messageRef);
+    if(!Number.isSafeInteger(slice?.startFloor)||!Number.isSafeInteger(slice.endFloor)||slice.startFloor>slice.endFloor)return null;
+    const matches=history.filter(r=>r.sourceKind!=='animaSlice'&&r.messageIndex>=slice.startFloor&&r.messageIndex<=slice.endFloor
+        &&typeof r.text==='string'&&r.text.includes(basis.quote));
+    if(matches.length!==1||(playerBound&&matches[0].relationshipEligible===false))return null;
+    const original=evidence(frame,role,{messageRef:matches[0].messageRef,quote:basis.quote});
+    return original&&evidenceAddress(original,matches[0].text,fact);
+}
+
+function identifyOpening(kind, value, row, frame, role) {
+    const sourceText = ref => ref?.materialIndex !== undefined ? role.materials?.[ref.materialIndex]
+        : frame.bootstrapHistory?.find(message => message.messageRef === ref?.messageRef)?.text;
+    const record = kind === 'emotion' ? row : { ...value.desire, factQuote:row.factQuote };
+    const fact = claimDetail(kind, record, value.basis);
+    const source = sourceText(value.basis);
+    const address = evidenceAddress(value.basis, source, fact, row.basis.passageStart);
+    if (!address) return null;
+    const linked = row.sameAs && evidence(frame, role, row.sameAs);
+    const detail = row.sameAs?.detail;
+    // An unsourced model assertion of equivalence never authorizes a merge.
+    const specific = typeof detail === 'string' && [...detail.trim()].length >= 4
+        && ![role.name,role.characterId,frame.currentUserName,frame.currentUserId,value.targetId,value.desire?.target,...(role.aliases??[])].includes(detail);
+    const otherPlayer = linked?.messageRef && (value.targetId??value.desire?.target)===frame.currentUserId
+        && frame.bootstrapHistory?.some(x=>x.messageRef===linked.messageRef && x.relationshipEligible===false);
+    const linkedAddress = linked && !otherPlayer && row.occurrence==='recalled' && specific && fact && detail === fact
+        && !(linked.messageIndex > value.basis.messageIndex)
+        && evidenceAddress(linked, sourceText(linked), fact, row.sameAs.passageStart);
+    return { ...value, ...(fact && {factQuote:fact}), ...(linkedAddress && {occurrence:'recalled',sameAs:{...linked,detail,
+        ...(Number.isSafeInteger(row.sameAs.passageStart)&&{passageStart:row.sameAs.passageStart})}}),
+        ...(Number.isSafeInteger(row.basis.passageStart) && { basis:{...value.basis,passageStart:row.basis.passageStart} }),
+        identityAddress:linkedAddress || sliceOriginalAddress(frame,role,value.basis,fact,
+            (value.targetId??value.desire?.target)===frame.currentUserId) || address };
+}
+
+export function normalizeOpening(raw, frame, { recheckStored = false, report = ()=>{} } = {}) {
     frame = { ...frame, canUsePrivateEvidence: createPrivateEvidenceCheck(frame),
         authorEvidenceSpans: frame.authorEvidenceSpans ?? authorEvidenceSpans(frame) };
     const result = [];
@@ -110,19 +148,30 @@ export function normalizeOpening(raw, frame, { recheckStored = false } = {}) {
         const actor = { characterId: role.characterId };
         for (const kind of supported.filter(key => allowed.includes(key) && role.modules.includes(key))) {
             const byField = new Map();
+            const grounded = frame.evidenceIdentityVersion === 1 && kind !== 'state', nominations=[];
             for (const row of rows.flatMap(entry => list(entry[kind]))) {
                 // Older archives could store fractional opening readings. Recheck their sources without quantizing them.
                 if (kind === 'state' && !recheckStored && ['p', 'a', 'd', 'motion'].includes(row?.field)
                     && !Number.isInteger(row.value)) continue;
                 const value = readOpening(kind, row, frame, role);
                 if (!value) continue;
+                if (grounded) {
+                    const item=identifyOpening(kind,value,row,frame,role);
+                    if (item) nominations.push(item); else report('invalid-opening-fact');
+                    continue;
+                }
                 const key = kind === 'emotion' ? JSON.stringify([value.rootId, value.sourceId])
                     : kind === 'desire' ? value.desire.id : value.field;
                 const prior = byField.get(key);
                 if (prior === undefined) byField.set(key, value);
                 else if (JSON.stringify(prior) !== JSON.stringify(value)) byField.set(key, null);
             }
-            let values = [...byField.values()].filter(Boolean);
+            // A follow-up plan cannot vote as an independent purpose or erase its prerequisite when grouping.
+            const seeds=kind==='desire' && grounded && frame.desireGoalVersion>=2
+                ? nominations.filter(({desire,basis})=>!solelyAfterward(desire,nominations.map(n=>n.desire),
+                    basis.materialIndex!==undefined?role.materials?.[basis.materialIndex]:frame.bootstrapHistory?.find(x=>x.messageRef===basis.messageRef)?.text))
+                : nominations;
+            let values = grounded ? resolveOpeningFacts(kind,seeds,{report}) : [...byField.values()].filter(Boolean);
             if (kind === 'desire' && frame.desireGoalVersion >= 2) {
                 const peers = values.map(row => row.desire);
                 values = values.filter(({ desire, basis }) => {
@@ -150,9 +199,33 @@ export function mergeOpening(prior, fresh, selected) {
             }
             const inputs = key === 'desire' ? old[key].map(({ desire, basis, still }) => ({
                 ...desire, basis, still, response: desire.motivation?.response, action: desire.motivation?.lastAction,
-                ...(desire.goalCriterion && { objective: {name: desire.type, criterionQuote: desire.goalCriterion.quote,
+                ...(desire.goalCriterion && { objective: {name: desire.goalCriterion.name??desire.type, criterionQuote: desire.goalCriterion.quote,
                     afterwardQuote: desire.goalCriterion.afterwardQuote} }),
             })) : old[key];
+            if (fresh.frame.evidenceIdentityVersion === 1 && key !== 'state') {
+                const valid=[];
+                for(const [i,raw] of inputs.entries()) {
+                    const stored=old[key][i];
+                    const checked=normalizeOpening({characters:[{characterId:old.characterId,[key]:[{...raw,
+                        ...(stored.factQuote && {factQuote:stored.factQuote}),...(stored.sameAs && {sameAs:stored.sameAs,occurrence:stored.occurrence})}]}]},
+                        fresh.frame,{recheckStored:true})?.[0]?.[key]?.[0];
+                    if(!checked)continue;
+                    if(key==='desire')checked.desire={...checked.desire,id:stored.desire.id,
+                        ...(stored.desire.goalAliases&&{goalAliases:stored.desire.goalAliases}),...(stored.desire.aliasIds&&{aliasIds:stored.desire.aliasIds})};
+                    else if(stored.sourceAliases)checked.sourceAliases=stored.sourceAliases;
+                    // Revalidate alternate citations too before keeping them after a chat edit.
+                    if(stored.evidenceReadings){
+                        const role=fresh.frame.roles.find(r=>r.characterId===old.characterId);
+                        const context={...fresh.frame,canUsePrivateEvidence:createPrivateEvidenceCheck(fresh.frame),
+                            authorEvidenceSpans:fresh.frame.authorEvidenceSpans??authorEvidenceSpans(fresh.frame)};
+                        checked.evidenceReadings=stored.evidenceReadings.filter(e=>evidence(context,role,e.basis)&&evidence(context,role,e.still,true));
+                    }
+                    valid.push(checked);
+                }
+                const values=resolveOpeningFacts(key,[...valid,...list(next[key])],{prior:new Set(valid)});
+                if(values.length)next[key]=values; else delete next[key];
+                continue;
+            }
             const valid = normalizeOpening({ characters: [{ characterId: old.characterId, [key]: inputs }] },
                 fresh.frame, { recheckStored: true })?.[0]?.[key];
             const identity = item => key === 'state' ? item.field : key === 'emotion'
@@ -179,14 +252,19 @@ export function applyOpening(previous, opening, restored = new Map()) {
         };
         if (row.emotion && missing('emotion', actor.emotion)) {
             const roots = {};
-            for (const { rootId, sourceId, value, basis, targetId, targetEvidence } of row.emotion) {
+            for (const { rootId, sourceId, value, basis, targetId, targetEvidence, identityAddress, factQuote, sourceAliases, evidenceReadings } of row.emotion) {
                 const root = roots[rootId] ??= { sources: [] };
                 root.sources.push({ sourceId, value, relevance: 1, ...basis,
-                    evidenceId: sha256(JSON.stringify([row.characterId, rootId, basis])), ...(targetId && { targetId, targetEvidence }) });
+                    evidenceId: sha256(JSON.stringify(identityAddress ? [row.characterId,rootId,targetId??'',identityAddress] : [row.characterId, rootId, basis])),
+                    ...(identityAddress&&{identityAddress}),...(factQuote&&{factQuote}),...(sourceAliases&&{sourceAliases}),
+                    ...(evidenceReadings&&{evidenceReadings}),...(targetId && { targetId, targetEvidence }) });
             }
             actor.emotion = projectEmotionReadings({ roots });
         }
-        if (row.desire && missing('desire', actor.desire)) actor.desire = { desires: row.desire.map(item => restoreDesire(item.desire)) };
+        if (row.desire && missing('desire', actor.desire)) actor.desire = { desires: row.desire.map(item => restoreDesire({
+            ...item.desire, ...(item.identityAddress && {identityAddress:item.identityAddress}),
+            ...(item.evidenceReadings && {evidenceReadings:item.evidenceReadings}),
+        })) };
         if (row.state && missing('state', actor.realtime)) actor.realtime = restoreRealtimeOpening(row.state);
         characters[row.characterId] = actor;
     }

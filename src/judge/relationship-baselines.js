@@ -103,6 +103,30 @@ function nominatedWitness(raw, quote) {
     return witness;
 }
 
+// A covariance rule supplies no present level of either variable. Limit this
+// check to the two clauses of the rule so a separate observation can still be used.
+function citesOnlyCorrelation(scope, predicate, field, independentlyStated) {
+    if (!/越|愈|\bthe\s+(?:more|less|greater|higher|lower|closer|longer|stronger|weaker)\b/iu.test(scope)) return false;
+    const comparative = 'the\\s+(?:more|less|greater|higher|lower|closer|longer|stronger|weaker)\\b';
+    const marker = new RegExp('越|愈|\\b' + comparative, 'giu');
+    const attitude = '(?:' + vocabulary[field].filter(Boolean).join('|') + ')';
+    const result = new RegExp('(?:越|愈)(?:是|发|加|会|敢|愿意|容易)?\\s*' + attitude
+        + '|\\b' + comparative + '[^，,。.!！？?；;\\n]*?\\b' + attitude, 'iu');
+    const clauses = [...scope.matchAll(/[^，,。.!！？?；;\r\n]+/gu)];
+    const relative = new Set();
+    for (const [i, clause] of clauses.entries()) {
+        const markers = [...clause[0].matchAll(marker)];
+        if (!result.test(clause[0])) continue;
+        if (markers.length >= 2) relative.add(i);
+        if (!i || !/^[，,]\s*$/u.test(scope.slice(clauses[i-1].index + clauses[i-1][0].length, clause.index))) continue;
+        if ([...clauses[i-1][0].matchAll(marker)].length) { relative.add(i-1); relative.add(i); }
+    }
+    if (!relative.size) return false;
+    const nominated = predicate ? clauses.map((part,i)=>part[0].includes(predicate) ? i : -1).filter(i=>i>=0) : [];
+    if (nominated.length === 1) return relative.has(nominated[0]);
+    return !clauses.some((part,i)=>!relative.has(i) && independentlyStated(part[0]));
+}
+
 /** Recheck the quote against its complete sentence, including omitted negations and qualifiers. */
 function readBaselineFact(raw, characterId, targetId, context, allowAction) {
     const field = raw?.field, value = raw?.value;
@@ -200,6 +224,8 @@ function readBaselineFact(raw, characterId, targetId, context, allowAction) {
         if (!passage || !withoutCounters(scope).includes(passage)) return reject();
         scope = withoutCounters(scope);
     }
+    if (citesOnlyCorrelation(scope, witness.predicateQuote, field, part =>
+        !nonFact.test(part) && directionsIn(part, field, actor, player, impliedActor).has(Math.sign(value)))) return reject();
     if (nonFact.test(scope) || /[？?]/u.test(scope)) {
         // A sentence may contain an established attitude and an unrelated later
         // event. Require a complete, independently attributable factual clause.

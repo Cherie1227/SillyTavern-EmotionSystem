@@ -41,6 +41,7 @@ export function prepareTurnFrame(previous, frame, timing) {
         return active.length ? { ...role, unresolvedDesires: active.map(d => ({
             id: d.id, description: d.type ?? d.rootCategory, rootCategory: d.rootCategory, target: d.target,
             polarity: d.polarity, anchorQuote: d.anchorQuote, ...(d.goalCriterion && { goalCriterion: d.goalCriterion }),
+            ...(frame.evidenceIdentityVersion===1 && {goalAliases:d.goalAliases,identityAddress:d.identityAddress,goalOrigin:d.goalOrigin}),
             ...(d.motivation?.lastOutcome && { lastOutcome: d.motivation.lastOutcome }),
             ...((d.motivation?.lastOutcomeEvidence || d.motivation?.lastOutcomeStatus
                 || (d.motivation?.response && d.motivation.response !== 'none' && !d.motivation.lastAction?.quote))

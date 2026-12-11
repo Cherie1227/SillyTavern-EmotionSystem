@@ -16,7 +16,7 @@ export function restoreDesire(record) {
         motivation: { ...record.motivation, response: record.motivation?.response ?? 'none' } };
 }
 
-export function desireId(characterId, { rootCategory, polarity, target = '', goalOrigin, type } = {}) {
+export function desireId(characterId, { rootCategory, polarity, target = '', goalOrigin, type, goalAddress } = {}) {
     if (!hasText(characterId) || !roots.has(rootCategory) || typeof target !== 'string') return null;
     if (rootCategory === 'giveTake' ? polarity !== 1 && polarity !== -1 : polarity !== 0) return null;
     const normalizedTarget = target.normalize('NFKC').trim().replace(/\s+/gu, ' ');
@@ -25,6 +25,7 @@ export function desireId(characterId, { rootCategory, polarity, target = '', goa
     if (goalOrigin !== undefined) {
         if (!hasText(goalOrigin) || !hasText(type)) return null;
         parts.push(goalOrigin, type.normalize('NFKC').trim());
+        if (goalAddress) parts.push(goalAddress);
     }
     return `desire:${sha256(JSON.stringify(parts))}`;
 }
@@ -49,6 +50,9 @@ export function createDesire(characterId, observation, { inferredFrom = [], acti
         id, type, rootCategory, polarity, target, anchorQuote: quote,
         ...(observation.goalOrigin && { goalOrigin: observation.goalOrigin }),
         ...(observation.goalCriterion && { goalCriterion: observation.goalCriterion }),
+        ...(observation.identityAddress && {identityAddress:observation.identityAddress}),
+        ...(observation.goalAddress && {goalAddress:observation.goalAddress}),
+        ...(observation.goalAliases?.length && {goalAliases:observation.goalAliases}),
         drive: inferred ? atStrict(p('P-DES-13'), activation) : 0,
         urgency: urgencyFloor(), frustration: 0, urgencyCue: 'steady',
         lifecycle: 'active', silentTurns: 0, ignoredForcedTurns: 0,

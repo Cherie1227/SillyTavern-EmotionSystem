@@ -226,7 +226,7 @@ export async function runJudgement(frame, {
         if (attempt.blocked) return result(attempt.blocked);
         let recovered = 0;
         if (!attempt.error && (!finishReasonOf(attempt.response) || finishReasonOf(attempt.response) === 'stop')) {
-            const repair = parseJudgeResponse(attempt.response?.content, { ...repairScope, finishReason: 'stop', replacing: false }, attempt.resolveRef);
+            const repair = parseJudgeResponse(attempt.response?.content, { ...repairScope, finishReason: 'stop', replacing: false, reviewingRelationshipStage: true }, attempt.resolveRef);
             recovered = mergeRelationshipRepair(parsed, repair, repairScope);
         }
         diagnostics.push({ code: 'relationship-baseline-repair', fields: repairScope.relationshipBaselineFields, recovered,

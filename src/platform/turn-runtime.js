@@ -18,6 +18,7 @@ import { missingPersonalityAnchorCodes } from '../domain/personality/index.js';
 import { readBootstrapHistory, isBootstrapHistoryCurrent, matchesAnimaBackground, markAnimaBackgrounds } from './bootstrap-history.js';
 import { reviewHistory } from './history-review.js';
 import { mergeOpening } from '../domain/bootstrap-conditions.js';
+import { preserveCurrentGoalIds } from '../judge/turn-fact-identity.js';
 import { attachWorldbookMaterials, currentPersonaMaterial } from './role-import.js';
 
 const union = (first = [], next = [], key) => [...new Map([...first, ...next].map(row => [row[key], row])).values()];
@@ -189,6 +190,30 @@ export function mergeJudgedTurn(prior, fresh, rejectedStateFields) {
         return modules.length ? [{ characterId, modules }] : [];
     });
     const opening = mergeOpening(prior.opening, fresh, selected);
+    if (fresh.frame.evidenceIdentityVersion===1 && sections.desire && !fresh.failedSections?.includes('desire')) {
+        sections.desire=preserveCurrentGoalIds(prior.sections.desire,sections.desire,fresh.frame,selected);
+    }
+    if (fresh.frame.evidenceIdentityVersion===1 && opening && sections.desire) {
+        sections.desire={...sections.desire,characters:sections.desire.characters.map(actor=>{
+            if (!selected.get(actor.characterId)?.includes('desire') || fresh.failedSections?.includes('desire')) return actor;
+            const goals=opening.find(r=>r.characterId===actor.characterId)?.desire??[];
+            const newGoals=fresh.opening?.find(r=>r.characterId===actor.characterId)?.desire??[];
+            const remap = row => {
+                const from=row.id && newGoals.find(x=>x.desire.id===row.id);
+                if (!from) return row;
+                const at=from.identityAddress;
+                const matches=goals.filter(x=>{
+                    const old=x.identityAddress;
+                    return x.desire.rootCategory===from.desire.rootCategory && x.desire.target===from.desire.target && x.desire.polarity===from.desire.polarity
+                        && (at && old ? at.origin===old.origin && ((at.start<=old.start&&at.end>=old.end)||(old.start<=at.start&&old.end>=at.end))
+                            : (x.desire.id===row.id || x.desire.aliasIds?.includes(row.id)));
+                });
+                return matches.length===1 ? {...row,id:matches[0].desire.id} : null;
+            };
+            return {...actor,desires:actor.desires?.map(remap).filter(Boolean)??[],
+                ...(actor.goalCorrections&&{goalCorrections:actor.goalCorrections.map(remap).filter(Boolean)})};
+        })};
+    }
     return { ...fresh, frame, sections, evaluatedRoles, ...(opening && { opening }), failedSections: (fresh.failedSections ?? []).filter(key => !sections[key]),
         relationshipStatuses: union(prior.relationshipStatuses, fresh.relationshipStatuses, 'characterId') };
 }

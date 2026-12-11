@@ -136,12 +136,20 @@ for (const short of [false, true]) test(short ? '只有世界书时短楼可建�
     const run = await runtime.run({ trigger:'manual', selectedIds:new Set([actor]) });
     assert.equal(run.status,'accepted');
     assert.deepEqual(reads,['贺川主书','补充书']);
-    assert.equal(sent.length,1);
+    // This fixture's long reply names both people. Its model omits the entire
+    // requested relationship section, so only that pair gets one follow-up.
+    assert.equal(sent.length,short ? 1 : 2);
     const messages = sent[0];
     const serialized = messages.map(message => message.content).join('\n');
     assert.equal(serialized.split(mainText).length - 1, 1);
     assert.equal(serialized.split(personaText).length - 1, 1);
     for (const absent of [foreignText, '另一个人设', 'disabled marker', '召回不算角色基线']) assert.ok(!serialized.includes(absent));
+    if (!short) {
+        const supplement = JSON.parse(sent[1].at(-3).content);
+        assert.deepEqual(supplement.relationshipStageInitIds,[actor]);
+        assert.ok(supplement.relationshipRepairIssues.every(row=>row.characterId===actor && row.reason==='omitted'));
+        assert.ok(sent[1].every(row=>![foreignText,'另一个人设','disabled marker','召回不算角色基线'].some(text=>row.content.includes(text))));
+    }
     assert.ok(serialized.includes(extraText) && serialized.includes('贺川做事不急不躁。'));
     assert.ok(snapshots[0][0].profiles.includes(mainText));
     const view = await archive.open({ currentUserId:player });

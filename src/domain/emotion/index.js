@@ -35,6 +35,9 @@ function evidenceCopy(source) {
     return {
         quote,
         evidenceId,
+        ...(source.identityAddress && {identityAddress:source.identityAddress}),
+        ...(source.sourceAliases?.length && {sourceAliases:source.sourceAliases}),
+        ...(source.evidenceReadings?.length && {evidenceReadings:source.evidenceReadings}),
         ...(Number.isInteger(source.passageStart) && { passageStart: source.passageStart, passageEnd: source.passageEnd }),
         ...(isText(messageRef) ? { messageRef } : {}),
         ...(isText(source.factQuote) && { factQuote: source.factQuote }),
@@ -225,7 +228,9 @@ function applyEvent(roots, rootId, operation, observation, run) {
     const previous = root.sources[index];
     if (!stimulus && !previous) return;
     const key = emotionKey(observation.evidenceId, rootId, observation.sourceId, operation);
-    const factKey = run.calibrated && !run.queued && JSON.stringify([observation.evidenceId, rootId, operation, 'fact']);
+    const factKey = run.calibrated && !run.queued && JSON.stringify([observation.evidenceId, rootId, operation, 'fact',
+        ...(observation.identityAddress && observation.targetId ? [observation.targetId] : []),
+        ...(observation.identityAddress && !stimulus ? [observation.sourceId] : [])]);
     if (run.consumed.has(key) || (factKey && run.consumed.has(factKey))) return;
     const k = strength / 100;
     const priorRootValue = root.value;
@@ -356,7 +361,7 @@ export function reduceEmotionTurn(previous, {
         throw new RangeError('情绪时间差须为非负有限数或 null');
     }
     if (storyMinute !== null && !Number.isFinite(storyMinute)) throw new RangeError('剧情时间须为有限数或 null');
-    const calibrated = emotionCalculationVersion === 1;
+    const calibrated = emotionCalculationVersion === 1 || emotionCalculationVersion === 2;
     const roots = copyRoots(previous, calibrated);
     const run = { consumed: new Set(consumedKeys), events: [], profile: emotionProfileFromPersonality(personality),
         characterId, storyMinute, calibrated, messageOrder };

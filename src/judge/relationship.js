@@ -1,6 +1,6 @@
 import { sha256 } from '../domain/history/digest.js';
 import { backgroundProvenance, exactEvidence, isRecord, nonempty, ownerNames, restoreQuoteFormatting, uniqueSourceQuote } from './response-evidence.js';
-import { independentRelationshipSupport, readOpenRelationshipFact, relationshipPairBasisIssue } from './relationship-effect-basis.js';
+import { independentRelationshipSupport, readOpenRelationshipFact, relationshipEvidenceContext, relationshipPairBasisIssue } from './relationship-effect-basis.js';
 import { RELATIONSHIP_FIELDS } from '../domain/relationship/values.js';
 
 const grades = new Set(['daily', 'light', 'meaningful', 'major', 'decisive']);
@@ -24,6 +24,19 @@ const stageWords = [
     '亲近', '亲密',
 ];
 const endMark = /[。！？.!?；;\n]/u;
+export function relationshipInitializationTargets(frame, roles) {
+    if (frame.allowRelationshipInitialization !== true || !nonempty(frame.currentUserId)
+        || frame.currentUserId === '__user__') return [];
+    return roles.flatMap(({ characterId, modules }) => {
+        if (characterId === frame.currentUserId || characterId === '__user__' || !modules.includes('relationship')
+            || (frame.relationshipInitIds && !frame.relationshipInitIds.includes(characterId))) return [];
+        const stage = !frame.relationshipStageInitIds || frame.relationshipStageInitIds.includes(characterId);
+        const fields = RELATIONSHIP_FIELDS.filter(field => !frame.relationshipBaselineFields
+            || frame.relationshipBaselineFields[characterId]?.includes(field));
+        return stage || fields.length ? [{ characterId, stage, fields }] : [];
+    });
+}
+
 const escape = word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function namesOf(id, context, token) {
@@ -328,6 +341,47 @@ export function relationshipMaterialsOf(role) {
     return [...primary, ...extra].filter(nonempty);
 }
 
+// This shortcut is only for an independently attributed, complete fact. Keep
+// the depth cue attached to the pair's own predicate, including joint activity
+// described with a pair pronoun. Other wording is eligible for semantic review.
+function witnessedDepth(stage, basis, characterId, targetId, card, context, linked) {
+    if (!basis || ![2, 3, 4].includes(stage)) return false;
+    const fact = basis.fact?.trim().replace(/[。.!；;]+$/u, '');
+    if (!fact || /[？?“”「」]|如果|假如|据说|假装|扮演|声称|以为|不再|并非|并不|没有|还没|尚未|打算|计划|希望|将(?:来|要)|下次/u.test(fact)) return false;
+    const actor = namesOf(characterId, context, card && '{{char}}');
+    const player = namesOf(targetId, context, card && '{{user}}');
+    const pair = new RegExp('^(?:' + actor + '\\s*(?:和|与|跟|同)\\s*' + player + '|' + player
+        + '\\s*(?:和|与|跟|同)\\s*' + actor + '|他们(?:俩)?|她们(?:俩)?|两人|二人|双方|彼此)', 'u');
+    const subject = pair.exec(fact);
+    if (!subject && !linked) return false;
+    const predicate = fact.slice(subject?.[0].length ?? 0).trim();
+    const frequency = '(?:每天|每晚|每周(?:末)?|经常|常常|时常|总是|总会|多次|反复|一向|一直)';
+    if (stage === 2) {
+        if (subject && /^(?:早已|已经|已|早就)?(?:彼此)?(?:熟识|熟悉|相识|相知)(?:多年|已久|很久)$/u.test(predicate)) return true;
+        const action = new RegExp('^(?:最近|近期|此前|过去|确实)*' + frequency +
+            '(?:都|会|曾|一向|确实)*(?:(?:把[^，。；！？]+?)?(?:一起|一同|共同|结伴)|(?:与|同|跟)(?:对方|彼此|他|她)(?!的))', 'u');
+        return action.test(predicate) && !/邀请|邀约|约定|商定将|说起|听说|盼望/u.test(predicate);
+    }
+    if (!subject) return false;
+    if (stage === 3) return /^(?:(?:一向|一直|总是|总能|经常|都|能|愿意|会))*(?:(?:向对方|向彼此|互相|相互|彼此)(?:敞开心扉|倾诉心事|吐露心声|交心|信赖|扶持)|无话不谈|互诉心事)$/u.test(predicate);
+    return /^(?:的?关系)?(?:一向|一直|已经|十分|相当|非常|很)*(?:亲密(?:无间)?|相濡以沫|相依为命|相守多年)$/u.test(predicate);
+}
+
+// A second opinion cannot promote an invitation or an explicitly disowned
+// assertion by repeating it. Inspect the source sentence around a subclause.
+function unsupportedDepth(stage, source, fact, characterId, context) {
+    const start = fact ? source.evidence.quote.indexOf(fact) : -1;
+    if (stage < 1 || start < 0) return false;
+    const sentence = relationshipEvidenceContext(source, { start, end: start + fact.length }, characterId, context)?.current?.trim();
+    if (!sentence) return false;
+    if (/^(?:如果|假设|假如|要是|倘若|据说|听说|示例|例如|if\b|suppose\b)/iu.test(sentence)
+        || /(?:只是|其实是|全是|纯属)(?:他的|她的|两人的)?(?:想象|假设|谎言|演戏|表演|玩笑)|(?:那|这)(?:并不|不)是真的/u.test(sentence)) return true;
+    if (stage < 2 || !/邀请|邀约|约好|约定|invited?\b/iu.test(fact)) return false;
+    // A sentence about repeatedly inviting someone, or which independently
+    // establishes their history, must remain eligible for semantic review.
+    return !/[，,；;。.!?].+\p{L}/u.test(fact) && !/经常|每[周天晚月年]|多次|一直|总是|多年|熟识|熟悉|亲密|亲近|相依|often|regularly|years/iu.test(fact);
+}
+
 // Look for an actual interaction of this pair. A name elsewhere in the same
 // message, a card's game stage or the reply's speaker alone cannot bind an act.
 function narrativeStageMatches(stage, characterId, targetId, text, evidence, card, context) {
@@ -458,14 +512,22 @@ export function readRelationshipInitialization(raw, characterId, targetId, conte
         && reference.quote.includes(detail) ? relationshipSource(reference, characterId, targetId, context) : null;
     const linked = candidate && (!reference.evidenceId || reference.evidenceId === candidate.evidence.evidenceId) ? candidate : null;
     const issue = relationshipPairBasisIssue(basis, source, characterId, targetId, context, card, true, linked?.evidence);
+    // Grounding the pair establishes whose fact it is. Open-ended depth judgments
+    // are held for the independent baseline pass before they can become state.
+    const direct = explicit || narrativeStageMatches(raw.stage, characterId, targetId, text, evidence, card, context);
+    if (!direct && unsupportedDepth(raw.stage, source, fact, characterId, context)) return invalid('depth');
+    if (!direct && located && stageWords.some((_, stage) => stage !== raw.stage
+        && stageMatches(stage, characterId, targetId, located.sentence, card, context))) return invalid('depth');
     if (!issue) {
+        if (!direct && context.reviewingRelationshipStage !== true
+            && !witnessedDepth(raw.stage, basis, characterId, targetId, card, context, linked)) return invalid('depth');
         return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence,
-            ...(!explicit && basis.stated !== true && { basis: 'interaction' }),
+            ...(!explicit && !(context.reviewingRelationshipStage === true && basis.stated === true) && { basis: 'interaction' }),
             stageBasis: { owner: basis.owner, target: basis.target, observed: true, fact: basis.fact, indicator: basis.indicator,
                 reason: basis.reason, ...(linked && { reference: { source: reference.source, detail,
                     reason: reference.reason, ...linked.evidence } }) } };
     }
-    if (!explicit && !narrativeStageMatches(raw.stage, characterId, targetId, text, evidence, card, context)) return invalid(issue);
+    if (!direct) return invalid(issue);
     return { source: raw.source, stage: raw.stage, position: raw.position, ...evidence, ...(!explicit && { basis: 'interaction' }) };
 }
 

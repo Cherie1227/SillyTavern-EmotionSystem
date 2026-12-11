@@ -149,6 +149,31 @@ export function validateAuthorEntries(entries) {
     }
 }
 
+// Only numeric consumers use this coordinate. Preserve the author's own number,
+// stage and unit in the relationship view, presentation and condition checks.
+export function authorRelationshipCoordinate(author, field, characterId, targetId) {
+    if (!characterId || !targetId || author?.authorScale !== true || !author.mappedFields?.includes(field)
+        || author.state?.characterId !== characterId || author.state?.targetId !== targetId) return undefined;
+    const rows = (author.state.entries ?? []).filter(row => row.field === field);
+    if (rows.length !== 1) return undefined;
+    const [row] = rows;
+    const amount = parseAuthorNumber(row.rawText);
+    if (!amount || row.scaleMismatch || !finite(row.value) || row.value !== author.fields?.[field]
+        || !Array.isArray(row.range) || row.range.length !== 2) return undefined;
+    const [lo, hi] = row.range;
+    // basis is the persisted field definition, including its direction. An
+    // unidentifiable older definition cannot establish the sign of a coordinate.
+    let definition;
+    try { definition = JSON.parse(row.basis); } catch { return undefined; }
+    if (!Array.isArray(definition) || definition[0] !== field || typeof definition[4] !== 'boolean'
+        || !finite(lo) || !finite(hi) || hi <= lo || !finite(hi - lo) || row.value < lo || row.value > hi
+        || definition[3]?.[0] !== lo || definition[3]?.[1] !== hi
+        || (amount.denominator !== undefined && amount.denominator !== hi)) return undefined;
+    const position = (row.value - lo) / (hi - lo);
+    const oriented = definition[4] ? 1 - position : position;
+    return UNIPOLAR_FIELDS.includes(field) ? oriented * 100 : oriented * 200 - 100;
+}
+
 function settle(entry, prior, reading, message, turnId, turnStartValue, diagnostics, authorScale) {
     if (prior?.lastEvidenceId === reading.evidenceId || (prior && !prior.scaleMismatch && finite(entry.frozenAt) && prior.value === entry.frozenAt)) return null;
     let value = prior?.value;
