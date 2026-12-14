@@ -66,7 +66,15 @@ export function mountPanelSurface(content, settingsHost, { moduleDir, version, g
         if (menu.querySelector('.emov2-wand-entry')) return true;
         const entry = doc.createElement('div');
         entry.className = 'extension_container emov2-wand-entry';
-        const button = createButton(doc, PANEL_TITLE, 'list-group-item emov2-wand-button');
+        entry.setAttribute('role', 'listitem');
+        const button = createButton(doc, '', 'emov2-wand-button');
+        const icon = doc.createElement('i');
+        icon.className = 'extensionsMenuExtensionButton fa-solid fa-heart-pulse';
+        icon.setAttribute('aria-hidden', 'true');
+        const title = doc.createElement('span');
+        title.textContent = PANEL_TITLE;
+        button.append(icon, title);
+        button.setAttribute('aria-label', PANEL_TITLE);
         button.setAttribute('aria-haspopup', 'dialog');
         const open = () => {
             const wand = doc.getElementById('extensionsMenuButton');

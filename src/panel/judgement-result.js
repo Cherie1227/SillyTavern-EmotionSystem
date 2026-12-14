@@ -38,9 +38,21 @@ const DIAGNOSTIC_LABELS = {
     'missing-relationship-initialization': '缺少可核验的关系阶段和组内位置',
     'duplicate-relationship-fact': '该项关系事实已计入',
     'incomplete-relationship-history': '关系历史不完整',
+    'pending-personality-lead': '首轮只找到人格线索，是否定分以复核结果为准',
+    'invalid-personality-lead': '人格线索缺少可核对的原文依据',
+    'conflicting-personality-lead': '同一事实对该维度的判断不一致，已暂缓定分',
+    'missing-personality-facts': '人格取证格式不完整，不能确认已核范围',
+    'invalid-personality-fact': '人格事实缺原文或完整出处，已留待核对',
+    'invalid-personality-proof': '本条事实未能证明相应人格或适用范围',
+    'personality-event-only': '单次事件、表演或含混线索，未据此定分',
+    'indistinct-personality-proof': '补核未能指出可区分该维度的依据',
+    'unresolved-personality-event': '补核沿用原存疑事实，缺少能消除歧义的新依据',
+    'unresolved-personality-fact': '事实仍缺可核实的人格归因',
+    'unconfirmed-personality-pattern': '缺少惯常性原文或独立事件支持',
     'invalid-personality-condition': '卡片引句未明确支持该对象或场景',
     'unverified-personality-basis': '人格提名缺少能在引文中定位的判断依据',
     'unsupported-personality-estimate': '档内分数或依据未通过校验，保留已证档位',
+    'personality-evidence-review-incomplete': '部分人格材料或条件未核完，已保留有据项',
     'personality-baseline-audit': '已核对首次建档中遗漏的维度',
     'unverified-personality-source': '人格观察的交互来源未能确认',
     'target-specific-personality-observation': '该观察只针对特定对象，已跳过人格计票',
@@ -73,7 +85,9 @@ function failureMessage(reason, diagnostics) {
 
 function diagnosticLines(diagnostics) {
     const counts = new Map();
+    const partial=diagnostics.some(d=>d.code==='personality-evidence-review-incomplete');
     for (const { code, section, characterId, index, fields, requested, recovered, reason } of diagnostics) {
+        if (partial && code==='personality-baseline-audit') continue;
         const sectionName = Object.hasOwn(JUDGEMENT_SECTION_LABELS, section) ? JUDGEMENT_SECTION_LABELS[section] : null;
         const explanation = code === 'personality-history-fact-review'
             ? reason ? '历史人格条件复核未取得完整有效回复，未从本次复核添加记录'
@@ -156,6 +170,7 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
         if (!summary) return;
         const { roles, currentUserId, currentUserName } = turn.frame;
         const diagnostics = [...result.diagnostics, ...issues];
+        const issuesForDisplay = diagnostics.filter(item => item.code !== 'personality-admission-progress');
         const accepted = result.status === 'accepted';
         const failure = accepted ? '' : failureMessage(result.reason, diagnostics);
         if (!accepted && hasAcceptedResult) {
@@ -179,7 +194,7 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
             });
             const note = truncated ? '模型输出被截断，已保留通过校验的分区。' : committed ? '判定已保存。' : '试跑已完成。';
             summary.textContent = [note, ...notices].join(' ');
-            summary.dataset.level = diagnostics.length || failedSections.length || notices.length ? 'warn' : 'ok';
+            summary.dataset.level = issuesForDisplay.length || failedSections.length || notices.length ? 'warn' : 'ok';
             setRaw({ observations, calculation, failedSections, diagnostics,
                 ...(relationshipStatuses.length && { relationshipStatuses }) });
         } else {
@@ -196,7 +211,7 @@ export function bindJudgementResult(root, { showRoles, showResult }) {
             summary.textContent = [...(local ? ['已显示本地关系资料。'] : []), failure, ...notices].join(' ');
             summary.dataset.level = local ? 'warn' : 'error';
         }
-        const items = diagnosticLines(diagnostics).map(message => {
+        const items = diagnosticLines(issuesForDisplay).map(message => {
             const item = root.ownerDocument.createElement('li');
             item.textContent = message;
             return item;

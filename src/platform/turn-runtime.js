@@ -234,7 +234,7 @@ export function mergeJudgedTurn(prior, fresh, rejectedStateFields) {
 }
 
 export function createTurnRuntime({ archive, getContext, getConfig, getRoles, getCurrentUserId, getGuard,
-    personalityAnchorValueVersion = 2,
+    personalityAnchorValueVersion = 2, personalityEvidenceVersion = 0, personalityConditionVersion = 0, personalityAdmissionVersion = 0,
     authorStatuses = async () => [], getWorldbookSources, getPlayerProfile = currentPersonaMaterial,
     call = callDirect, publish, onView = () => {}, onResult = () => {},
     onActivityChange = () => {}, onBootstrapProgress, readHistory = readBootstrapHistory }) {
@@ -484,6 +484,15 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             [characterId, missingPersonalityAnchorCodes(previousActors[characterId]?.personality, source)]));
         const personalityInitCodes = codes('card'), personalityStoryInitCodes = codes('story');
         const personalityCardKeys = {};
+        const intakeVersion = bootstrapOverride || !view.storedInput ? personalityEvidenceVersion
+            : view.storedInput.frame?.personalityEvidenceVersion;
+        const admissionVersion = bootstrapOverride || !view.storedInput ? personalityAdmissionVersion
+            : view.storedInput.frame?.personalityAdmissionVersion;
+        const conditionVersion = bootstrapOverride || !view.storedInput ? personalityConditionVersion
+            : view.storedInput.frame?.personalityConditionVersion;
+        const factIntake = intakeVersion===1 && turn.frame.personalityAnchorValueVersion >= 3 && !bootstrapIssue &&
+            (Boolean(bootstrapOverride) || view.storedInput?.frame?.personalityEvidenceVersion===1
+            || personalityRoles.some(r=>actorNeeds[r.characterId]?.includes('personality')));
         const identities = turn.frame.roles.map(role => [role.characterId,role.name,role.aliases]);
         for (const role of personalityRoles) {
             const id = role.characterId;
@@ -525,6 +534,9 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             allowPersonalityAudit: !bootstrapIssue && (Boolean(bootstrapOverride) || personalityRoles.some(
                 role => actorNeeds[role.characterId]?.includes('personality'))),
             initializePersonality: personalityInitIds.length > 0,
+            ...(factIntake && personalityInitIds.length && {personalityEvidenceVersion:1,
+                ...(conditionVersion===1 && {personalityConditionVersion:1,
+                    ...(admissionVersion===1 && {personalityAdmissionVersion:1})})}),
             ...(Object.keys(personalityCardKeys).length && {personalityCardKeys}),
             personalityInitIds, personalityInitCodes, personalityStoryInitCodes, relationshipInitIds,
             allowRelationshipInitialization: relationshipInitIds.length > 0, openingActors,

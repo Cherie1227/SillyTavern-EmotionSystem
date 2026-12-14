@@ -1,3 +1,4 @@
+import { VERIFIED_FACT } from './personality-facts.js';
 import { indexMentions, quotedName } from '../domain/roles/mentions.js';
 import { rejectedHistoryClaim } from './personality-fact-review.js';
 import { sha256 } from '../domain/history/digest.js';
@@ -16,7 +17,8 @@ function readBasis(row) {
     if (!isRecord(basis) || !basisKinds.has(basis.kind) || !nonempty(basis.factQuote) || !nonempty(basis.reason)) return null;
     const fact = restoreQuoteFormatting({ quote: basis.factQuote.trim() }, row.quote).quote;
     if (!row.quote.includes(fact) || row.quote.indexOf(fact) !== row.quote.lastIndexOf(fact)) return null;
-    const verified = { kind: basis.kind, factQuote: fact, reason: basis.reason.trim() };
+    const verified = { kind: basis.kind, factQuote: fact, reason: basis.reason.trim(),
+        ...(row[VERIFIED_FACT] && {fact:row[VERIFIED_FACT]}) };
     if (row.code !== '44') return verified;
     // The role's judgment of its capability and the relevant activity are
     // separate claims. Both have to be attributable to the same quotation.
@@ -132,6 +134,83 @@ function lifeAtPassage(material, quote, reportedAge) {
     return found.size === 1 ? [...found][0] : false;
 }
 
+// Narrow a local, already verified claim. Untrusted reviews supply no
+// selector, source, actor, score, or new fact. Re-check the complete source.
+export function narrowFactScope(review, context) {
+    if (context.personalityConditionVersion!==1 || review.decision!=='scope' || !isRecord(review.addLimits)) return;
+    const idx=context.personalityClaimReview?.findIndex(c=>c.characterId===context.characterId &&
+        c.ref===review.ref && c.factQuote===review.factQuote);
+    const anchor=context.personalityScopeBases?.[idx];
+    const fact=anchor?.basis?.fact;
+    if (!fact || fact.corroboratedBy || !context.personalityAuditCodes?.[context.characterId]?.includes(anchor.code)
+        || anchor.conditionEvidence?.contextQuotes || anchor.basis.factQuote!==review.factQuote) return;
+    const fields=Object.keys(review.addLimits);
+    if (!fields.length || fields.some(key=>!['scene','subject','time','until','except'].includes(key)
+        || Object.hasOwn(fact.limits,key) || !nonempty(review.addLimits[key])
+        || review.addLimits[key].trim()!==review.addLimits[key])) return;
+    const limits={...fact.limits,...review.addLimits};
+    if (anchor.code==='44' && limits.scene && limits.scene!==anchor.basis.domainQuote) return;
+    const [next]=readPersonalityAnchors([{...anchor,scope:'conditional',
+        ...(anchor.baselineSource==='story' && {source:'story'}),
+        contextId:undefined,conditionEvidence:undefined,[VERIFIED_FACT]:{...fact,limits},
+        basis:{...anchor.basis,reason:anchor.basis.reason+' · '+review.reason.trim()},
+    }],context.characterId,context);
+    if (next?.evidenceId===anchor.evidenceId && next.scope==='conditional' && next.contextId!==anchor.contextId) return next;
+}
+
+// Validate the whole conjunction before deriving a selector. Exceptions and
+// multiple qualifiers are retained in the evidence-only store.
+function factScope(row,ctx,material,outer,age) {
+    const info=row[VERIFIED_FACT], limits=info.limits, text=row.quote;
+    const at=material.indexOf(text);
+    if (at<0 || at!==material.lastIndexOf(text) || !completeConditionSentence(quotedSentence(material,text),text,3)) return null;
+    const names=[...ctx.roles,...ctx.knownTargets].filter(p=>p.characterId!==ctx.characterId && p.characterId!==ctx.currentUserId)
+        .flatMap(p=>ownerNames(p.characterId,ctx));
+    const playerNames=ctx.currentUserId ? [...ownerNames(ctx.currentUserId,ctx),'{{user}}'] : [];
+    const target=limits.player;
+    if (target && (!ctx.currentUserId || !playerNames.some(n=>n && quotedName(text,target,text.indexOf(target),n,[...names,...playerNames,...ownerNames(ctx.characterId,ctx)]))
+        || names.some(n=>target.includes(n)))) return null;
+    const domain=row.code==='44' ? row.basis.domainQuote : null;
+    const scene=limits.scene ?? domain;
+    const subjects=Array.isArray(limits.subject) ? limits.subject : limits.subject ? [limits.subject] : [];
+    if (Array.isArray(limits.subject) && (subjects.length<2 || subjects.some((s,i)=>!nonempty(s)
+        || !row.basis.factQuote.includes(s) || (i>0 && text.indexOf(s)<text.indexOf(subjects[i-1])+subjects[i-1].length)))) return null;
+    const pieces=[limits.time,scene,...subjects,limits.until,limits.except].filter(Boolean);
+    if (pieces.some(s=>names.concat(playerNames).some(n=>n && s.includes(n))
+        || /[。！？.!?；;\r\n]/u.test(s))) return null;
+    const literal=[target,...pieces].filter(Boolean);
+    for (const value of [...subjects,limits.until].filter(Boolean)) {
+        if (!nonempty(value) || value.trim()!==value || value===row.basis.factQuote || value===info.proofQuote
+            || literal.some(other=>other!==value && (value.includes(other) || other.includes(value)))
+            || (value===limits.until && (value.length<2 || row.basis.factQuote.includes(value)))) return null;
+    }
+    const fact=row.basis.factQuote, proof=info.proofQuote;
+    const offsets=[fact,proof,...literal].map(s=>text.indexOf(s));
+    if (offsets.some(i=>i<0) || new Set(literal).size!==literal.length ||
+        /[。！？.!?；;\r\n]/u.test(text.slice(Math.min(...offsets), Math.max(...offsets))) ||
+        /[？?]/u.test(text)) return null;
+    const stated=statedPersonalityDomain(text);
+    if (stated?.restricted && !literal.some(p=>p.includes(stated.name))) return null;
+    for (const part of literal) {
+        const start=text.indexOf(part), end=start+part.length;
+        if (start!==text.lastIndexOf(part) || (part!==domain && (part===proof || part===fact))
+            || /(?:并非|并不是|未必|不是)\s*$/u.test(text.slice(0,start))
+            || (part!==limits.except && (/(?:除了?|除外)\s*$/u.test(text.slice(0,start)) ||
+                /^\s*(?:以外|之外|除外)/u.test(text.slice(end))))) return null;
+    }
+    if (!literal.length) return null;
+    const stage=outer || age;
+    const parts=[outer && age,limits.time,domain && row.basis.domainParts ? row.basis.domainParts.join(' · ') : scene,
+        limits.subject && '对象「'+subjects.join('」或「')+'」', limits.until && '「'+limits.until+'」之前',
+        limits.except && '例外「'+limits.except+'」'].filter(s=>s && s!==stage);
+    const contextId=[...new Set(parts)].join(' · ');
+    if (!contextId && !stage && !target) return null;
+    const onlyRecord=Boolean(limits.subject || limits.until || limits.except || limits.time || literal.length>1 || (outer && age));
+    return {scope:'conditional',...(stage && {stageQuote:stage}),...(target && {targetId:ctx.currentUserId}),
+        ...(contextId && {contextId}), conditionEvidence:{conditionQuote:literal[0],traitQuote:proof,reason:row.basis.reason,
+            ...(onlyRecord && {scopeCheck:'combined-fact',qualifierQuotes:literal})}};
+}
+
 function readScopedAnchor(row, context, material) {
     if (!(context.personalityAnchorValueVersion >= 3)) return readCondition(row, context, material);
     const submitted=row.conditionEvidence;
@@ -153,6 +232,14 @@ function readScopedAnchor(row, context, material) {
     const outer = stageAtPassage(material, row.quote, citesTime ? undefined : row.stageQuote);
     if (outer === false) return null;
     const stage = outer || time;
+    if (row[VERIFIED_FACT] && !submitted?.contextQuotes) {
+        const info=row[VERIFIED_FACT];
+        const {limits}=info;
+        if (row.code==='44' || limits.time || limits.except || limits.player || limits.scene || limits.subject || limits.until)
+            return factScope(row,context,material,outer,time);
+        if (!completeConditionSentence(quotedSentence(material,row.quote),row.quote,3)
+            || (material.indexOf(row.quote)!==material.lastIndexOf(row.quote) && !stage)) return null;
+    }
     const repeatsTime = time && nonempty(row.contextId) && headingText(row.contextId) === time;
     if (time && row.targetId === undefined && row.conditionEvidence?.qualifierQuotes === undefined && (repeatsTime || row.contextId === undefined) && (!row.conditionEvidence
         || (nonempty(row.conditionEvidence.conditionQuote) && headingText(row.conditionEvidence.conditionQuote) === time))) {
@@ -423,6 +510,10 @@ export function readPersonalityAnchors(records, characterId, context) {
     for (let row of records) {
         const version = context.personalityAnchorValueVersion;
         if (!isRecord(row) || !nonempty(row.quote)) { context.report('invalid-personality-anchor'); continue; }
+        if (context.verifyingSavedFact && row.basis?.fact) {
+            row={...row, [VERIFIED_FACT]:row.basis.fact,
+                ...(row.conditionEvidence?.contextQuotes ? {} : {conditionEvidence:undefined,contextId:undefined})};
+        }
         let scores = readAnchorValue(row, version);
         if (!scores && version === 4 && row.value !== undefined && isPersonalityLevel(row.level) && !isDescriptiveFacet(row.code)) {
             scores = readAnchorValue({ ...row, value: undefined }, version);
@@ -558,6 +649,8 @@ function quotedSentence(text, quote) {
 /** Restore omitted baseline evidence only when its source is still permitted and unchanged. */
 export function retainPersonalityAnchors(previous, current, previousFrame, frame, selected) {
     const rows = current.map(row => ({ ...row, anchors: [...(row.anchors ?? [])] }));
+    const freshFacts=new Set(rows.flatMap(row=>row.anchors.filter(a=>a.basis?.fact && a.scope==='conditional')
+        .map(a=>JSON.stringify([row.characterId,a.code,a.evidenceId]))));
     const freshByScope = new Map(rows.flatMap(row => row.anchors.map(anchor => [anchorKey(row.characterId, anchor), anchor])));
     const context = { ...frame, current: indexCurrentMessages(frame.current ?? []), knownTargets: frame.knownTargets ?? [],
         bootstrapByRef: indexCurrentMessages(bootstrapMessages(frame)), report: () => null };
@@ -573,11 +666,12 @@ export function retainPersonalityAnchors(previous, current, previousFrame, frame
         for (const anchor of anchors) {
             const key = anchorKey(characterId, anchor);
             const replacement = freshByScope.get(key);
+            if (anchor.scope!=='conditional' && freshFacts.has(JSON.stringify([characterId,anchor.code,anchor.evidenceId]))) continue;
             const explicitlyReviewed = rows.some(row => row.characterId === characterId && row.noEvidenceCodes?.includes(anchor.code));
             if ((frame.personalityAnchorValueVersion >= 3 && explicitlyReviewed && anchor.scope !== 'conditional' && !(anchor.readingVersion >= 3))
                 || !nonempty(anchor.quote) || (replacement && (replacement.baselineSource === anchor.baselineSource
                 ? !sameReading(replacement, anchor) : replacement.baselineSource === 'card'))) continue;
-            const scoreContext = { ...context, personalityAnchorValueVersion: anchor.readingVersion ?? (anchor.value !== undefined ? 1
+            const scoreContext = { ...context, verifyingSavedFact:true, personalityAnchorValueVersion: anchor.readingVersion ?? (anchor.value !== undefined ? 1
                 : anchor.conditionEvidence || anchor.level === null ? 2 : 0) };
             if (anchor.baselineSource === 'story') {
                 const sameSource = item => item.messageRef === anchor.messageRef && (item.characterId ?? item.speakerId) === characterId;
@@ -635,6 +729,12 @@ export function reconcilePersonalityAnchors(characters, report) {
             // The versioned reducer reconciles all independently verified claims, including opposing ones.
             const claims = new Set();
             for (const anchor of anchors) {
+                const needed=anchor.basis?.fact?.corroboratedBy;
+                if (Array.isArray(needed) && !anchors.some(other=>needed.includes(other.evidenceId)
+                    && Math.sign(other.level ?? other.direction ?? 0)===Math.sign(anchor.level ?? anchor.direction ?? 0))) {
+                    report('unconfirmed-personality-pattern',{facet:anchor.code});
+                    continue;
+                }
                 const claim = JSON.stringify([anchor.evidenceId, anchor.level, anchor.direction, anchor.value, anchor.stability, anchor.baselineSource]);
                 if (!claims.has(claim)) accepted.add(anchor);
                 claims.add(claim);

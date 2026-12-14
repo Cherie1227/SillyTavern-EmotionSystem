@@ -1,3 +1,6 @@
+import { narrowFactScope } from './personality.js';
+import { usesFactIntake } from './personality-fact-guide.js';
+import { readFacts } from './personality-facts.js';
 import { expandPersonalityFinding } from './personality-intake.js';
 import { p } from '../domain/params/index.js';
 import { clamp } from '../domain/primitives/index.js';
@@ -585,20 +588,22 @@ function normalizeRelationship(character, context) {
 
 function normalizePersonality(character, context) {
     const audit=context.personalityAnchorValueVersion>=3 && context.personalityAuditCodes?.[character.characterId];
+    const facts=usesFactIntake(context) && (!context.personalityInitIds || context.personalityInitIds.includes(character.characterId))
+        ? readFacts(character,context,readPersonalityAnchors) : null;
     const invalidFindingCodes = new Set();
-    const findings=audit && Array.isArray(character.findings) ? character.findings.map(f=>{
+    const findings=!facts && audit && Array.isArray(character.findings) ? character.findings.map(f=>{
         const a=expandPersonalityFinding(f,context.currentUserId);
         if (!a || !audit.includes(a.code)) {invalidFindingCodes.add(f?.code);context.report('invalid-personality-finding',{characterId:character.characterId,facet:f?.code});return null}
         return a;
     }).filter(Boolean) : [];
     const records=findings.length?[...(Array.isArray(character.anchors)?character.anchors:[]),...findings]:character.anchors;
-    const anchors = readPersonalityAnchors(records, character.characterId, context);
+    const anchors = facts?.anchors ?? readPersonalityAnchors(records, character.characterId, context);
     const proposed = new Set((Array.isArray(records) ? records : [])
         .filter(row => !anchors.some(anchor => anchor.scope === 'conditional' && anchor.code === row?.code
             && anchor.quote === row.quote && anchor.materialIndex === row.materialIndex
             && anchor.messageIndex === row.messageIndex)).map(row => row?.code));
     for (const anchor of anchors) if (anchor.scope !== 'conditional') proposed.add(anchor.code);
-    const unsubstantiated = context.personalityAnchorValueVersion >= 3 && context.initializePersonality
+    const unsubstantiated = facts ? facts.noEvidenceCodes : context.personalityAnchorValueVersion >= 3 && context.initializePersonality
         && Array.isArray(character.noEvidenceCodes) ? [...new Set(character.noEvidenceCodes.filter(code =>
             typeof code === 'string' && Object.hasOwn(personalityCodes, code) && !proposed.has(code) && !invalidFindingCodes.has(code)))] : [];
     const claims=context.personalityClaimReview?.filter(c=>c.characterId===character.characterId)??[];
@@ -610,9 +615,19 @@ function normalizePersonality(character, context) {
             && !c.factQuote.includes(r.counterQuote) && !r.counterQuote.includes(c.factQuote)
             && c.quote.includes(r.counterQuote) && c.quote.indexOf(r.counterQuote)===c.quote.lastIndexOf(r.counterQuote)))
         && typeof r.reason==='string' && r.reason.trim() && typeof r.test==='string' && r.test.trim()
+        && (!facts || r.decision!=='unsupported' || ['denial','other','hypothesis','performance'].includes(r.counterKind))
         && character.intakeReviews.filter(x=>x?.ref===r.ref).length===1)
         .map(({ref,decision,factQuote,reason,test,counterQuote})=>({ref,decision,factQuote,reason,test,...(decision==='unsupported'&&{counterQuote})})): [];
-    const initial = { ...(intakeReviews.length && {intakeReviews}), ...(anchors.length && { anchors }), ...(unsubstantiated.length && { noEvidenceCodes: unsubstantiated }) };
+    if (facts && context.personalityConditionVersion===1 && audit && Array.isArray(character.facts)) {
+        for (const review of intakeReviews) {
+            const item=character.intakeReviews.find(r=>r?.ref===review.ref);
+            if (item.decision!=='scope' || !Object.hasOwn(item,'addLimits')) continue;
+            const next=narrowFactScope(item,context);
+            if (next) anchors.push(next);
+            else context.report('invalid-personality-condition',{characterId:character.characterId});
+        }
+    }
+    const initial = { ...(facts && {factReview:facts.factReview}), ...(intakeReviews.length && {intakeReviews}), ...(anchors.length && { anchors }), ...(unsubstantiated.length && { noEvidenceCodes: unsubstantiated }) };
     if (context.cardOnlyInitialization) return { observations: [], ...initial };
     const candidateReviews = collect(character.candidateReviews,
         record => readPersonalityReview(record, character.characterId, context), context.report);

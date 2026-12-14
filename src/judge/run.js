@@ -5,6 +5,7 @@ import { JUDGE_MODULES, parseJudgeResponse } from './response.js';
 import { readJudgeJson, stripJudgeResponseEnvelope } from './response-json.js';
 import { buildRelationshipRepairRequest, mergeRelationshipRepair, relationshipRepairFrame } from './relationship-repair.js';
 import { acceptedHistoryAnchors, applyHistoryFactReview, buildHistoryFactReview, pendingHistoryClaims } from './personality-fact-review.js';
+import { intakeProgress, usesAdmission } from './personality-admission.js';
 import { mergePersonalityAudit, pendingPersonalityAudit } from './personality-audit.js';
 import { createWireMessageRefs } from './wire-message-refs.js';
 import { elapsedObservation } from '../domain/time/index.js';
@@ -260,6 +261,7 @@ export async function runJudgement(frame, {
     const protectedClaims=reviewEnabled ? acceptedHistoryAnchors(parsed) : [];
     const audit = pendingPersonalityAudit(detailFrame, parsed);
     if (audit) {
+        let incomplete=audit.personalityEvidenceVersion===1;
         for (const row of parsed.sections.personality?.characters ?? []) {
             const pending = audit.personalityAuditCodes[row.characterId];
             if (pending && row.noEvidenceCodes) {
@@ -289,12 +291,24 @@ export async function runJudgement(frame, {
                     ...(id && {characterId:id}), ...(dimension && {facet:dimension})});
                 seenIssues.add(key);
             }
+            if (incomplete && repair.ok && !repair.truncated && !repair.failedSections?.includes('personality')) {
+                incomplete = audit.personalityInitIds.some(id=>!repair.sections.personality?.characters?.some(row=>
+                    row.characterId===id && row.factReview) ||
+                    repair.failedCharacterSections?.some(f=>f.section==='personality' && f.characterId===id));
+            }
             recovered = mergePersonalityAudit(parsed, repair, audit);
             attempt.response?.report?.({ type:'judgement', state:repair.ok ? 'accepted' : 'rejected' });
         } else attempt.response?.report?.({ type:'judgement', state:'rejected', reason:attempt.error ?? 'detail-incomplete' });
         const remaining = pendingPersonalityAudit(detailFrame, parsed, { checkNamedTraits:false })?.personalityAuditCodes ?? {};
+        if (audit.personalityEvidenceVersion===1 && (incomplete || Object.keys(remaining).length)) {
+            diagnostics.push({code:'personality-evidence-review-incomplete',stage:'personality-audit'});
+        }
         diagnostics.push({ code:'personality-baseline-audit', requested:audit.personalityAuditCodes, recovered, remaining,
             ...(attempt.error && { reason: attempt.error }) });
+    }
+    if (usesAdmission(detailFrame)) {
+        const progress=intakeProgress(parsed.sections.personality);
+        if (progress.length) diagnostics.push({code:'personality-admission-progress',progress});
     }
     if(reviewEnabled && claims.length){
         const pending=pendingHistoryClaims(parsed,claims,protectedClaims);

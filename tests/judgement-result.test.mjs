@@ -227,3 +227,19 @@ test('单条人格历史复核显示实际通过数，回复失败不会宣称�
         assert.match(lookup('#emov2_judge_diagnostic_list').children[0].textContent, expected);
     }
 });
+
+test('人格取证进度仅进原始记录，实际线索问题保留具体提示', async () => {
+    const { panel, lookup, setRawOpen } = panelFixture();
+    const result = await publishFrom(JSON.stringify({ emotion: { characters: [] }, state: { characters: [] } }));
+    const progress = { code: 'personality-admission-progress', progress: [] };
+    panel.publish({ ...result, diagnostics: [progress] }, turn);
+    assert.equal(lookup('#emov2_judge_diagnostics').hidden, true);
+    assert.equal(lookup('#emov2_judge_outcome').dataset.level, 'ok');
+    setRawOpen(true);
+    assert.deepEqual(JSON.parse(lookup('#emov2_judge_observations').textContent).diagnostics, [progress]);
+    panel.publish({ ...result, diagnostics: [progress, { code: 'pending-personality-lead' }] }, turn);
+    const items = lookup('#emov2_judge_diagnostic_list').children;
+    assert.equal(items.length, 1);
+    assert.match(items[0].textContent, /首轮只找到人格线索/u);
+    assert.equal(lookup('#emov2_judge_outcome').dataset.level, 'warn');
+});

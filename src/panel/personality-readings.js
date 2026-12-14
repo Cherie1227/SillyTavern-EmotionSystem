@@ -1,6 +1,18 @@
 import { isDescriptiveFacet } from '../domain/personality/anchor-values.js';
 import { RELATIONSHIP_LABELS } from './judgement-cards.js';
 
+function evidenceNotes(ref) {
+    const fact=ref?.basis?.fact;
+    if (!fact) return [];
+    return [
+        Number.isSafeInteger(ref.materialIndex)?'卡设条目 '+(ref.materialIndex+1):'历史依据',
+        fact.corroboratedBy?.length && '多个独立事件共同支持',
+        fact.proofQuote && '关键原文「'+fact.proofQuote+'」',
+        fact.motiveQuote && fact.motiveQuote!==fact.proofQuote && '动机「'+fact.motiveQuote+'」',
+        fact.habitQuote && fact.habitQuote!==fact.proofQuote && '惯常性「'+fact.habitQuote+'」',
+    ].filter(Boolean);
+}
+
 function statusText(facet) {
     if (facet.readingReview?.length) return '证据有分歧，当前保留原基线';
     if (facet.precision === 'descriptive') return '时间描述';
@@ -28,7 +40,7 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
         if (interval && facet.precision !== 'estimate') summary += ' · 计算采用 ' + facet.baseline;
         function cite(ref, title) {
             if (!ref?.quote) return;
-            const notes = [title,ref.basis?.reason,ref.scoreReason,ref.scoreQuote && ref.scoreQuote !== ref.quote && '选分原文「'+ref.scoreQuote+'」'].filter(Boolean);
+            const notes = [title,...evidenceNotes(ref),ref.basis?.reason,ref.scoreReason,ref.scoreQuote && ref.scoreQuote !== ref.quote && '选分原文「'+ref.scoreQuote+'」'].filter(Boolean);
             details.push({ quote:ref.quote,label:notes.join(' · ') });
         }
         for (const ref of source?.supportingEvidence ?? []) cite(ref,'其他建档依据');
@@ -47,7 +59,7 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
         }
         const noNumber = !initialized || isDescriptiveFacet(code) || (code > '29' && facet.level == null);
         return [code,{ ...facet, ...(noNumber && {baseline:null,current:null}),
-            ...(source?.quote && { anchorEvidence:{...source,label:[summary,source.basis?.reason,source.scoreReason,
+            ...(source?.quote && { anchorEvidence:{...source,label:[summary,...evidenceNotes(source),source.basis?.reason,source.scoreReason,
                 source.scoreQuote && source.scoreQuote !== source.quote && '选分原文「'+source.scoreQuote+'」'].filter(Boolean).join(' · ')} }),
             readingDisplay:{summary,details} }];
     }));

@@ -573,7 +573,7 @@ async function mount() {
         makeRuntime(options) {
             liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
                 getRoles: () => participantRows(listJudgementParticipants()),
-                call:callObserved, personalityAnchorValueVersion:3,
+                call:callObserved, personalityAnchorValueVersion:3, personalityEvidenceVersion:1, personalityConditionVersion:1, personalityAdmissionVersion:1,
                 getWorldbookSources,
                 getPlayerProfile: (context, id) => loadPersonaMaterial(context, id, name => loadWorldbook(name, context)),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),

@@ -122,15 +122,36 @@
     min-width: 0;
 }
 
-.emov2-wand-button {
+.emov2-wand-entry > .emov2-wand-button {
+    display: flex;
+    align-items: center;
+    column-gap: 10px;
     box-sizing: border-box;
     width: 100%;
+    min-height: 44px;
+    padding: 5px;
+    margin: 0;
     border: 0;
     background: transparent;
     color: inherit;
     font: inherit;
     text-align: start;
     cursor: pointer;
+}
+
+.emov2-wand-button > .extensionsMenuExtensionButton {
+    flex: 0 0 20px;
+    pointer-events: none;
+}
+
+.emov2-wand-button > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.emov2-wand-button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
 }
 
 .emov2-preview-roster {
