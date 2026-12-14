@@ -171,3 +171,25 @@ test('saved relationship presentation fills a missing row only for the same acto
         assert.deepEqual(read({ state:saved, activeHeadInput: { frame, relationshipStatuses: [] } }).relationshipStatuses, []);
     }
 });
+
+test('旧快照没有逐项标记时，从同一对人物的原生记录恢复未测，首次实测不显示从零增长', () => {
+    function pair(value, version) {
+        const baselines = value === null ? [] : [{ field:'liking', value, quote:'卡片中的独立评价', source:'card',materialIndex:0,evidenceId:'author' }];
+        const input = { currentUserId:'player', characterId:'actor', targetId:'player', turnId:'start',
+            baselines, effects:[], relationshipInputVersion:2 };
+        const result = reduceRelationshipTurn(null, input);
+        const relationship = { targetId:'player', fields:result.fields, ...(version && {relationshipInputVersion:version}) };
+        return { currentUserId:'player', characters:{ actor:{ relationshipState:result.state, relationship } } };
+    }
+    for (const version of [undefined, 2]) {
+        const before = pair(null, version), state = pair(21, version);
+        const original = structuredClone(before);
+        const display = read({state:before}).state.characters.actor;
+        assert.ok(display.relationship.unobservedFields?.includes('liking'));
+        const delta = prior => read({state, activeHeadBeforeState:prior}).state.characters.actor.turnChanges.relationship;
+        assert.equal(delta(before).liking,undefined);
+        assert.equal(delta(pair(0,version)).liking,21);
+        assert.equal(delta(pair(21,version)).liking,0);
+        assert.deepEqual(before, original);
+    }
+});

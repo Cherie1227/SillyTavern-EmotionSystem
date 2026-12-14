@@ -1,3 +1,4 @@
+import { indexMentions, quotedName } from '../domain/roles/mentions.js';
 import { rejectedHistoryClaim } from './personality-fact-review.js';
 import { sha256 } from '../domain/history/digest.js';
 import { hasRelationshipContext, statedPersonalityDomain } from '../domain/relationship/context.js';
@@ -410,6 +411,13 @@ export function readPersonalityAnchors(records, characterId, context) {
     const people = [...context.roles,...context.knownTargets,{characterId:context.currentUserId,name:context.currentUserName}];
     const peerNames = people.filter(person => person.characterId && person.characterId !== characterId)
         .flatMap(person => ownerNames(person.characterId,context));
+    const mentionOwners = indexMentions(context);
+    const ownNames = ownerNames(characterId,context);
+    const allNames = [...ownNames, ...peerNames];
+    function clippedOwner(text, quote, at) {
+        return ownNames.some(name => quotedName(quote, quote, 0, name, []))
+            && !ownNames.some(name => quotedName(text, quote, at, name, allNames));
+    }
     const owned = new Map();
     const anchors = [];
     for (let row of records) {
@@ -469,8 +477,10 @@ export function readPersonalityAnchors(records, characterId, context) {
                 continue;
             }
             const otherIds = [...context.roles, ...context.knownTargets].map(item => item.characterId).concat(context.currentUserId);
-            const mentions = id => ownerNames(id, materialContext).some(name => row.quote.includes(name));
-            if ((material.sourceKind === 'animaSlice' && !mentions(characterId)) || (!mentions(characterId) && otherIds.some(id => id && id !== characterId && mentions(id)))
+            const mentions = id => ownerNames(id, materialContext).some(name => quotedName(material.text, row.quote, at, name, allNames));
+            if ((material.sourceKind === 'animaSlice' && !mentionOwners(material.text,at,at + row.quote.length).has(characterId))
+                || clippedOwner(material.text, row.quote, at)
+                || (!mentions(characterId) && otherIds.some(id => id && id !== characterId && mentions(id)))
                 || !createDesireActorCheck(materialContext)(characterId, { messageRef: material.messageRef, quote: row.quote })) {
                 context.report('unverified-personality-story-actor');
                 continue;
@@ -506,7 +516,8 @@ export function readPersonalityAnchors(records, characterId, context) {
         }
         const condition = readScopedAnchor(row, { ...context, characterId }, material);
         if (!owned.has(material)) owned.set(material,roleProfileMaterials([material],role,people));
-        if (!owned.get(material).some(passage => passage.includes(row.quote)) || hasForeignTraitSubject(material,row.quote,peerNames)) {
+        if (!owned.get(material).some(passage => passage.includes(row.quote)) || hasForeignTraitSubject(material,row.quote,peerNames)
+            || clippedOwner(material,row.quote,material.indexOf(row.quote))) {
             context.report('foreign-personality-material');
             continue;
         }

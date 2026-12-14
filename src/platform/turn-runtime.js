@@ -1,3 +1,4 @@
+import { indexMentions } from '../domain/roles/mentions.js';
 import { personalityProtocolForView } from './personality-protocol.js';
 import { createTurnReceipt } from './request-receipt.js';
 import { replyRecall } from './anima-recall.js';
@@ -72,6 +73,7 @@ function rebuildOriginInput(prior, updated) {
     }));
     return { ...updated, sections, evaluatedRoles, timing: prior.timing, injectionRoles: prior.injectionRoles,
         frame: { ...updated.frame, roles, current: prior.frame.current, forcedDesires: prior.frame.forcedDesires,
+            ...priorProfileRules(prior.frame),
             emotionTimingVersion: prior.frame.emotionTimingVersion ?? 0, emotionTimingOverrides: prior.frame.emotionTimingOverrides ?? {},
             desireTimingVersion: prior.frame.desireTimingVersion ?? 0, desireTimingOverrides: prior.frame.desireTimingOverrides ?? {},
             desireCausalTimingVersion: prior.frame.desireCausalTimingVersion ?? 0, desireCausalTimingOverrides: prior.frame.desireCausalTimingOverrides ?? {},
@@ -134,6 +136,14 @@ function retainRejectedStateReadings(prior, frame, rows, rejected) {
     });
 }
 
+const profileConsumers = ['relationship','emotion','desire'];
+function priorProfileRules(frame) {
+    return Object.fromEntries(profileConsumers.flatMap(module => ['Version','Overrides'].map(suffix => {
+        const key = module + 'ProfileTiming' + suffix;
+        return [key, frame[key] ?? (suffix === 'Version' ? 0 : {})];
+    })));
+}
+
 // Keep the floor's frozen default for unselected and absent actors. Only a successful
 // rejudgement of this module may upgrade the corresponding actor's calculations.
 function mergedTimingRules(module, prior, fresh, selected, key = module) {
@@ -184,6 +194,8 @@ export function mergeJudgedTurn(prior, fresh, rejectedStateFields) {
         ...mergedTimingRules('desire', prior, fresh, selected, 'desireCausal'),
         ...mergedTimingRules('personality', prior, fresh, selected),
         ...mergedTimingRules('emotion', prior, fresh, selected),
+        ...Object.assign({}, ...profileConsumers.map(consumer =>
+            mergedTimingRules(consumer, prior, fresh, selected, consumer + 'Profile'))),
         personalityCandidates: union(prior.frame.personalityCandidates, fresh.frame.personalityCandidates, 'candidateId'),
         relationshipCandidates: union(prior.frame.relationshipCandidates, fresh.frame.relationshipCandidates, 'candidateId') };
     const evaluatedRoles = roles.flatMap(({ characterId }) => {
@@ -461,10 +473,11 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             sources = null;
             history = [];
         }
+        const mentions = indexMentions(turn.frame);
         const storyMaterials = !bootstrapIssue && savedSliceFrame?.storyMaterials ? savedSliceFrame.storyMaterials.filter(row=>turn.frame.roles.some(role=>role.characterId===row.characterId))
             : (bootstrapIssue ? [] : personalityHistory ?? history).flatMap(row => row.isUser ? [] : row.sourceKind === 'animaSlice'
-            ? turn.frame.roles.filter(role => [role.name,...(role.aliases ?? [])].some(name => name && row.text.includes(name)))
-                .map(role => ({...row,characterId:role.characterId}))
+            ? [...mentions(row.text)].filter(id => id && turn.frame.roles.some(role => role.characterId === id))
+                .map(characterId => ({...row,characterId}))
             : row.speakerId ? [{...row,characterId:row.speakerId}] : []);
         const personalityRoles = turn.frame.roles.filter(role => role.modules.includes('personality'));
         const codes = source => Object.fromEntries(personalityRoles.map(({ characterId }) =>
@@ -643,11 +656,19 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const cfg = getConfig();
         if (!cfg.enabled || (trigger === 'automatic' && !cfg.judgeEnabled)) return Promise.resolve({ status: 'disabled' });
         const ctx = getContext();
-        const key = JSON.stringify([ctx.chatId, ctx.chat?.length, ctx.chat?.at(-1)?.swipe_id, ctx.chat?.at(-1)?.mes]);
-        if (active?.key === key && trigger === 'automatic') return active.promise;
+        const message = ctx.chat?.at(-1);
+        const key = JSON.stringify([ctx.chatId, ctx.groupId, ctx.characterId, ctx.name1, ctx.userAvatar ?? ctx.user_avatar,
+            ctx.chat?.length, message?.swipe_id, message?.mes]);
+        // Keep only a digest in this operation. Never persist a key or request options.
+        const selection = trigger === 'manual' ? sha256(JSON.stringify([
+            selectedIds && [...selectedIds].sort(), moduleSwitches, includeAuthorMarkup, bootstrapOverride, cfg, getRoles(),
+        ])) : null;
+        if (active?.key === key && active.message === message && active.metadata === ctx.chatMetadata
+            && active.guard.isValid() && !active.controller.signal.aborted
+            && (trigger === 'automatic' || (active.trigger === trigger && active.selection === selection))) return active.promise;
         active?.controller.abort();
         const controller = new AbortController();
-        const operation = { key, controller };
+        const operation = { key, controller, message, metadata:ctx.chatMetadata, guard:getGuard(), trigger, selection };
         active = operation;
         const trace = createTurnReceipt();
         operation.promise = judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace })

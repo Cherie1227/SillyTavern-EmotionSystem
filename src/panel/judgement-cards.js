@@ -5,6 +5,8 @@ import { acceptedLoadAmount, projectCharacterVitals, reduceRealtimeTurn } from '
 import { motionReadingLabel, padReadingLabel } from '../domain/realtime/scales.js';
 import { relationshipStateLabel } from './relationship-state-label.js';
 
+import { baselineCitations } from '../domain/relationship/evidence.js';
+
 export const JUDGEMENT_SECTION_LABELS = Object.freeze({
     emotion: '情绪',
     desire: '欲望与行动',
@@ -223,7 +225,7 @@ function relationshipData(rows, computation, status, currentUserId, targetName, 
     const lines = [];
     const evidence = rows.flatMap(row => [
         row.initialization && { ...row.initialization, label: '阶段依据' },
-        ...(row.baselines ?? []).map(item => ({ ...item, label: RELATIONSHIP_LABELS[item.field] + '建档依据' })),
+        ...(row.baselines ?? []).flatMap(baselineCitations).map(item => ({ ...item, label: RELATIONSHIP_LABELS[item.field] + '建档依据' })),
         ...(row.effects ?? []),
     ]);
     const metrics = [];

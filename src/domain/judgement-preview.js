@@ -7,6 +7,13 @@ import { restoreDesire } from './desire/records.js';
 import { currentPlayerRelationships, nativeRelationshipSource, readNativeRelationshipFields,
     unobservedRelationshipFields, withMappedRelationshipFields } from './relationship/index.js';
 
+export function projectedUnobservedFields(character, characterId, targetId) {
+    const marked = character?.relationship?.unobservedFields;
+    if (Array.isArray(marked)) return marked;
+    const source = nativeRelationshipSource(character, characterId, targetId);
+    return unobservedRelationshipFields(source, character?.authorRelationship);
+}
+
 export function projectTurnCalculation(state, baseline = 'committed', roles = []) {
     const saved = currentPlayerRelationships(state, state.currentUserId)?.characters ?? {};
     const modulesByActor = new Map(roles.map(role => [role.characterId, role.modules]));
@@ -23,11 +30,10 @@ export function projectTurnCalculation(state, baseline = 'committed', roles = []
             if (fields) {
                 row.relationship = { targetId: state.currentUserId, stage: character.relationshipState?.stage,
                     changes: [], ...character.relationship, fields: withMappedRelationshipFields(fields, character.authorRelationship) };
-                // Old views and the first unopened roster have no per-field provenance marker.
-                if (!Array.isArray(row.relationship.unobservedFields)
-                    && character.relationship?.relationshipInputVersion !== CURRENT_RELATIONSHIP_INPUT_VERSION) {
-                    const native = nativeRelationshipSource(character, characterId, state.currentUserId);
-                    const unknown = unobservedRelationshipFields(native, character.authorRelationship);
+                // Missing markers can mean either a fully measured pair or an older snapshot.
+                // Reconstruct from its own ledger, never from the displayed neutral values.
+                if (!Array.isArray(row.relationship.unobservedFields)) {
+                    const unknown = projectedUnobservedFields(character, characterId, state.currentUserId);
                     if (unknown.length) row.relationship.unobservedFields = unknown;
                 }
             }

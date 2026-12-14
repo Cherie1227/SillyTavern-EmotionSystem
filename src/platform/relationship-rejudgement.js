@@ -1,6 +1,7 @@
 import { readRelationshipInitialization, relationshipMaterialsOf } from '../judge/relationship.js';
 import { readRelationshipBaseline, reconcileRelationshipBaselines } from '../judge/relationship-baselines.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
+import { baselineClaims } from '../domain/relationship/evidence.js';
 import { normalizeLedger } from '../judge/response.js';
 import { bootstrapMessages, indexCurrentMessages } from '../judge/response-evidence.js';
 
@@ -61,13 +62,12 @@ function restorePair(previous, prior, fresh, rows, selected, context) {
         const start = restore(initialization, readRelationshipInitialization);
         if (start) supplements.initialization = start;
     }
-    const known = new Set(pair.flatMap(row => (row.baselines ?? []).map(baseline => baseline.field)));
-    for (const baseline of baselines) {
-        if (known.has(baseline.field)) continue;
+    const known = new Map(pair.flatMap(row => (row.baselines ?? []).map(baseline => [baseline.field, baseline.value])));
+    for (const baseline of baselines.flatMap(baselineClaims)) {
+        if (known.has(baseline.field) && known.get(baseline.field) !== baseline.value) continue;
         const verified = restore(baseline, readRelationshipBaseline);
         if (!verified) continue;
         (supplements.baselines ??= []).push(verified);
-        known.add(verified.field);
     }
     if (!Object.keys(supplements).length) return;
     const first = pair[0];

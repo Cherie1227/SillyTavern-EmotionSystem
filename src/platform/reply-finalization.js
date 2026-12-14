@@ -26,8 +26,9 @@ export async function waitForVeridisReply(load, { chat, message, index, signal }
     while (!signal.aborted && lifecycle.getSession(session.generationId) === session) {
         if (session.messageRef && (session.messageRef !== message || session.messageId !== index)) return false;
         const writable = owns(state.pendingApply?.task) || owns(state.activeTask);
-        const pending = writable || owns(state.runningTask);
-        if (!pending && (session.phase === 'cancelled' || session.phase === 'superseded')) return false;
+        const paused = session.phase === 'paused' || session.requestState === 'paused';
+        const pending = writable || owns(state.runningTask) || paused;
+        if (session.phase === 'cancelled' || session.phase === 'superseded') return false;
         // After a verified termination and cleanup, the provider promise may
         // linger. Veridis discards its eventual response using the aborted signal.
         const terminated = session.requestState === 'cancelled' && !writable;

@@ -579,8 +579,8 @@ async function mount() {
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
                 ...options,
                 onActivityChange() { dashboard?.syncJudging(); },
-                onView(view, vitals) { options.onView?.(view, vitals); void dashboard?.refresh(); },
-                onResult(result, turn, payload, trigger) { options.onResult?.(result, turn, payload, trigger); void dashboard?.refresh(); } });
+                onView(view, vitals) { try { options.onView?.(view, vitals); } finally { void dashboard?.refresh(); } },
+                onResult(result, turn, payload, trigger) { try { options.onResult?.(result, turn, payload, trigger); } finally { void dashboard?.refresh(); } } });
             return liveRuntime;
         },
     });

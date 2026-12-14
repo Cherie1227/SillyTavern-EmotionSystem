@@ -1,7 +1,8 @@
 import { currentPlayerRelationships, nativeRelationshipSource, readNativeRelationshipFields, withMappedRelationshipFields } from '../domain/relationship/index.js';
 import { projectEmotionReadings } from '../domain/emotion/index.js';
-import { projectTurnCalculation } from '../domain/judgement-preview.js';
+import { projectTurnCalculation, projectedUnobservedFields } from '../domain/judgement-preview.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
+import { baselineCitations } from '../domain/relationship/evidence.js';
 import { presentPersonality } from './personality-readings.js';
 
 function relationshipSection(input, characters, currentUserId) {
@@ -13,6 +14,7 @@ function relationshipSection(input, characters, currentUserId) {
         const saved = character.relationshipState;
         if (!currentUserId || saved?.targetId !== currentUserId) continue;
         const citations = (saved.entries ?? []).filter(entry => entry.kind === 'baseline' && entry.quote)
+            .flatMap(baselineCitations)
             .map(({ field, quote, messageRef }) => ({ field, quote, messageRef, label: '建档依据' }));
         if (!citations.length) continue;
         const row = rows.find(item => item.characterId === characterId);
@@ -157,9 +159,8 @@ function savedRelationshipReadings(character, characterId, targetId, effectiveFi
     const author = character?.authorRelationship;
     if (!native && !author?.state) return undefined;
     const fields = effectiveFields ?? withMappedRelationshipFields(readNativeRelationshipFields(character, characterId, targetId), author);
-    // Complete native ledgers define neutral scores as well. A legacy partial view
-    // establishes only the fields it actually saved; projection would fill the rest.
-    const unobserved = new Set(character?.relationship?.unobservedFields ?? []);
+    // Compare only readings established at both ends of this specific branch.
+    const unobserved = new Set(projectedUnobservedFields(character, characterId, targetId));
     const complete = Array.isArray(native?.entries) || (Number.isFinite(native?.stage) && Number.isFinite(native?.position));
     return Object.fromEntries(Object.entries(fields).filter(([field]) => author?.mappedFields?.includes(field)
         ? Number.isFinite(author.fields?.[field])

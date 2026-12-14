@@ -141,12 +141,13 @@ async function readChapters(helper, context) {
         if (!metadata) continue;
         const blocks = new Map();
         for (const match of String(entry.content ?? '').matchAll(/<(\d+(?:_\d+)?)>([\s\S]*?)<\/\1>/gu)) {
-            blocks.set(match[1], match[2]);
+            if (!blocks.has(match[1])) blocks.set(match[1], new Set());
+            blocks.get(match[1]).add(match[2].trim());
         }
         for (const item of metadata.history) {
             const id = String(item?.unique_id ?? item?.index ?? '');
             if (chatFile(item?.source_file) !== chatFile(context.chatId) || !blocks.has(id)) continue;
-            rows.push({ ...item, index: id, text: blocks.get(id) });
+            for (const text of blocks.get(id)) rows.push({ ...item, index: id, text });
         }
     }
     return rows;

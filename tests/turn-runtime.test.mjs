@@ -854,3 +854,28 @@ test('global guide switches change the live prompt independently of numeric repl
     disk.emotion_system_v2.archive.records.at(-1).payload.presentation.xml = 'corrupt';
     await assert.rejects(() => shown.archive.open({ currentUserId: player }), /archive-corrupt/);
 });
+
+test('同一用户同一楼同一范围的在途重判复用请求，完成后再次重判独立执行', async () => {
+    let count = 0;
+    const {runtime} = setup({call:async () => { count++; return {content:'{}'}; }});
+    const begin=()=>runtime.run({trigger:'manual',selectedIds:new Set([roster[0]])});
+    const first=begin(), same=begin();
+    const results=await Promise.all([first,same]);
+    assert.equal(first,same);
+    assert.equal(results[0].status,'accepted');
+    assert.equal(count,1);
+    await begin();
+    assert.equal(count,2);
+});
+test('同一文本换回复对象或改变所选人物、配置，不能复用在途判定',async()=>{
+    const {runtime,ctx,cfg}=setup();
+    const begin=id=>runtime.run({trigger:'manual',selectedIds:new Set([roster[id]])});
+    const first=begin(0);
+    const second=begin(1);
+    cfg.model='other';
+    const third=begin(1);
+    ctx.chat[1]={...ctx.chat[1]};
+    const fourth=begin(1);
+    const results=await Promise.all([first,second,third,fourth]);
+    assert.deepEqual(results.map(r=>r.status),['stale','stale','stale','accepted']);
+});

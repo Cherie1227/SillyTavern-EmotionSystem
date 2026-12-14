@@ -1,3 +1,4 @@
+import { wholeNameAt } from '../domain/roles/mentions.js';
 import { nonempty, ownerNames } from './response-evidence.js';
 
 // Only veto an explicit actor of a concrete action. More complex subjects remain
@@ -19,6 +20,7 @@ export function createDesireActorCheck(context) {
         for (const name of ownerNames(id, context)) names.push({ id, name });
     }
     names.sort((a, b) => b.name.length - a.name.length);
+    const registered = names.map(row => row.name);
     return (characterId, evidence) => {
         const message = context.current.get(evidence.messageRef);
         const clauses = (beforeQuote(message, evidence.quote) + evidence.quote)
@@ -31,9 +33,10 @@ export function createDesireActorCheck(context) {
             for (const { id, name } of names) {
                 if (id !== characterId) continue;
                 const position = head.lastIndexOf(name);
-                if (position >= 0 && actionVerb.test(head.slice(position + name.length))) return false;
+                if (position >= 0 && actionVerb.test(head.slice(position + name.length))
+                    && wholeNameAt(head, name, position, registered)) return false;
             }
-            const actor = names.find(({ name }) => head.startsWith(name)
+            const actor = names.find(({ name }) => wholeNameAt(head, name, 0, registered)
                 && actionVerb.test(head.slice(name.length)));
             return actor !== undefined && actor.id !== characterId;
         };

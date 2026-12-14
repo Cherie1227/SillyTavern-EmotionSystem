@@ -1,5 +1,5 @@
 import { validRelationshipValue } from '../domain/relationship/values.js';
-import { sharesRelationshipEvidence, isRelationshipChangeEvidence } from '../domain/relationship/evidence.js';
+import { baselineClaims, combineBaselineClaims, sharesRelationshipEvidence, isRelationshipChangeEvidence } from '../domain/relationship/evidence.js';
 import { nonempty, isRecord, ownerNames, uniqueSourceQuote } from './response-evidence.js';
 import { relationshipSource } from './relationship.js';
 import { isOwnedPlayerEntry, relationshipEvidenceContext, relationshipListItem } from './relationship-effect-basis.js';
@@ -301,19 +301,19 @@ export function reconcileRelationshipBaselines(characters, report) {
         actors.get(row.characterId).push(row);
     }
     for (const [characterId, rows] of actors) {
-        const fields = new Map(), conflicting = new Set();
-        for (const baseline of rows.flatMap(row => row.baselines ?? [])) {
-            const prior = fields.get(baseline.field);
-            if (prior && prior.value !== baseline.value) conflicting.add(baseline.field);
-            else if (!prior) fields.set(baseline.field, baseline);
-        }
-        for (const field of conflicting) {
-            fields.delete(field);
-            report('conflicting-relationship-baseline', { characterId, fields: [field] });
+        const fields = new Map(), groups = new Map();
+        for (const baseline of rows.flatMap(row => row.baselines ?? []).flatMap(baselineClaims)) {
+            if (!groups.has(baseline.field)) groups.set(baseline.field, []);
+            groups.get(baseline.field).push(baseline);
         }
         const changes = rows.flatMap(row => row.effects).filter(isRelationshipChangeEvidence);
-        for (const [field, baseline] of fields) {
-            if (changes.some(effect => sharesRelationshipEvidence(baseline, effect))) fields.delete(field);
+        for (const [field, group] of groups) {
+            if (new Set(group.map(row => row.value)).size > 1) {
+                report('conflicting-relationship-baseline', { characterId, fields: [field] });
+                continue;
+            }
+            const retained = group.filter(row => !changes.some(effect => sharesRelationshipEvidence(row, effect)));
+            if (retained.length) fields.set(field, combineBaselineClaims(retained));
         }
         for (const row of rows) {
             delete row.baselines;

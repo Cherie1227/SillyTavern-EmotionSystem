@@ -126,7 +126,10 @@ export function createRecallCapture(getContext,getPlayer) {
         },
         promptReady(text, dryRun) {
             const ctx = getContext();
-            if (!pending?.content || pending.ignorePrompts || dryRun || !matches(pending, ctx)) return;
+            if (!pending || pending.ignorePrompts || dryRun || !matches(pending, ctx)) return;
+            // Only the last non-preview prompt can supply this reply's snapshot.
+            pending.delivered = null;
+            if (!pending.content) return;
             const parts = promptStrings(text);
             const original = normalized(pending.entry);
             // Entries removed by prompt rules or budget still appear in WORLD_INFO_ACTIVATED.

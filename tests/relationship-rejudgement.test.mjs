@@ -232,3 +232,35 @@ test('legacy replay uses the committed relationship speed and keeps a formerly u
     assert.equal(rows(replaced)[0].relationshipInputVersion, undefined);
     assert.ok(settleTurn(undefined, replaced).characters[characterId].relationship.fields.liking > 0);
 });
+
+const independentQuotes = ['许秋一直很喜欢林澄。', '许秋一向喜欢林澄。'];
+const likingFacts = (materials, selected) => {
+    const frozen = { ...frame(materials), ledgerEntries: [], relationshipBasisVersion: 1,
+        relationshipBaselineFields: { [characterId]: ['liking'] } };
+    return judged(frozen, [actor({ baselines: selected.map(materialIndex => ({
+        field: 'liking', value: 33, source: 'card', materialIndex, quote: materials[materialIndex],
+    })) })]);
+};
+
+test('同轴同值的多条独立原文都可追溯，重复提报只计一次，数值不叠加', async () => {
+    const { buildDashboardSnapshot } = await import('../src/panel/dashboard-snapshot.js');
+    const initial = likingFacts(independentQuotes, [0, 1, 1]);
+    const state = settleTurn(undefined, initial);
+    const saved = state.characters[characterId];
+    assert.equal(saved.relationship.fields.liking, 33);
+    assert.equal(saved.relationshipState.entries.filter(item => item.kind === 'baseline').length, 1);
+    const dashboard = id => buildDashboardSnapshot({ view: { state }, currentUserId: id,
+        people: [{ key: characterId, name: '许秋', kind: 'char' }] });
+    assert.deepEqual(dashboard(targetId).sections.relationship.characters[0].effects.map(e => e.quote), independentQuotes);
+    assert.equal(dashboard('other').sections?.relationship, undefined);
+});
+
+test('重判逐条重新核实独立原文，移除一条不丢另一条，重报单条不丢仍有效的旧依据', () => {
+    const previous = likingFacts(independentQuotes, [0, 1]);
+    const reduced = mergeJudgedTurn(previous, likingFacts(independentQuotes.slice(1), []));
+    assert.equal(rows(reduced)[0].baselines?.[0]?.quote, independentQuotes[1]);
+    assert.equal(rows(reduced)[0].baselines[0].sameValueEvidence, undefined);
+    const repeated = mergeJudgedTurn(previous, likingFacts(independentQuotes, [1]));
+    assert.deepEqual(rows(repeated)[0].baselines[0].sameValueEvidence.map(item => item.quote), [independentQuotes[0]]);
+    assert.equal(settleTurn(undefined, repeated).characters[characterId].relationship.fields.liking, 33);
+});

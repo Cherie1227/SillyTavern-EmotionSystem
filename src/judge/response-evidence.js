@@ -1,3 +1,4 @@
+import { quotedName } from '../domain/roles/mentions.js';
 import { passageEvidenceId } from '../domain/history/digest.js';
 import { AUTHOR_NUMBER_TOKEN, parseAuthorNumber } from '../domain/author-number.js';
 import { overlapsAuthorReadout } from '../domain/author-evidence.js';
@@ -203,8 +204,12 @@ function sceneAttribution(basis, evidence, context, actorId, expectedKind, targe
     if (basis.actual !== true || basis.kind !== expectedKind || !nonempty(basis.factQuote)
         || !nonempty(basis.actorQuote) || (targetId && !nonempty(basis.targetQuote))) return undefined;
     const fact = basis.factQuote.trim();
-    if (!quote.includes(fact) || !quote.includes(basis.actorQuote) || !ownerNames(actorId, context).includes(basis.actorQuote)
-        || (targetId && (!quote.includes(basis.targetQuote) || !ownerNames(targetId, context).includes(basis.targetQuote)))
+    const names = [...context.roles, ...context.knownTargets].flatMap(registeredNames).filter(nonempty);
+    if (nonempty(context.currentUserName)) names.push(context.currentUserName);
+    const participant = (id, name) => ownerNames(id,context).includes(name)
+        && quotedName(message.text,quote,evidence.passageStart ?? message.text.indexOf(quote),name,names);
+    if (!quote.includes(fact) || !participant(actorId,basis.actorQuote)
+        || (targetId && !participant(targetId,basis.targetQuote))
         || fact === basis.actorQuote || fact === basis.targetQuote) return false;
     const before = message.text.slice(0, evidence.passageStart).split(/[。！？!?；;\n]/u).at(-1);
     const after = message.text.slice(evidence.passageEnd).split(/[。！？!?；;\n]/u)[0];

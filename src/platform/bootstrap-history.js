@@ -1,3 +1,4 @@
+import { indexMentions } from '../domain/roles/mentions.js';
 import { sha256 } from '../domain/history/digest.js';
 import { p } from '../domain/params/index.js';
 import { filterJudgeText } from '../input/filter.js';
@@ -127,6 +128,7 @@ function sliceHistory(options, memory, cutoff) {
     const lastBatch = context.chatMetadata?.anima_last_summarized_index;
     const collection = memory.collection ?? ('chat:' + context.chatId);
     const scope = slicePlayerScope(context,turn,cutoff);
+    const mentions = indexMentions(turn.frame);
     const history = [];
     for (const item of memory.items) {
         options.signal?.throwIfAborted();
@@ -141,23 +143,25 @@ function sliceHistory(options, memory, cutoff) {
         });
         if (!text) continue;
         const messageRef = 'anima_' + sha256(JSON.stringify([context.chatId, collection, item.id, item.batch ?? null, item.text]));
-        const actors = turn.frame.roles.filter(role => [role.name, ...(role.aliases ?? [])].some(name => name && text.includes(name)));
+        const actors = mentions(text);
+        actors.delete(turn.frame.currentUserId);
+        const subject = actors.size === 1 && turn.frame.roles.find(role => actors.has(role.characterId));
         history.push({ sourceKind: 'animaSlice', collection, sliceId: item.id || messageRef, messageRef,
             messageIndex: dated ? item.end : last, ...(dated && { startFloor: item.start, endFloor: item.end }),
             ...(Number.isFinite(batch) && { batch }), speaker: 'Anima', isUser: false, text,
             ...(privateSpans && {privateSpans}),
-            ...(actors.length === 1 && {subjectId: actors[0].characterId}),
+            ...(subject && {subjectId: subject.characterId}),
             ...(scope[(dated ? item.end : last)+1] !== scope[dated ? item.start : 0] ? {relationshipEligible:false} : {}) });
     }
     history.sort((a,b) => a.messageIndex - b.messageIndex || (a.batch ?? 0) - (b.batch ?? 0));
     const actor = turn.frame.roles.length === 1 && turn.frame.roles[0];
     const animaFacts = actor?.modules.includes('relationship') ? history
-        .filter(row => row.relationshipEligible !== false && row.subjectId === actor.characterId && turn.frame.currentUserName && row.text.includes(turn.frame.currentUserName))
+        .filter(row => row.relationshipEligible !== false && row.subjectId === actor.characterId && turn.frame.currentUserName && mentions(row.text).has(turn.frame.currentUserId))
         .map(row => ({characterId: actor.characterId, targetId: turn.frame.currentUserId, collection,
             sliceId: row.sliceId, messageRef: row.messageRef, messageIndex: row.messageIndex, text: row.text,
             ...(row.startFloor !== undefined && { startFloor: row.startFloor, endFloor: row.endFloor })})) : [];
     return { history, animaFacts, coverage: {mode:'anima', cutoff, floors:[],
-        anima:{status:memory.status, source:memory.source ?? null, items:memory.items.length, accepted:history.length}},
+        anima:{status:memory.status, source:memory.source ?? null, items:memory.items.length, accepted:history.length, ...(memory.conflicts && {conflicts:memory.conflicts})}},
         guard:{ chatId:context.chatId, collection, summarized:last, batch:lastBatch, personaScope:sha256(JSON.stringify(scope)) } };
 }
 

@@ -1,6 +1,7 @@
 import { reduceEmotionTurn } from './emotion/index.js';
 import { reduceRealtimeTurn } from './realtime/index.js';
 import { resolveStoryClock } from './time/index.js';
+import { profileForEffects } from './personality/effect-profile.js';
 import { emotionBaselines } from './emotion/baselines.js';
 
 function observationsFor(section, characterId) {
@@ -12,7 +13,7 @@ function observationsFor(section, characterId) {
  * Any second run from the same pre-state yields the same result.
  */
 export function reduceEmotionAndRealtime(previous = {}, { participants, sections, timing, currentUserId, separatedActors = [],
-    restored = new Map(), messageOrder = [], emotionVersion = () => 0, loadEnabled }) {
+    restored = new Map(), messageOrder = [], emotionVersion = () => 0, profileVersion = () => 0, loadEnabled }) {
     const clock = resolveStoryClock(previous.clock?.end ?? null, timing.absoluteText, timing);
     const deltaMinutes = clock.delta ?? 0;
     const storyMinute = clock.source === 'none' ? null : clock.end;
@@ -29,11 +30,12 @@ export function reduceEmotionAndRealtime(previous = {}, { participants, sections
                 rootId: item.rootId, [item.operation]: [item],
             }));
             const version = emotionVersion(characterId);
+            const personality = profileForEffects(existing?.personality, profileVersion(characterId));
             const result = reduceEmotionTurn(existing?.emotion, {
                 characterId, observations, storyMinute, deltaMinutes: restored.get(characterId)?.has('emotion') ? 0 : deltaMinutes,
-                queuedFeedback, personality: existing?.personality,
+                queuedFeedback, personality,
                 emotionCalculationVersion: version, messageOrder,
-                ...emotionBaselines(existing, currentUserId, separatedActors.includes(characterId), version, characterId),
+                ...emotionBaselines({ ...existing, personality }, currentUserId, separatedActors.includes(characterId), version, characterId),
                 consumedKeys: existing?.emotionEvidenceKeys,
             });
             next.emotion = result.state;

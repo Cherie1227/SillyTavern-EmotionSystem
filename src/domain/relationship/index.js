@@ -3,7 +3,7 @@ import {
     relationshipDelta, relationshipNovelty, relationshipSpeed, relationshipSpeedAnchors,
     relationshipStrengthBand, validRelationshipStage, validRelationshipValue,
 } from './values.js';
-import { isRelationshipChangeEvidence, sharesRelationshipEvidence } from './evidence.js';
+import { baselineClaims, combineBaselineClaims, isRelationshipChangeEvidence, sharesRelationshipEvidence } from './evidence.js';
 
 const windows = {
     meaningful: { minutes: 180, amount: 3 },
@@ -261,7 +261,7 @@ function createHistory() {
 function applyBaselines(state, fields, input, effects, diagnostics) {
     const unknown = new Set(unobservedRelationshipFields(state));
     const grouped = new Map();
-    for (const row of list(input.baselines)) {
+    for (const row of list(input.baselines).flatMap(item => item ? baselineClaims(item) : [item])) {
         if (!validBaseline(row, state)) {
             diagnostics.push({ reason: 'unverified-relationship-baseline', field: row?.field });
             continue;
@@ -275,9 +275,11 @@ function applyBaselines(state, fields, input, effects, diagnostics) {
             diagnostics.push({ reason: 'conflicting-relationship-baseline', field });
             continue;
         }
-        const row = rows.sort((a, b) => compareText(a.evidenceId, b.evidenceId))[0];
-        if (state.entries.some(entry => entry.kind === 'event' && entry.field === field && sharesRelationshipEvidence(row, { ...entry.primary, field }))
-            || effects.some(effect => sharesRelationshipEvidence(row, effect) && isRelationshipChangeEvidence(effect))) continue;
+        const retained = rows.filter(fact => !state.entries.some(entry => entry.kind === 'event' && entry.field === field
+            && sharesRelationshipEvidence(fact, { ...entry.primary, field }))
+            && !effects.some(effect => sharesRelationshipEvidence(fact, effect) && isRelationshipChangeEvidence(effect)));
+        if (!retained.length) continue;
+        const row = combineBaselineClaims(retained);
         state.entries.push({ ...row, kind: 'baseline', characterId: state.characterId, targetId: state.targetId, turnId: input.turnId });
         fields[field] = row.value;
     }
