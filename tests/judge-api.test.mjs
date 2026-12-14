@@ -353,3 +353,52 @@ test('收到 finish 后底层 reader 报错不等于正常 EOF，既不提交也
     assert.equal(response.body.locked, false);
     assert.equal(fetch.mock.callCount(), 1);
 });
+
+test('失败封包已到但上游保持连接，立刻释放请求且不把残留当作正文', async t => {
+    const cases = [
+        [streamConfig, 'data: {"error":{"message":"offline"}}'],
+        [streamConfig, pack(delta('半截')) + 'data: {"error":"offline"}\n'],
+        [streamConfig, 'event: error\ndata: {"message":"offline"}'],
+        [streamConfig, ': ping\n\n{"error":"offline"}'],
+        [streamConfig, '{"error":"offline"}'],
+        [config, '{"error":"offline"}'],
+        [streamConfig, 'data: {"type":"error","message":"offline"}\n\n'],
+    ];
+    const next = [];
+    mockHost(t, async () => next.shift());
+    for (const [cfg, text] of cases) {
+        let closed = false;
+        next.push(byteResponse(text, { close:false, onCancel:()=>{ closed = true; } }));
+        await assert.rejects(callDirect(cfg, messages, { timeoutMs:500 }), { kind:'server' });
+        assert.equal(closed, true);
+    }
+    let closed = false;
+    next.push(new Response(new ReadableStream({ cancel(){ closed=true; } }), { status:502 }));
+    await assert.rejects(callDirect(streamConfig,messages,{timeoutMs:500}), { kind:'server' });
+    assert.ok(closed);
+});
+
+test('200 空结束、仅有推理、空候选分别说明，正常正文提及 error 不误停', async t => {
+    const queue = [
+        byteResponse('data: [DONE]\n\n', { close:false }),
+        byteResponse(pack({choices:[{delta:{reasoning_content:'private thought'},finish_reason:'stop'}]})),
+        completion('   '), byteResponse(pack(delta('{"error":"正文里的字样"}','stop')) + 'data: [DONE]\n\n'),
+    ];
+    mockHost(t,async()=>queue.shift());
+    for (const pattern of [/未收到首个候选/, /推理字段/, /只有空白/]) {
+        await assert.rejects(callDirect(streamConfig,messages,{timeoutMs:500}), error =>
+            error.kind==='parse' && error.detail.status===200 && pattern.test(error.message) && !error.message.includes('private thought'));
+    }
+    assert.equal((await callDirect(streamConfig,messages)).content,'{"error":"正文里的字样"}');
+});
+
+test('流的结束标志无尾空行也能结束，正文里的同名内容不会截断', async t=>{
+    const queue=[
+        byteResponse('data: [DONE]',{close:false}), byteResponse('data: [DONE]\n',{close:false}),
+        byteResponse(pack(delta('[DONE]')) + pack(delta('正文','stop')) + 'data: [DONE]\n',{close:false}),
+    ];
+    mockHost(t,async()=>queue.shift());
+    for (let i=0;i<2;i++) await assert.rejects(callDirect(streamConfig,messages,{timeoutMs:500}),
+        err=>err.kind==='parse' && /未收到首个候选/.test(err.message));
+    assert.equal((await callDirect(streamConfig,messages,{timeoutMs:500})).content,'[DONE]正文');
+});

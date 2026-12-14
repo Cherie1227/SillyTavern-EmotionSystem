@@ -230,3 +230,20 @@ test('独立的常态说明可限定内层掩饰，仍须给方向、主体和�
     const uncertain=fact(t,'长期习惯',{kind:'hypothetical',readings:[]});
     assert.deepEqual(anchors(check(after,[original,uncertain])),[]);
 });
+
+test('首建计数按角色和维度跨请求去重，拒绝项只计提名，线索和无权角色不计', async()=>{
+    const reports=[];
+    const result=await runJudgement(active(),{mode:'single',call:async(_messages,{stage})=>{
+        const data=JSON.parse(stage==='detail'?wire([fact(),fact(q,'伪造',{readings:[
+            reading('17','伪造'),reading('19','伪造'),reading('30','伪造')]}),lead('18')]):wire([fact()]));
+        data.personality.characters.push({characterId:'unauthorized',facts:[fact()],checked});
+        return {...response(JSON.stringify(data)),report:info=>reports.push([stage,info.nominated,info.admitted])};
+    }});
+    assert.equal(result.status,'accepted');
+    assert.deepEqual(reports,[['detail',2,1],['personality-audit',2,1]]);
+    assert.equal(anchors(result.parsed).length,1);
+    const empty=[];
+    await runJudgement(active(q,{allowPersonalityAudit:false}),{mode:'single',
+        call:async()=>({...response(wire([])),report:info=>empty.push([info.nominated,info.admitted])})});
+    assert.deepEqual(empty,[[0,0]]);
+});

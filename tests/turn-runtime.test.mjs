@@ -879,3 +879,95 @@ test('同一文本换回复对象或改变所选人物、配置，不能复用�
     const results=await Promise.all([first,second,third,fourth]);
     assert.deepEqual(results.map(r=>r.status),['stale','stale','stale','accepted']);
 });
+
+test('重开单楼已选择但未写入的聊天不自动重试，明确重判、新开场和新楼仍判定', async () => {
+    for (const next of ['manual', 'new-greeting', 'next-turn']) {
+        const { runtime, ctx, cfg, calls, archive, setPayload } = setup();
+        ctx.chat.shift();
+        await runtime.initialize('quick', roster);
+        setPayload({ emotion: { characters: [] } });
+        const events = turnEventHandlers({ runtime, getContext: () => ctx, getConfig: () => cfg,
+            resetChat: () => runtime.refresh(), report: assert.fail });
+        await events.CHAT_CHANGED();
+        events.MESSAGE_RECEIVED(0, 'first_message');
+        assert.equal((await events.CHARACTER_MESSAGE_RENDERED()).reason, 'greeting-reopened');
+        assert.equal(calls.length, 0);
+        assert.equal((await archive.open({ currentUserId: player })).setup.canReplace, true);
+        if (next === 'manual') {
+            await runtime.run({ trigger: 'manual', selectedIds: new Set(roster) });
+        } else {
+            if (next === 'new-greeting') ctx.chat[0].mes += '今天也有新的安排。';
+            else ctx.chat.push({ name: '林澄', is_user: true, mes: '进展怎么样？' },
+                { name: '许秋', original_avatar: roster[0], mes: body + '今天还要盘点全部文件。' });
+            events.MESSAGE_RECEIVED(ctx.chat.length - 1, next === 'new-greeting' ? 'first_message' : 'normal');
+            await events.CHARACTER_MESSAGE_RENDERED();
+        }
+        assert.equal(calls.length, 1, next);
+    }
+});
+
+test('首次自动判定遇到技术失败不写空档，已有存档依旧按自动失败规则推进', async () => {
+    let fail=true;
+    const { runtime, archive, ctx } = setup({ call:async () => {
+        if (fail) throw Object.assign(new Error('no content'),{ kind:'parse' });
+        return { content:'{"emotion":{"characters":[]}}', finishReason:'stop' };
+    } });
+    await runtime.initialize('quick',roster);
+    assert.equal((await runtime.run()).status, 'failed');
+    assert.equal((await archive.open({currentUserId:player})).setup.canReplace, true);
+    fail=false;
+    assert.equal((await runtime.run()).status,'accepted');
+    ctx.chat.push({name:'许秋',original_avatar:roster[0],mes:'许秋今天还是很早就赶到了工位，整理工作台上的材料。'});
+    fail=true;
+    await runtime.run();
+    const view=await archive.open({currentUserId:player});
+    assert.equal(view.setup.locked,true);
+    assert.equal(view.storedInput.judgementFailure,'parse');
+});
+
+test('补判期间只结束补判可保存主判，整轮取消和换楼不写入，过期按钮无效', {timeout:5000}, async () => {
+    for (const action of ['stop','cancel','changed','failure','success']) {
+        let start;
+        const seen = new Promise(resolve=>{ start=resolve; });
+        const stages=[];
+        const {runtime,archive,roles,ctx}=setup({personalityAnchorValueVersion:3,personalityEvidenceVersion:1,
+            personalityConditionVersion:1,personalityAdmissionVersion:1,call:async (_cfg,_messages,{stage,signal,trace})=>{
+            stages.push(stage);
+            if(stage==='detail')return {content:'{"relationship":{"characters":[]}}', finishReason:'stop'};
+            if(stage==='baseline-repair'){
+                if(action==='failure')throw Object.assign(new Error('empty'),{kind:'parse'});
+                if(action!=='success'){
+                    start(trace.context());
+                    await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+                }
+            }
+            return {content:'{"relationship":{"characters":[]}}', finishReason:'stop'};
+        }});
+        roles[0].materials=['许秋一直喜欢林澄。许秋向来性情温和。'];
+        await runtime.initialize('quick',[roster[0]]);
+        const promise=runtime.run({trigger:'manual',selectedIds:new Set([roster[0]])});
+        if(!['failure','success'].includes(action)){
+            const {runId,canEndSupplement}=await seen;
+            assert.ok(canEndSupplement);
+            assert.equal(runtime.stopSupplement('old','baseline-repair'),false);
+            assert.equal(runtime.stopSupplement(runId,'personality-audit'),false);
+            if(action==='changed')ctx.chat.push({...ctx.chat[1],mes:'此时又有人来了。'});
+            if(action==='stop')assert.ok(runtime.stopSupplement(runId,'baseline-repair'));
+            else runtime.cancel();
+            assert.equal(runtime.stopSupplement(runId,'baseline-repair'),false);
+        }
+        const result=await promise;
+        assert.equal(runtime.pending(),undefined);
+        const saved=await archive.open({currentUserId:player});
+        if(['cancel','changed'].includes(action))assert.equal(saved.setup.records,0);
+        else {
+            assert.equal(result.status,'accepted');
+            assert.equal(saved.setup.records,1);
+            if(action==='success')assert.ok(stages.includes('personality-audit'));
+            else {
+                assert.deepEqual(stages,['detail','baseline-repair']);
+                assert.equal(result.stoppedSupplement.reason, action==='stop' ? 'abort' : 'parse');
+            }
+        }
+    }
+});

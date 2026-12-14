@@ -351,7 +351,9 @@ export function bindJudgementPanel(root, {
                 return interruptedJudgement(request);
             }
             const options = bootstrapOptions(ids);
-            if (needsInit) {
+            // The dashboard has its own form. After a reset only an explicit
+            // save may choose sources. Let the runtime's reset guard handle Run.
+            if (needsInit && !getContext().chatMetadata?.[ROOT_KEY]?.resetBackup) {
                 await runtime.initialize(options.mode, ids, options);
                 if (manualRequest !== request || request.cancelled) return interruptedJudgement(request);
             }
@@ -364,7 +366,9 @@ export function bindJudgementPanel(root, {
                 const count = Array.isArray(replayed) ? replayed.length : replayed;
                 status.textContent = Number.isSafeInteger(count) ? `已重建起点，回放 ${count} 楼。` : '已重建起点并完成回放。';
             } else if (result.status === 'accepted' || result.status === 'no-change') {
-                status.textContent = result.bootstrapIssue
+                status.textContent = result.stoppedSupplement
+                    ? (result.stoppedSupplement.reason === 'abort' ? '已结束补判，已保存通过校验的结果。' : '补判请求失败，已停止后续请求并保存通过校验的结果。')
+                    : result.bootstrapIssue
                     ? '已保存已建档模块的结果。' + SKIP_REASON[result.bootstrapIssue] : '已保存到本聊天。';
             }
             else if (result.status === 'skipped') status.textContent = SKIP_REASON[result.reason] ?? '当前楼层无法判定。';
@@ -470,6 +474,10 @@ export function bindJudgementPanel(root, {
         } catch (error) { status.textContent = `名单未保存 · ${error.message}`; }
     });
     run?.addEventListener('click', () => void runManual());
+    function cancelJudgement() {
+        if (manualRequest) manualRequest.cancelled = true;
+        runtime.cancel();
+    }
     function stop() {
         if (loadingOffers && !manualRequest) {
             loadingOffers.abort();
@@ -477,8 +485,7 @@ export function bindJudgementPanel(root, {
             initCancel.hidden = true;
             return;
         }
-        if (manualRequest) manualRequest.cancelled = true;
-        runtime.cancel();
+        cancelJudgement();
         if (status) status.textContent = '已取消判定。';
         if (initStatus) initStatus.textContent = '已取消判定。';
         if (initCancel) initCancel.hidden = true;
@@ -490,10 +497,11 @@ export function bindJudgementPanel(root, {
         refreshRoles,
         runtime,
         runManual,
+        cancelJudgement,
         runLatest: characterId => runManual({ characterId }),
         invalidate() { runtime.cancel(); clearResult(); refreshRoles(); },
         resetChat() {
-            runtime.cancel();
+            cancelJudgement();
             loadingOffers?.abort();
             clearResult();
             selection = null;

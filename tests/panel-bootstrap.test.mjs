@@ -125,3 +125,28 @@ test('从本楼开始不会提交 Anima 或背景，切换聊天会清理草稿�
     assert.equal(c.init_anima.checked, false);
     assert.equal(c.init_mode.value, 'quick');
 });
+
+test('重置后角色管理手动判定与重新判定都不替用户保存默认值，明确保存仍可用', async () => {
+    const { pane, context, controls, choices, runs } = setup();
+    context.chatMetadata.emotion_system_v2 = { archive: { records: [] }, resetBackup: { archive: {} } };
+    await pane.runLatest('lin');
+    await pane.runManual({ roleIds: ['lin'] });
+    assert.equal(choices.length, 0);
+    assert.equal(runs.length, 2); // both go through the runtime reset guard
+    controls.init_anima.checked = true;
+    await controls.init_apply.fire('click');
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0].options.useAnima, true);
+});
+
+test('看板取消覆盖等待初选写盘期间，不在保存结束后启动模型', async () => {
+    const { pane, runs, cancelled } = setup();
+    const gate = Promise.withResolvers();
+    pane.runtime.initialize = () => gate.promise;
+    const result = pane.runLatest('lin');
+    pane.cancelJudgement();
+    gate.resolve({});
+    assert.equal((await result).status, 'cancelled');
+    assert.equal(cancelled(), 1);
+    assert.equal(runs.length, 0);
+});

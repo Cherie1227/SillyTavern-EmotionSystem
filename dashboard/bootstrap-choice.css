@@ -1,0 +1,22 @@
+.role-bootstrap .bootstrap-setup-note {
+  display: grid;
+  gap: .6rem;
+  margin-bottom: .9rem;
+  padding: .8rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  border-radius: .7rem;
+}
+.role-bootstrap .bootstrap-setup-note p {
+  margin: 0;
+  font-size: .9rem;
+  line-height: 1.65;
+  color: inherit;
+}
+.role-bootstrap .bootstrap-setup-note .button {
+  width: 100%;
+  min-height: 44px;
+  color: inherit;
+  border: 1px solid currentColor;
+  font-size: .95rem;
+}

@@ -79,7 +79,12 @@ async function fetchBody(url, init, { signal, timeoutMs, key, stream, inspect, o
         recordRequest(inspect);
         response = await fetch(url, { ...init, signal: controller.signal });
         const isEventStream = response.headers?.get?.('content-type')?.toLowerCase().includes('text/event-stream');
-        const body = response.ok && stream !== undefined && (stream || isEventStream)
+        if (!response.ok && stream !== undefined) {
+            // The HTTP failure is final even if the relay never closes its body.
+            try { void response.body?.cancel?.()?.catch(() => {}); } catch { /* status is authoritative */ }
+            return { response, latencyMs:Math.round(performance.now() - startedAt) };
+        }
+        const body = response.ok && stream !== undefined && (stream || isEventStream || response.body?.getReader)
             ? await readCompletionBody(response, controller.signal, onContent) : { text: await response.text() };
         if (controller.signal.aborted) throw new ApiError('abort', '请求已取消');
         return { response, ...body, latencyMs: Math.round(performance.now() - startedAt) };
@@ -173,7 +178,13 @@ export async function callDirect(cfg, messages, { signal, timeoutMs = PROBE_TIME
         const finishReason = typeof choice?.finish_reason === 'string' ? choice.finish_reason.trim().toLowerCase() : undefined;
         if (typeof content === 'string') report({ type:'response', text:content, status, latencyMs, finishReason });
         if (finishReason === 'content_filter') throw new ApiError('server', '供应商过滤了本次输出', { status, latencyMs, finishReason });
-        if (!content?.trim()) throw new ApiError('parse', '返回 200 但正文为空或格式无效', { status, latencyMs, finishReason });
+        if (!content?.trim()) {
+            const reason = payload?.emptyStream === 'no-choice' ? '流已结束，未收到首个候选的正文帧'
+                : payload?.emptyStream === 'reasoning' ? '流已结束，收到推理字段但没有可用正文'
+                : !choice ? '响应中没有可用的候选项'
+                : content === undefined ? '候选项缺少可读取的正文字段' : '正文为空或只有空白';
+            throw new ApiError('parse', reason, { status, latencyMs, finishReason });
+        }
         return { content, finishReason, usage: payload?.usage ?? null, latencyMs, status,
             ...(typeof observer === 'function' && { report }) };
     } catch (error) {

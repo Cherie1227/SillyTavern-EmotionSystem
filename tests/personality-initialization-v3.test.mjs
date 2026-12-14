@@ -89,6 +89,7 @@ test('能核实的阶段只存适用范围，跨段标题及无据材料不会�
     assert.equal(saved.facets['17'].baselineSource,'unknown');
     assert.equal(saved.relationshipProfiles,undefined);
     assert.equal(saved.conditionalEvidence[0].stageQuote,'阶段一：初识');
+    assert.equal(presentPersonality(saved).facets['17'].readingDisplay.category,'conditional');
     const onlyScoped=row(f,{anchors:[{...a,scope:'conditional',stageQuote:'阶段一'}],noEvidenceCodes:['17']});
     assert.deepEqual(onlyScoped.noEvidenceCodes,['17']);
 });
@@ -99,6 +100,17 @@ test('可选未测、方向、明确中性、默认及描述值在看板可分�
     const original=structuredClone(saved);
     const shown=presentPersonality(saved).facets;
     assert.match(shown['17'].readingDisplay.summary,/规则兜底/);
+    assert.equal(shown['17'].readingDisplay.referenceOnly,true);
+    assert.equal(shown['17'].readingDisplay.category,'default');
+    assert.equal(shown['13'].readingDisplay.category,'evidence');
+    assert.equal(shown['13'].readingDisplay.referenceOnly,false);
+    assert.equal(shown['41'].readingDisplay.category,'evidence');
+    assert.equal(shown['42'].readingDisplay.category,'unknown');
+    assert.equal(shown['54'].readingDisplay.category,'evidence');
+    assert.equal(presentPersonality(saved,{initialized:false}).facets['17'].readingDisplay.category,'unknown');
+    const drifted=structuredClone(saved);
+    drifted.facets['17'].current+=2;
+    assert.equal(presentPersonality(drifted).facets['17'].readingDisplay.referenceOnly,false);
     assert.match(shown['13'].readingDisplay.summary,/有据中性/);
     assert.equal(shown['41'].current,null);
     assert.match(shown['41'].readingDisplay.summary,/仅能判向/);

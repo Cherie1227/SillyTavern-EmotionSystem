@@ -609,7 +609,7 @@ async function mount() {
     async function getRoleStore() {
         const currentUserId = await getCurrentUserId();
         const context = getContext();
-        const view = context.chatId ? await archive.readRoleSetup({ currentUserId }) : null;
+        const view = context.chatId ? await archive.readRoleSetup({ currentUserId, includeSetup: true }) : null;
         const importedRoles = readWorldbookRoles();
         return buildDashboardRoleStore({ view, people: listParticipants({ importedRoles }), currentUserId, config: cfg,
             importedRoles, currentUserName: context.name1 });
@@ -652,7 +652,7 @@ async function mount() {
         getBusy: () => Boolean(liveRuntime?.pending()),
         onRequest: commands.handle,
         onJudge: characterId => judgementPanel.runLatest(characterId),
-        onCancel: () => liveRuntime?.cancel(),
+        onCancel: judgementPanel.cancelJudgement,
     });
     notifyRequestInputs = dashboard.requestInputsChanged;
     // The settings dialog and the separate master toggle are now in the document.

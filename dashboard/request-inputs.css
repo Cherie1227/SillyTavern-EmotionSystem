@@ -80,3 +80,22 @@ emov2-request-inputs .request-input-text {
     overflow-wrap: anywhere;
     white-space: pre-wrap;
 }
+
+emov2-request-inputs .request-run-progress {
+    margin-block: 10px;
+    padding: 12px;
+    border: 1px solid var(--settings-line);
+    border-radius: 10px;
+    background: rgba(167, 148, 216, .055);
+}
+
+emov2-request-inputs .request-run-progress button {
+    min-height: 44px;
+    width: 100%;
+    margin-block: 4px;
+    border: 1px solid var(--settings-line);
+    font-size: 14px;
+    white-space: normal;
+}
+
+emov2-request-inputs .request-run-progress [hidden] { display: none; }

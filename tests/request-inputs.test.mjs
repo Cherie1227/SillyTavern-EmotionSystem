@@ -94,3 +94,27 @@ test('接口只能按当前聊天和玩家查找，超过留存范围移除较�
     assert.equal(journal.list(owner).length,1);
     assert.match((await commands.handle('request-input-detail',{id:only.id})).detail.raw,/长{200}/);
 });
+
+test('输出管理保留分步人格计数，追踪与停止只限同一聊天同一轮的补判',()=>{
+    const journal=createRequestInputs({now:()=>1});
+    const start=(owner,runId,stage,canEndSupplement=false)=>journal.record(owner,{
+        runId,stage,canEndSupplement,input:{model:'example'},trackOutput:true,
+    });
+    const main=start('A',10,'detail');
+    main({type:'response',text:'{}'});
+    main({type:'judgement',state:'accepted',nominated:3,admitted:0});
+    const id=journal.list('A')[0].id;
+    const end=start('A',10,'personality-audit',true);
+    start('A',11,'detail');
+    start('B',10,'baseline-repair',true);
+    assert.equal(journal.readOutput('B',id),null);
+    const receipt=journal.readOutput('A',id);
+    assert.equal(receipt.progress.stage,'personality-audit');
+    assert.equal(receipt.progress.canEnd,true);
+    assert.equal(receipt.nominated,3);
+    assert.equal(receipt.admitted,0);
+    end({type:'error',kind:'abort',message:'已取消'});
+    assert.equal(journal.readOutput('A',id).progress.canEnd,false);
+    main({type:'save',state:'saved'});
+    assert.equal(journal.readOutput('A',id).progress,undefined);
+});

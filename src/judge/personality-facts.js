@@ -221,6 +221,13 @@ export function readFacts(person,context,validate) {
         note('missing-personality-facts',0);
     }
     for (const [index,f] of (Array.isArray(person.facts)?person.facts:[]).entries()) {
+        // Count identifiable proposals even when the supporting text fails validation.
+        // A lead without a reading is not a proposed baseline.
+        if (context.collectNomination && Array.isArray(f?.readings)) for (const reading of f.readings) {
+            if (typeof reading?.code === 'string' && Object.hasOwn(PERSONALITY_CATALOG, reading.code)) {
+                context.collectNomination(id, reading.code);
+            }
+        }
         if (!isRecord(f) || !validRef(f) || !nonempty(f.quote) || !spans(f.quote,f.factQuote)
             || !Array.isArray(f.readings) || ![f.habitQuote,f.motiveQuote].every(s=>s===undefined || spans(f.quote,s))) {
             note('invalid-personality-fact',index); continue;

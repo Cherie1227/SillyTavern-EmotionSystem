@@ -3,7 +3,7 @@ import { createArchiveControls } from './chat-archive.js';
 const CHANNEL = 'emotion-system-dashboard';
 const STAGE = {
     scout:'判定侦察', detail:'正式判定', 'baseline-repair':'关系建档补判', 'personality-audit':'人格建档补核',
-    'bootstrap-history':'建档历史回看', 'material-people':'世界书人物扫描',
+    'personality-fact-review':'人格历史复核', 'bootstrap-history':'建档历史回看', 'material-people':'世界书人物扫描',
     'material-stages':'作者阶段读取', 'material-progress':'作者进度读取',
     'connection-test':'连接测试', 'model-list':'拉取模型',
 };
@@ -11,7 +11,8 @@ const timestamp = new Intl.DateTimeFormat('zh-CN', { hour:'2-digit', minute:'2-d
 const outputStates = { waiting:'等待回包', streaming:'正在接收正文', received:'回包已收齐', failed:'接收失败', cancelled:'请求已取消' };
 const judgementStates = { accepted:'通过校验', partial:'部分通过校验', rejected:'校验未通过' };
 const saveStates = { saving:'正在写入并读回', skipped:'本轮未写入', saved:'本轮已写入并读回', failed:'未写入判定', stale:'判定已过期', degraded:'已保存本轮状态推进' };
-const failures = { 'invalid-detail':'返回的判定未通过格式或原文校验', 'detail-incomplete':'模型未完成正式回复',
+const failures = { 'supplement-ended':'已结束补判，仅保留已通过的结果', 'supplement-failed':'补判请求失败，已停止后续请求，仅保留已通过的结果',
+    'invalid-detail':'返回的判定未通过格式或原文校验', 'detail-incomplete':'模型未完成正式回复',
     'incomplete-rebuild':'建档重建结果不完整', 'invalid-history-review':'历史依据校验失败' };
 let sequence = 0;
 
@@ -155,8 +156,33 @@ class RequestInputs extends HTMLElement {
             const code = node('pre', '', 'request-input-text');
             code.tabIndex = 0;
             code.setAttribute('aria-label', '模型输出正文');
-            selected.replaceChildren(node('h4', entryLabel(entry)), metadata, code);
-            let revision;
+            const progress = node('div', '', 'request-run-progress');
+            const stage = node('p', '', 'request-input-status');
+            const latest = node('button', '查看这一步', 'button ghost');
+            const finish = node('button', '结束补判并保存已通过的结果', 'button ghost');
+            const hint = node('p', '', 'request-input-status');
+            latest.type = finish.type = 'button';
+            progress.hidden = true;
+            progress.append(stage, latest, finish, hint);
+            selected.replaceChildren(node('h4', entryLabel(entry)), metadata, progress, code);
+            let revision, action, ending = false;
+            latest.onclick = () => {
+                const row = entries.find(item => item.id === action?.id);
+                if (row) void show(row);
+                else void loadList();
+            };
+            finish.onclick = async () => {
+                if (!current() || !action?.canEnd || ending) return;
+                const { id, runId } = action;
+                ending = finish.disabled = true;
+                try {
+                    const result = await request('request-end-supplement', { id, runId });
+                    if (current()) hint.textContent = result.message;
+                } catch (error) {
+                    if (current()) hint.textContent = error.message;
+                    ending = finish.disabled = false;
+                }
+            };
             const current = () => visible && !lifetime.signal.aborted && owner === scope && version === detailVersion;
             async function poll() {
                 if (!current()) return;
@@ -169,7 +195,16 @@ class RequestInputs extends HTMLElement {
                     }
                     revision = output.revision;
                     if (typeof output.text === 'string') code.textContent = output.text;
-                    const reason = output.saveReason ?? output.reason;
+                    action = output.progress;
+                    progress.hidden = !action || (action.id === entry.id && !action.canEnd);
+                    if (!progress.hidden) {
+                        stage.textContent = '本轮尚未写入 · ' + (STAGE[action.stage] ?? '模型请求') + ' · '
+                            + outputStates[action.state] + ' ' + seconds(action.elapsedMs);
+                        latest.hidden = action.id === entry.id;
+                        finish.hidden = !action.canEnd;
+                        if (!ending) hint.textContent = action.canEnd
+                            ? '继续等待可补全缺项。结束后会跳过剩余补判，已发出的请求可能计费。' : '';
+                    }
                     metadata.textContent = [
                         outputStates[output.state],
                         Number.isFinite(output.latencyMs ?? output.elapsedMs) && seconds(output.latencyMs ?? output.elapsedMs),
@@ -181,8 +216,14 @@ class RequestInputs extends HTMLElement {
                         output.recordId && '记录 ' + output.recordId.slice(0,12),
                         output.status && 'HTTP ' + output.status,
                         output.finishReason && '结束原因 ' + output.finishReason,
-                        judgementStates[output.judgement], saveStates[output.save],
-                        output.message ?? failures[reason] ?? reason,
+                        Number.isSafeInteger(output.expected)
+                            ? '关系补判采纳 ' + output.recovered + ' / ' + output.expected + ' 项'
+                            : judgementStates[output.judgement],
+                        Number.isSafeInteger(output.nominated) && '截至本步人格提名 ' + output.nominated
+                            + ' 维，校验保留 ' + output.admitted + ' 维（按角色和维度去重）',
+                        saveStates[output.save],
+                        output.message !== outputStates[output.state] && output.message, failures[output.reason] ?? output.reason,
+                        failures[output.saveReason] ?? (!output.message && output.saveReason !== output.reason && output.saveReason),
                         output.truncated && '记录仅保留输出开头',
                     ].filter(Boolean).join(' · ');
                     if (['waiting', 'streaming'].includes(output.state)
@@ -212,6 +253,7 @@ class RequestInputs extends HTMLElement {
             try {
                 const { entries: result } = await request('request-input-list');
                 if (lifetime.signal.aborted || version !== listVersion) return;
+                const previousNewest = entries[0]?.id;
                 entries = result;
                 if (selectedId && !entries.some(entry => entry.id === selectedId)) {
                     selectedId = null;
@@ -231,7 +273,10 @@ class RequestInputs extends HTMLElement {
                     item.append(button);
                     return item;
                 }));
-                if (view === 'output' && !selectedId && entries.length) void show(entries[0]);
+                if (view === 'output' && entries.length && (!selectedId ||
+                    (entries[0].runId && Number(entries[0].id) > Number(selectedId) &&
+                        entries.find(row => row.id === selectedId)?.runId !== entries[0].runId
+                        && entries[0].id !== previousNewest))) void show(entries[0]);
             } catch (error) {
                 if (!lifetime.signal.aborted && version === listVersion) status.textContent = error.message;
             }

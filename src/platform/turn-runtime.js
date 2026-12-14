@@ -290,7 +290,8 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         if (!guard.isValid()) throw new Error('archive-stale');
         const view = await archive.open({ currentUserId: userId });
         if (!guard.isValid()) throw new Error('archive-stale');
-        if (view.init) return view;
+        if (view.init && !options.replaceChoice && options.setupToken === undefined) return view;
+        if (active && options.replaceChoice) throw new Error('判定正在进行，请等待结束后再更改建档选择。');
         const next = await archive.chooseInit(view, mode, roleIds, options);
         onView(next);
         return next;
@@ -330,7 +331,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             ? bundle.animaFacts ?? [] : [];
     }
 
-    async function judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace }) {
+    async function judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace, firstMessage }) {
         const cfg = getConfig();
         const live = getContext();
         const guard = getGuard();
@@ -340,6 +341,9 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const headView = await archive.open({ currentUserId });
         if (!fresh()) return { status: 'stale' };
         if (headView.awaitingResetSetup) return { status: 'skipped', reason: 'resetNeedsInit' };
+        if (trigger === 'automatic' && firstMessage && headView.savedGreeting) {
+            return { status: 'skipped', reason: 'greeting-reopened' };
+        }
         const rebuilding = trigger === 'manual' && bootstrapOverride?.rebuild === true;
         if (rebuilding && (!headView.known || !selectedIds?.size)) return { status: 'skipped', reason: 'missingOrigin' };
         const origin = rebuilding ? await archive.expansionOrigin(headView, { roleIds: [...selectedIds] }) : null;
@@ -391,9 +395,25 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         if (mayNeedSlices && !sliceOrigin) turn = buildJudgeTurn(turnOptions);
         if (!turn.ok) return { status: 'skipped', reason: turn.reason };
         if (!view.turnId) return { status: 'skipped', reason: 'ambiguousMessageRef' };
-        const callForTurn = (config, messages, options) => call(config, messages, {
-            ...options, trigger, floor: turn.targetMessageIndex, trace
-        });
+        const callForTurn = (config, messages, options) => {
+            const invoke = signal => call(config, messages, { ...options, signal, trigger, floor:turn.targetMessageIndex, trace });
+            if (origin || config.apiMode !== 'direct'
+                || !['baseline-repair', 'personality-audit', 'personality-fact-review'].includes(options.stage)) {
+                return invoke(options.signal);
+            }
+            // Ending ONLY the optional pass keeps the original freshness and save guards.
+            const child = new AbortController();
+            const abort = () => child.abort();
+            if (controller.signal.aborted) abort();
+            else controller.signal.addEventListener('abort', abort, { once:true });
+            return trace.duringSupplement(options.stage, child, async () => {
+                try {
+                    const result = await invoke(child.signal);
+                    child.signal.throwIfAborted();
+                    return result;
+                } finally { controller.signal.removeEventListener('abort', abort); }
+            });
+        };
         const saveFailure = error => {
             trace.finish(error?.message === 'archive-stale' ? 'stale' : 'failed', error?.message);
             throw error;
@@ -456,8 +476,12 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                     ...(turn.frame.personalityAnchorValueVersion >= 3 && {onPersonalityHistory: rows => { personalityHistory = rows; },
                         onPersonalityReviewIssue: issue => personalityReviewIssues.push(issue)}) });
             } catch (error) {
-                if (!sliceOrigin) throw error;
                 if (!isCurrent()) return { status: 'stale' };
+                if (error?.kind) {
+                    trace.finish('failed', error.kind);
+                    return { status:'failed', reason:error.kind, stage:'bootstrap-history' };
+                }
+                if (!sliceOrigin) throw error;
                 bootstrapIssue = 'incompleteAnimaReview';
             }
         }
@@ -595,7 +619,11 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             trace.finish('stale', '判定期间聊天、回复或建档资料发生变化');
             return { status: 'stale' };
         }
-        const degraded = result.status === 'failed' && trigger === 'automatic';
+        // Preserve normal clock advancement on an established archive and the
+        // separate semantic rejection policy. A transport failure cannot create a first record.
+        const failedFirstCall = view.setup?.locked === false && ['detail','scout'].includes(result.stage)
+            && !['invalid-detail','invalid-scout','detail-incomplete','scout-incomplete'].includes(result.reason);
+        const degraded = result.status === 'failed' && trigger === 'automatic' && !failedFirstCall;
         const reviewedRoles = result.status === 'accepted' && !result.parsed?.truncated && !result.parsed?.failedSections?.includes('relationship')
             ? (result.evaluatedRoles ?? frame.roles).filter(role => role.modules.includes('relationship')).map(role => role.characterId) : [];
         relationshipStatuses ??= authorReview.finish(result.parsed?.authorReview, reviewedRoles);
@@ -652,7 +680,8 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 return consumed ? { ...output, consumed } : output;
             },
         }).catch(saveFailure);
-        trace.finish(degraded ? 'degraded' : 'saved', result.reason, saved);
+        trace.finish(degraded ? 'degraded' : 'saved', result.stoppedSupplement
+            ? (result.stoppedSupplement.reason === 'abort' ? 'supplement-ended' : 'supplement-failed') : result.reason, saved);
         if (generation && lastGeneration === generation) lastGeneration = undefined;
         if (!fresh()) return { status: 'stale' };
         refreshGeneration++;
@@ -664,7 +693,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             { ...turn, frame: input.frame }, { state: saved.state, vitals: readings, relationshipStatuses: input.relationshipStatuses }, trigger);
         return result;
     }
-    function run({ trigger = 'automatic', selectedIds, moduleSwitches, includeAuthorMarkup = true, bootstrapOverride } = {}) {
+    function run({ trigger = 'automatic', selectedIds, moduleSwitches, includeAuthorMarkup = true, bootstrapOverride, firstMessage = false } = {}) {
         const cfg = getConfig();
         if (!cfg.enabled || (trigger === 'automatic' && !cfg.judgeEnabled)) return Promise.resolve({ status: 'disabled' });
         const ctx = getContext();
@@ -682,8 +711,8 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const controller = new AbortController();
         const operation = { key, controller, message, metadata:ctx.chatMetadata, guard:getGuard(), trigger, selection };
         active = operation;
-        const trace = createTurnReceipt();
-        operation.promise = judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace })
+        const trace = operation.trace = createTurnReceipt();
+        operation.promise = judge({ trigger, selectedIds, moduleSwitches, includeAuthorMarkup, controller, bootstrapOverride, trace, firstMessage })
             .then(result => {
                 trace.finish(['stale','cancelled'].includes(result.status) ? 'stale' : 'skipped', result.reason ?? result.status);
                 return result;
@@ -702,7 +731,12 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         onActivityChange();
         return operation.promise;
     }
-    return { run, refresh, initialize, setRoster, listAnimaBackgrounds, pending: () => active?.promise, cancel: invalidated,
+    function stopSupplement(runId, stage) {
+        const context = getContext();
+        return Boolean(active && active.metadata === context.chatMetadata && active.message === context.chat?.at(-1)
+            && active.guard.isValid() && !active.controller.signal.aborted && active.trace.stopSupplement(runId, stage));
+    }
+    return { run, refresh, initialize, setRoster, listAnimaBackgrounds, stopSupplement, pending: () => active?.promise, cancel: invalidated,
         clearInjection({ forgetGeneration = false } = {}) {
             if (forgetGeneration) lastGeneration = undefined;
             inject('');

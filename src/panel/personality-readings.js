@@ -1,3 +1,4 @@
+import { isDefaultReference } from '../domain/personality/effect-profile.js';
 import { isDescriptiveFacet } from '../domain/personality/anchor-values.js';
 import { RELATIONSHIP_LABELS } from './judgement-cards.js';
 
@@ -33,6 +34,11 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
         const label = initialized ? statusText(facet) : '尚未建档';
         const details = [];
         const source = facet.anchorEvidence;
+        const fallback = initialized && isDefaultReference(facet);
+        const referenceOnly = fallback && facet.current === facet.baseline;
+        const category = !initialized ? 'unknown' : source?.quote ? 'evidence'
+            : scoped.some(item => item.code === code && item.quote && !item.readingReview?.length) ? 'conditional'
+            : fallback ? 'default' : 'unknown';
         const interval = facet.range?.length === 2 && facet.range[0] !== facet.range[1] ? facet.range.join('–') : '';
         let summary = interval ? label + ' · ' + interval : label;
         if (facet.stabilityDisputed) summary += ' · 稳定程度待核';
@@ -61,7 +67,7 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
         return [code,{ ...facet, ...(noNumber && {baseline:null,current:null}),
             ...(source?.quote && { anchorEvidence:{...source,label:[summary,...evidenceNotes(source),source.basis?.reason,source.scoreReason,
                 source.scoreQuote && source.scoreQuote !== source.quote && '选分原文「'+source.scoreQuote+'」'].filter(Boolean).join(' · ')} }),
-            readingDisplay:{summary,details} }];
+            readingDisplay:{summary,details,category,referenceOnly} }];
     }));
     return { ...profile,facets };
 }

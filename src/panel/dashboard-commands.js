@@ -5,7 +5,7 @@ import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile,
 const commands = new Set(['config-load', 'config-save', 'config-models', 'config-test', 'config-profile',
     'roles-load', 'role-save-overrides', 'role-save-roster', 'worldbook-list', 'worldbook-import',
     'role-init', 'role-anima', 'role-judge', 'extension-check', 'extension-update',
-    'request-input-list', 'request-input-detail', 'request-output-detail', 'archive-inspect', 'archive-change']);
+    'request-input-list', 'request-input-detail', 'request-output-detail', 'request-end-supplement', 'archive-inspect', 'archive-change']);
 const injectionKeys = ['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject'];
 const judgeKeys = ['emotion', 'desire', 'relation', 'personality', 'state'];
 const archiveErrors = {
@@ -58,6 +58,13 @@ export function createDashboardCommands({
                 if (Object.hasOwn(archiveErrors, error.message)) throw new Error(archiveErrors[error.message], { cause: error });
                 throw error;
             }
+        }
+        if (type === 'request-end-supplement') {
+            const id = string(payload.id, '请求编号', 24);
+            const current = readRequestOutput(id)?.progress;
+            if (!current?.canEnd || current.id !== id || current.runId !== payload.runId
+                || !runtime.stopSupplement(current.runId, current.stage)) throw new Error('补判阶段已变化，请查看最新进度。');
+            return { message:'已停止补判，正在核对存档。' };
         }
         if (type === 'request-input-list') return { entries: listRequestInputs() };
         if (type === 'request-input-detail') {
@@ -139,7 +146,11 @@ export function createDashboardCommands({
                 message: `已收录 ${succeeded} 条${succeeded < results.length ? `，${results.length - succeeded} 条未收录，请核对失败原因。` : '。'}` };
         }
         if (type === 'role-init') {
-            if ((await getRoleStore()).initialization) throw new Error('本聊天已保存首次建档选择，不能在这里静默改写。');
+            const { setup, initialization } = await getRoleStore();
+            const replaceChoice = payload.replaceChoice === true;
+            if (setup?.locked) throw new Error('本聊天已有判定记录，不能直接更改建档范围。');
+            if (setup && payload.setupToken !== setup.token) throw new Error('聊天或建档选择已变化，请刷新后重试。');
+            if (replaceChoice ? !setup?.canReplace : initialization) throw new Error('建档选择已变化，请在角色管理中重新确认范围。');
             const ids = roleIds(payload.roleIds, getPeople());
             if (!ids.length) throw new Error('首次建档请至少选择一位非玩家角色。');
             if (!['quick', 'fromNow', 'full'].includes(payload.mode)) throw new TypeError('建档范围无效');
@@ -147,6 +158,7 @@ export function createDashboardCommands({
             const animaFact = payload.animaFact === undefined ? undefined : object(payload.animaFact);
             if (payload.animaFact !== undefined && !animaFact) throw new TypeError('记忆背景格式无效');
             await runtime.initialize(payload.mode, ids, {
+                ...(setup && { setupToken: setup.token, replaceChoice }),
                 useAnima: payload.useAnima === true, backgroundFact, animaFact, animaSliceRefs: payload.animaSliceRefs,
             });
             return { roleStore: await getRoleStore(), message: '本聊天的首次建档选择已保存。' };

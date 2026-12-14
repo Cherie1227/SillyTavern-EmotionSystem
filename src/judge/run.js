@@ -5,6 +5,7 @@ import { JUDGE_MODULES, parseJudgeResponse } from './response.js';
 import { readJudgeJson, stripJudgeResponseEnvelope } from './response-json.js';
 import { buildRelationshipRepairRequest, mergeRelationshipRepair, relationshipRepairFrame } from './relationship-repair.js';
 import { acceptedHistoryAnchors, applyHistoryFactReview, buildHistoryFactReview, pendingHistoryClaims } from './personality-fact-review.js';
+import { usesFactIntake } from './personality-fact-guide.js';
 import { intakeProgress, usesAdmission } from './personality-admission.js';
 import { mergePersonalityAudit, pendingPersonalityAudit } from './personality-audit.js';
 import { createWireMessageRefs } from './wire-message-refs.js';
@@ -138,6 +139,7 @@ export async function runJudgement(frame, {
 
     let calls = 0;
     let retried = false;
+    let stoppedSupplement;
     const diagnostics = [];
     const result = (status, extra = {}) => ({ status, calls, diagnostics: [...diagnostics], ...extra });
     const availability = () => signal?.aborted ? 'cancelled' : !isCurrent() ? 'stale' : null;
@@ -158,6 +160,9 @@ export async function runJudgement(frame, {
     const encode = createWireMessageRefs([...snapshot.current, ...(snapshot.bootstrapHistory ?? []), ...(snapshot.storyMaterials ?? [])], [snapshot, promptPrefix]);
 
     async function send(stage, focus, repairScope) {
+        // Never spend another request after a failed or explicitly stopped supplement.
+        // Still let the caller remove unverified negative evidence.
+        if (repairScope && stoppedSupplement) return { error:stoppedSupplement.reason, skipped:true };
         const request = stage === 'personality-fact-review' ? buildHistoryFactReview(repairScope)
             : stage === 'personality-audit' ? buildJudgeRequest(repairScope, { stage: 'detail', promptPrefix })
             : repairScope ? buildRelationshipRepairRequest(repairScope, promptPrefix) : buildJudgeRequest(snapshot, { stage, focus, promptPrefix });
@@ -174,6 +179,7 @@ export async function runJudgement(frame, {
                 const after = availability();
                 if (after) return { blocked: after };
                 const kind = exceptionKind(error);
+                if (repairScope) stoppedSupplement = { stage, reason:kind };
                 if (repairScope || retried || !RETRYABLE_KINDS.has(kind) || error?.detail?.replaySafe === false) return { error: kind };
                 retried = true;
                 diagnostics.push({ code: 'network-retry', stage, kind });
@@ -219,7 +225,25 @@ export async function runJudgement(frame, {
         && detailFrame.initializePersonality===true && detailFrame.allowStoryInitialization===true
         && !detailFrame.cardOnlyInitialization && detailFrame.personalityAnchorValueVersion>=3;
     const claims=[];
-    const capture=(scope,list)=>reviewEnabled ? {...scope,collectHistoryFact:c=>list.push(c)} : scope;
+    // Per-run counters only. Keep identifiers in this closure and never add them to a frame or receipt.
+    const tracked = usesFactIntake(detailFrame) && scoped.some(role => role.modules.includes('personality')
+        && (!detailFrame.personalityInitIds || detailFrame.personalityInitIds.includes(role.characterId)));
+    const nominations = new Set();
+    const collectNomination = (id,code) => nominations.add(JSON.stringify([id,code]));
+    const capture = (scope,list) => !reviewEnabled && !tracked ? scope : {
+        ...scope, ...(reviewEnabled && { collectHistoryFact:c=>list.push(c) }), ...(tracked && { collectNomination }),
+    };
+    function personalityCounts() {
+        if (!tracked) return {};
+        const admitted = new Set();
+        for (const {characterId, anchors} of parsed?.sections?.personality?.characters ?? []) {
+            for (const {code} of anchors ?? []) {
+                const key = JSON.stringify([characterId, code]);
+                if (nominations.has(key)) admitted.add(key);
+            }
+        }
+        return { nominated:nominations.size, admitted:admitted.size };
+    }
     let parsed = await decode(content, capture(detailFrame,claims), detail.resolveRef);
     let afterDecoding = availability();
     if (afterDecoding) return result(afterDecoding);
@@ -236,7 +260,7 @@ export async function runJudgement(frame, {
         }
     }
     diagnostics.push(...(parsed?.diagnostics ?? []));
-    detail.response?.report?.({ type:'judgement',
+    detail.response?.report?.({ type:'judgement', ...personalityCounts(),
         state:parsed?.ok ? (parsed.truncated || parsed.failedSections?.length ? 'partial' : 'accepted') : 'rejected',
         reason:parsed?.ok ? undefined : 'invalid-detail' });
     const repairScope = relationshipRepairFrame(detailFrame, parsed);
@@ -249,8 +273,11 @@ export async function runJudgement(frame, {
                 ...repairScope, finishReason: 'stop', replacing: false, reviewingRelationshipStage: true,
             }, attempt.resolveRef);
             recovered = mergeRelationshipRepair(parsed, repair, repairScope);
-            attempt.response?.report?.({ type:'judgement', state:repair.ok ? 'accepted' : 'rejected',
-                reason:repair.ok ? undefined : 'invalid-detail' });
+            const expected = Object.values(repairScope.relationshipBaselineFields).reduce((sum, fields) => sum + fields.length,
+                repairScope.relationshipStageInitIds.length);
+            const valid = repair.ok && !repair.truncated && repair.sections.relationship && !repair.failedSections?.includes('relationship');
+            attempt.response?.report?.({ type:'judgement', state:valid ? (recovered < expected ? 'partial' : 'accepted') : 'rejected',
+                reason:valid ? undefined : 'invalid-detail', recovered, expected });
         } else {
             attempt.response?.report?.({ type:'judgement', state:'rejected', reason:attempt.error ?? 'detail-incomplete' });
         }
@@ -297,20 +324,21 @@ export async function runJudgement(frame, {
                     repair.failedCharacterSections?.some(f=>f.section==='personality' && f.characterId===id));
             }
             recovered = mergePersonalityAudit(parsed, repair, audit);
-            attempt.response?.report?.({ type:'judgement', state:repair.ok ? 'accepted' : 'rejected' });
+            attempt.response?.report?.({ type:'judgement', ...personalityCounts(), state:repair.ok ? 'accepted' : 'rejected' });
         } else attempt.response?.report?.({ type:'judgement', state:'rejected', reason:attempt.error ?? 'detail-incomplete' });
         const remaining = pendingPersonalityAudit(detailFrame, parsed, { checkNamedTraits:false })?.personalityAuditCodes ?? {};
         if (audit.personalityEvidenceVersion===1 && (incomplete || Object.keys(remaining).length)) {
             diagnostics.push({code:'personality-evidence-review-incomplete',stage:'personality-audit'});
         }
-        diagnostics.push({ code:'personality-baseline-audit', requested:audit.personalityAuditCodes, recovered, remaining,
+        diagnostics.push({ code:'personality-baseline-audit', requested:attempt.skipped ? {} : audit.personalityAuditCodes, recovered, remaining,
+            ...(attempt.skipped && { skipped:true }),
             ...(attempt.error && { reason: attempt.error }) });
     }
     if (usesAdmission(detailFrame)) {
         const progress=intakeProgress(parsed.sections.personality);
         if (progress.length) diagnostics.push({code:'personality-admission-progress',progress});
     }
-    if(reviewEnabled && claims.length){
+    if(reviewEnabled && claims.length && !stoppedSupplement){
         const pending=pendingHistoryClaims(parsed,claims,protectedClaims);
         if(pending.length){
             const review=await send('personality-fact-review',undefined,pending);
@@ -319,10 +347,10 @@ export async function runJudgement(frame, {
             const outcome=incomplete ? {invalid:true,added:0} : applyHistoryFactReview(review.response?.content,parsed,pending);
             diagnostics.push({code:'personality-history-fact-review',requested:pending.length,recovered:outcome.added,
                 ...(outcome.invalid&&{reason:review.error??(incomplete?'incomplete-response':'invalid-response')})});
-            review.response?.report?.({type:'judgement',state:outcome.invalid?'rejected':'accepted'});
+            review.response?.report?.({type:'judgement',...personalityCounts(),state:outcome.invalid?'rejected':'accepted'});
         }
     }
-    return parsed?.ok ? result('accepted', { parsed, ...((parsed.elapsedEvidence ?? elapsedEvidence) && { elapsedEvidence: parsed.elapsedEvidence ?? elapsedEvidence }), evaluatedRoles: scoped.map(({ characterId, modules }) => ({
+    return parsed?.ok ? result('accepted', { parsed, ...(stoppedSupplement && { stoppedSupplement }), ...((parsed.elapsedEvidence ?? elapsedEvidence) && { elapsedEvidence: parsed.elapsedEvidence ?? elapsedEvidence }), evaluatedRoles: scoped.map(({ characterId, modules }) => ({
         characterId, modules: modules.filter(key => !parsed.failedCharacterSections?.some(row => row.characterId === characterId && row.section === key)),
     })) })
         : result('failed', { reason: 'invalid-detail', stage: 'detail', parsed });

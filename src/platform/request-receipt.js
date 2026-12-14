@@ -4,15 +4,27 @@ let sequence = 0;
 export function createTurnReceipt(now = Date.now) {
     const start = now(), observers = new Set();
     const id = String(++sequence);
-    let first, savingAt, done = false;
+    let first, savingAt, supplement, done = false;
     function dispatch(report) {
         if (typeof report === 'function') observers.add(report);
     }
     return {
+        async duringSupplement(stage, controller, run) {
+            const token = { stage, controller };
+            supplement = token;
+            try { return await run(); }
+            finally { if (supplement === token) supplement = null; }
+        },
+        stopSupplement(runId, stage) {
+            if (id !== runId || done || savingAt !== undefined || !supplement || supplement.stage !== stage
+                || supplement.controller.signal.aborted) return false;
+            supplement.controller.abort();
+            return true;
+        },
         context() {
             const elapsed = Math.max(0, now() - start);
             first ??= elapsed;
-            return { runId: id, preparationMs: first, sinceStartMs: elapsed };
+            return { runId: id, preparationMs: first, sinceStartMs: elapsed, ...(supplement && { canEndSupplement:true }) };
         },
         dispatch,
         pending() {

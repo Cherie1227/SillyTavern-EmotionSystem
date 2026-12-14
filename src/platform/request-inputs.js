@@ -77,7 +77,7 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
         }
     }
 
-    function record(owner, { stage, mode, floor, trigger, runId, preparationMs, sinceStartMs, input, secret, trackOutput = false }) {
+    function record(owner, { stage, mode, floor, trigger, runId, preparationMs, sinceStartMs, canEndSupplement, input, secret, trackOutput = false }) {
         const escaped = secret && JSON.stringify(secret).slice(1, -1);
         const raw = JSON.stringify(input, (key, value) => CREDENTIAL_FIELD.test(key) ? undefined : redact(value, secret, escaped));
         const entry = {
@@ -87,7 +87,7 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
             ...(typeof input.stream === 'boolean' && { stream:input.stream }),
         };
         const output = trackOutput ? { state:'waiting', revision:0, text:'' } : null;
-        const row = { owner, entry, raw, output, secret, escaped };
+        const row = { owner, entry, raw, output, secret, escaped, canEndSupplement };
         rows.push(row);
         size += raw.length;
         trim();
@@ -111,6 +111,7 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
                 output.kind = update.kind;
             } else if (update.type === 'judgement') {
                 output.judgement = update.state;
+                Object.assign(output, pick(update, ['recovered','expected','nominated','admitted']));
                 output.reason = redact(update.reason, secret, escaped);
             } else if (update.type === 'save') {
                 output.save = update.state;
@@ -143,7 +144,16 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
                     if (displayText.endsWith(value.slice(0, n))) { displayText = displayText.slice(0, -n); break; }
                 }
             }
-            return { ...status, ...(revision !== status.revision && { text:displayText }),
+            // A received response belongs to one stage. Follow the latest request
+            // of that run even while the user is reading an earlier stage's text.
+            const current = entry.runId && !status.save && rows.findLast(item =>
+                item.owner === owner && item.entry.runId === entry.runId && item.output);
+            const progress = current && {
+                id:current.entry.id, runId:entry.runId, stage:current.entry.stage,
+                state:current.output.state, elapsedMs:now() - current.entry.time,
+                canEnd:current.canEndSupplement === true && ['waiting','streaming'].includes(current.output.state),
+            };
+            return { ...status, ...(progress && { progress }), ...(revision !== status.revision && { text:displayText }),
                 elapsedMs:now() - entry.time };
         },
     };

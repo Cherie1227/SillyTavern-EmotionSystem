@@ -87,6 +87,26 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
     const tickets = new WeakMap();
     let resetPreview, previewSequence = 0;
 
+    // A form belongs to one chat, player and saved choice. Ordinary roster edits
+    // leave the draft usable. Never serialize this UI token or the backup into it.
+    const setupScopes = new WeakMap();
+    let setupSequence = 0;
+    function setupState(ticket) {
+        const { metadata, owner, currentUserId, stored } = ticket;
+        const { init, head, records = [] } = stored ?? {};
+        const backup = metadata[ROOT_KEY]?.resetBackup;
+        // Check the stored archive, including inactive swipes and other players.
+        const locked = records.length > 0 || Boolean(head);
+        let prior = setupScopes.get(metadata);
+        if (!prior || prior.owner !== owner || prior.player !== currentUserId
+            || prior.init !== init || prior.backup !== backup || prior.locked !== locked) {
+            prior = { owner, player: currentUserId, init, backup, locked, token: String(++setupSequence) };
+            setupScopes.set(metadata, prior);
+        }
+        return { token: prior.token, records: records.length, locked, awaitingResetSetup: !init && Boolean(backup),
+            canReplace: !locked && ['quick', 'fromNow', 'full'].includes(init?.mode) };
+    }
+
     function capture() {
         const ctx = getContext();
         if (!ctx?.chatMetadata || !Array.isArray(ctx.chat) || !ctx.chatId) throw new Error('archive-chat-unavailable');
@@ -156,11 +176,11 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
             roster: structuredClone(ticket.aligned.archive.roster) };
     }
 
-    async function readRoleSetup({ currentUserId = null } = {}) {
+    async function readRoleSetup({ currentUserId = null, includeSetup = false } = {}) {
         const ticket = await prepareAfterWrites(currentUserId);
         if (!fresh(ticket)) throw new Error('archive-stale');
         const { init, roster } = ticket.aligned.archive;
-        return { init: structuredClone(init), roster: structuredClone(roster) };
+        return { init: structuredClone(init), roster: structuredClone(roster), ...(includeSetup && { setup: setupState(ticket) }) };
     }
 
     async function open({ currentUserId = null } = {}) {
@@ -175,12 +195,18 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         const activeHeadPosition = aligned.activePositions.at(-1) ?? -1;
         const storedInput = known ? activeHeadInput : undefined;
         ticket.beforeState = structuredClone(beforeState);
+        const setup = setupState(ticket);
         const view = {
-            state, beforeState, known, storedInput, activeHeadInput, activeHeadPosition, activeHeadBeforeState,
+            setup, state, beforeState, known, storedInput, activeHeadInput, activeHeadPosition, activeHeadBeforeState,
             activeHeadPresentation: payload?.presentation, turnId: last?.variant.turnId,
             revision: aligned.archive.revision, diagnostics: aligned.diagnostics,
             init: structuredClone(aligned.archive.init), roster: structuredClone(aligned.archive.roster),
-            awaitingResetSetup: !aligned.archive.init && Boolean(ticket.metadata[ROOT_KEY]?.resetBackup),
+            awaitingResetSetup: setup.awaitingResetSetup,
+            // A one-message chat re-emits first_message when reopened. Don't
+            // interpret re-displaying the same greeting as permission to retry.
+            savedGreeting: setup.canReplace && ticket.messages.length === 1 && !!last?.variant.turnId
+                && ticket.stored?.index?.entries.length === 1
+                && ticket.stored.index.entries[0].variant?.turnId === last.variant.turnId,
             requiresInitChoice: !aligned.archive.init && !aligned.archive.records.length
                 && ticket.messages.filter(message => !message.hidden && message.effectiveBody.trim()).length >= 2,
             resolveMessageId: (_source, index) => aligned.index.entries[index]?.variant?.turnId,
@@ -394,12 +420,17 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
         });
     }
 
-    async function chooseInit(view, mode, roleIds, { useAnima = false, backgroundFact, animaFact, animaSliceRefs = [] } = {}) {
+    async function chooseInit(view, mode, roleIds, { useAnima = false, backgroundFact, animaFact, animaSliceRefs = [], setupToken, replaceChoice = false } = {}) {
         if (!['fromNow', 'backfill', 'quick', 'full'].includes(mode)) throw new Error('archive-invalid-init');
         if (roleIds !== undefined && (!Array.isArray(roleIds)
             || roleIds.some(id => typeof id !== 'string' || !id.trim()))) throw new Error('archive-invalid-initial-roles');
         const ticket = tickets.get(view);
-        if (!ticket || ticket.aligned.archive.records.length || ticket.aligned.archive.init) throw new Error('archive-init-complete');
+        if (!ticket) throw new Error('archive-invalid-view');
+        const setup = setupState(ticket);
+        if (setupToken !== undefined && setupToken !== setup.token) throw new Error('聊天或建档选择已变化，请刷新后重试。');
+        if (setup.locked || (replaceChoice ? !setup.canReplace || !setupToken : ticket.aligned.archive.init)) {
+            throw new Error('archive-init-complete');
+        }
         if (!Array.isArray(animaSliceRefs) || animaSliceRefs.some(ref => typeof ref !== 'string' || !/^anima_[a-f0-9]{64}$/u.test(ref))) {
             throw new TypeError('关系背景切片格式无效。');
         }

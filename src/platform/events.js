@@ -130,7 +130,7 @@ export function turnEventHandlers({ runtime, getContext, getConfig, getCurrentUs
             }
             if (!auto) return runtime.refresh();
             // The host waits for this event before painting the message. Join only after rendering.
-            void runtime.run().catch(report);
+            void runtime.run(type === 'first_message' ? { firstMessage: true } : undefined).catch(report);
         },
         CHARACTER_MESSAGE_RENDERED: () => runtime.pending(),
         async GENERATION_STARTED(type, options, dryRun) {

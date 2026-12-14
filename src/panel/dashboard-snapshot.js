@@ -72,6 +72,7 @@ export function buildDashboardRoleStore({ view, people, config, currentUserId, c
     return {
         roles,
         overrides: structuredClone(config?.characterModuleOverrides ?? {}),
+        ...(view?.setup && { setup: { ...view.setup } }),
         roster: [...(view?.roster?.roleIds ?? view?.init?.roleIds ?? [])],
         moduleSwitches: structuredClone(view?.roster?.moduleSwitches ?? {}),
         globalInjection: Object.fromEntries(['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject']

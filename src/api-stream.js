@@ -17,10 +17,27 @@ export function completionText(content) {
 // short window for the optional usage and DONE frames before closing the body.
 const FINISHED_STREAM_TAIL_MS = 1000;
 
+// A relay can forward a complete error envelope and keep its socket open.
+// Inspect only protocol fields. Never search generated text for error words.
+function failureEnvelope(packet) {
+    if (packet?.error) return packet;
+    if (packet?.type === 'error' || packet?.type === 'response.failed' || packet?.object === 'error'
+        || (Array.isArray(packet?.choices) && packet.choices.some((choice, index) => (choice?.index ?? index) === 0 && choice?.finish_reason === 'error'))) {
+        return { error:packet.response?.error || { message:'供应商返回生成错误' } };
+    }
+}
+
+function completeFailure(text) {
+    if (!text.trimEnd().endsWith('}')) return;
+    try { return failureEnvelope(JSON.parse(text)); } catch { /* Still receiving a frame. */ }
+}
+
 class CompletionEvents {
     content = [];
     usage = null;
     finishReason;
+    sawChoice = false;
+    sawReasoning = false;
     done = false;
     errorPayload;
     line = '';
@@ -56,8 +73,9 @@ class CompletionEvents {
         try { packet = JSON.parse(data); } catch {
             throw new StreamFormatError('流式数据帧不是完整 JSON');
         }
-        if (packet?.error) {
-            this.errorPayload = packet;
+        const failure = failureEnvelope(packet);
+        if (failure) {
+            this.errorPayload = failure;
             this.done = true;
             return;
         }
@@ -68,6 +86,8 @@ class CompletionEvents {
         }
         const choice = packet.choices.find((item, index) => (item?.index ?? index) === 0);
         if (!choice) return;
+        this.sawChoice = true;
+        if (choice.delta?.reasoning_content || choice.delta?.reasoning || choice.message?.reasoning_content) this.sawReasoning = true;
         const snapshot = choice.delta?.content == null && choice.text == null ? choice.message?.content : undefined;
         const raw = choice.delta?.content ?? choice.text ?? snapshot;
         let content = completionText(raw);
@@ -94,6 +114,11 @@ class CompletionEvents {
 
     acceptLine(line) {
         if (line === '') { this.dispatch(); return; }
+        if (line.trimStart().startsWith('{') && !this.data.length) {
+            this.errorPayload = completeFailure(line);
+            if (this.errorPayload) this.done = true;
+            return;
+        }
         const colon = line.indexOf(':');
         const field = colon < 0 ? line : line.slice(0, colon);
         const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /u, '');
@@ -113,6 +138,23 @@ class CompletionEvents {
             this.acceptLine(line);
             if (this.done) return;
         }
+        // The last data line may have no newline, or no terminating blank line.
+        // Accept only terminal protocol markers, never a prefix of generated content.
+        if (this.event === 'ping') return;
+        if (this.event === 'error') { this.dispatch(); return; }
+        if (this.line.trimStart().startsWith('{') && !this.data.length) {
+            this.errorPayload = completeFailure(this.line);
+        } else {
+            const tail = this.line.startsWith('data:') ? this.line.slice(5) : '';
+            if ((!this.data.length && tail.trim() === '[DONE]')
+                || (!tail && this.data.length === 1 && this.data[0].trim() === '[DONE]')) {
+                this.done = true;
+                return;
+            }
+            if (!(tail || this.data.at(-1))?.trimEnd().endsWith('}')) return;
+            this.errorPayload = completeFailure([...this.data, tail].join('\n'));
+        }
+        if (this.errorPayload) this.done = true;
     }
 
     result() {
@@ -125,6 +167,7 @@ class CompletionEvents {
         return {
             choices: [{ message: { content: this.content.join('') }, finish_reason: this.finishReason }],
             usage: this.usage,
+            ...(!this.content.length && { emptyStream:!this.sawChoice ? 'no-choice' : this.sawReasoning ? 'reasoning' : 'empty' }),
         };
     }
 }
@@ -140,10 +183,15 @@ export async function readCompletionBody(response, signal, onContent) {
             if (!text) return;
             mode = text.startsWith('{') || text.startsWith('[') ? 'json' : 'events';
         }
-        if (mode === 'json') json.push(text);
-        else events.push(text);
+        if (mode === 'json') {
+            json.push(text);
+            if (text.trimEnd().endsWith('}')) {
+                events.errorPayload = completeFailure(json.join(''));
+                if (events.errorPayload) events.done = true;
+            }
+        } else events.push(text);
     };
-    const result = () => mode === 'json' ? { text: json.join('') } : { payload: events.result() };
+    const result = () => mode === 'json' && !events.errorPayload ? { text: json.join('') } : { payload: events.result() };
     if (!response.body?.getReader) {
         consume(await response.text());
         return result();
