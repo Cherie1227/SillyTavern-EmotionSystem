@@ -29,6 +29,7 @@ import { buildDashboardRoleStore, buildDashboardSnapshot, readDashboardTimeline 
 import { dashboardConfig, dashboardConfigWithPatch } from './src/panel/dashboard-config.js';
 import { createDashboardCommands } from './src/panel/dashboard-commands.js';
 import { bindJudgementPanel, participantRows } from './src/panel/judgement.js';
+import { mountPersonalityTrial } from './src/panel/personality-trial.js';
 import { bindInjectionLimit, bindInjectionSettings } from './src/panel/injection-settings.js';
 import { bindJudgePrompt } from './src/panel/judge-prompt.js';
 import { bindExtensionUpdate } from './src/panel/extension-update.js';
@@ -117,6 +118,7 @@ const BINDINGS = [
 
 let cfg = null;
 let liveRuntime = null;
+let closeTrial;
 let personaModule;
 let notifyRequestInputs;
 const requestInputs = createRequestInputs();
@@ -208,6 +210,7 @@ function writePatch(patch) {
 function applySettings(keys) {
     paint(new Set(keys));
     if (liveRuntime && keys.some(key => !['modelCache', 'modelProfiles', 'settingProfiles', 'debugLog'].includes(key))) {
+        closeTrial?.();
         liveRuntime.cancel();
         if (!cfg.enabled || !cfg.injectEnabled) liveRuntime.clearInjection();
         if (keys.some(key => /^(?:enabled|inject|author|readingGuide|characterModuleOverrides|emotionTopN|desireTopN)/u.test(key))) {
@@ -623,6 +626,7 @@ async function mount() {
             try {
                 await archive.changeReset(action, token, () => {
                     started = true;
+                    closeTrial?.();
                     invalidateAnalysis();
                     cancelPendingRewrite();
                     judgementPanel.resetChat();
@@ -655,6 +659,11 @@ async function mount() {
         onCancel: judgementPanel.cancelJudgement,
     });
     notifyRequestInputs = dashboard.requestInputsChanged;
+    closeTrial = mountPersonalityTrial(host, {
+        archive, getContext, getCurrentUserId, makeGuard, getConfig: () => cfg,
+        getRoles: () => participantRows(listJudgementParticipants()),
+        call:callObserved, busy: () => Boolean(liveRuntime?.pending()),
+    });
     // The settings dialog and the separate master toggle are now in the document.
     bindInputs();
     const rolePanel = bindWorldbookRolePanel(wrapper, {
@@ -666,6 +675,7 @@ async function mount() {
         },
     });
     const resetChatViews = () => {
+        closeTrial?.();
         notifyRequestInputs(true);
         inputPanel.clearPreview();
         rolePanel.reset();
@@ -675,6 +685,7 @@ async function mount() {
         return liveRuntime.refresh();
     };
     const invalidatePreviews = () => {
+        closeTrial?.();
         inputPanel.clearPreview();
         judgementPanel.invalidate();
         liveRuntime.clearInjection();
@@ -685,11 +696,12 @@ async function mount() {
         onHistoryChanged: invalidatePreviews, report: error => log('warn', error.message),
         waitForRewrite: waitForInstalledRewrite,
         onGeneration() {
+            closeTrial?.();
             judgementPanel.invalidate();
             return liveRuntime.refresh({ forGeneration: true });
         },
     });
-    installEventHooks({ ...turnHooks, PERSONA_CHANGED: () => notifyRequestInputs(true) });
+    installEventHooks({ ...turnHooks, PERSONA_CHANGED: () => { closeTrial?.(); notifyRequestInputs(true); } });
     void liveRuntime.refresh().catch(error => log('warn', error.message));
     paint();
     redrawMatrix();

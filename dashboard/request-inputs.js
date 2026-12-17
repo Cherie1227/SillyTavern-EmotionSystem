@@ -5,6 +5,7 @@ const STAGE = {
     scout:'判定侦察', detail:'正式判定', 'baseline-repair':'关系建档补判', 'personality-audit':'人格建档补核',
     'personality-fact-review':'人格历史复核', 'bootstrap-history':'建档历史回看', 'material-people':'世界书人物扫描',
     'material-stages':'作者阶段读取', 'material-progress':'作者进度读取',
+    'personality-trial':'人格三维试判（只读）',
     'connection-test':'连接测试', 'model-list':'拉取模型',
 };
 const timestamp = new Intl.DateTimeFormat('zh-CN', { hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23' });

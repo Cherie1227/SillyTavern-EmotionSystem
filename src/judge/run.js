@@ -111,6 +111,10 @@ function exceptionKind(error) {
     return FAILURE_KINDS.has(error?.kind) ? error.kind : 'transport';
 }
 
+export function judgementTimeoutMs() {
+    return p('P-CALL-04');
+}
+
 function finishReasonOf(response) {
     return typeof response?.finishReason === 'string' ? response.finishReason.trim().toLowerCase() : undefined;
 }
@@ -127,7 +131,7 @@ export async function runJudgement(frame, {
     replacing = false,
     promptPrefix = '',
     maxTokens = p('P-CALL-01'),
-    timeoutMs = p('P-CALL-04'),
+    timeoutMs = judgementTimeoutMs(),
     signal,
     isCurrent = () => trigger === 'automatic',
     verifyAuthorReadouts,

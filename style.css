@@ -21,6 +21,17 @@
 .emov2-dashboard-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 24px; color: #eee; background: #050506; }
 .emov2-dashboard-loading[hidden] { display: none; }
 .emov2-open-dashboard { margin: 8px 0; }
+.emov2-trial-launch, .emov2-trial .menu_button { width: auto; min-height: 44px; }
+.emov2-trial [hidden] { display: none !important; }
+.emov2-trial .emov2-dialog-body { overflow-wrap: anywhere; line-height: 1.55; }
+.emov2-trial label { display: block; margin: 10px 0; }
+.emov2-trial select { display: block; width: 100%; min-height: 44px; }
+.emov2-trial summary { min-height: 44px; cursor: pointer; }
+.emov2-trial [data-trial="info"], .emov2-trial details > div, .emov2-trial blockquote { white-space: pre-wrap; }
+.emov2-trial details > div { max-height: 30vh; overflow: auto; padding: 6px; }
+.emov2-trial section { border-top: 1px solid var(--SmartThemeBorderColor); padding: 8px 0; }
+.emov2-trial blockquote { margin: 6px 0; padding: 4px 12px; border-inline-start: 2px solid currentColor; }
+.emov2-trial .emov2-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /*
  * 情绪系统 v2 — 面板样式
