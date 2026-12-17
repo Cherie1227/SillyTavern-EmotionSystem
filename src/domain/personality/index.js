@@ -46,10 +46,14 @@ export function relationshipPersonalityAnchor(facet) {
     };
 }
 
-function restoreFacet(code, previous) {
+function restoreFacet(code, previous, referenceVersion) {
+    if (!previous && referenceVersion===1 && !isDescriptiveFacet(code)) {
+        return { code, level:null, baseline:50, current:50, referenceOnly:true,
+            baselineSource:'unknown', scope:'shared', stability:'general',pendingEvidence:[] };
+    }
     const priorLevel = Number.isFinite(previous?.baseline) ? (previous.baseline - 50) / p('P-PER-14') : null;
     const fromAnchor = ['card', 'story'].includes(previous?.baselineSource) && isLevel(priorLevel) ? priorLevel : null;
-    const level = previous?.readingVersion >= 3 ? previous.level
+    const level = previous?.referenceOnly || previous?.readingVersion >= 3 ? previous.level
         : previous?.level ?? fromAnchor ?? (code > '29' ? null : code === '13' ? 0 : 1);
     const baseline = isDescriptiveFacet(code) ? null : previous?.baseline ?? baselineForAnchor(code, level);
     const current = isDescriptiveFacet(code) ? null : previous?.current ?? baseline;
@@ -59,9 +63,9 @@ function restoreFacet(code, previous) {
 }
 
 /** Complete old sparse profiles without voting, changing the clock, or generating anchors. */
-export function restorePersonality(previous) {
-    const facets = Object.fromEntries(activeCodes.map(code => [code, restoreFacet(code, previous?.facets?.[code])]));
-    return { ...previous, facets };
+export function restorePersonality(previous, referenceVersion = previous?.referenceVersion) {
+    const facets = Object.fromEntries(activeCodes.map(code => [code, restoreFacet(code, previous?.facets?.[code], referenceVersion)]));
+    return { ...previous, facets, ...(referenceVersion===1 && {referenceVersion}) };
 }
 
 function containsReviewedStoryFact(stored, anchor) {
@@ -183,7 +187,7 @@ function applyAnchor(facet, anchor) {
         && !isDescriptiveFacet(facet.code)) return facet;
     if (facet.baselineSource === 'card' && anchor.baselineSource === 'story') return facet;
     if (sameEstimate(facet, anchor)) return facet;
-    let level = initialLevel(anchor);
+    let level = facet.referenceOnly ? anchor.level : initialLevel(anchor);
     const stability = anchor.stabilityDisputed ? facet.stability : anchor.stability ?? facet.stability;
     let baseline = baselineForAnchor(facet.code, level, anchor.value);
     if (anchor.readingVersion >= 3 && anchor.value === undefined && anchor.range && facet.anchorEvidence
@@ -200,7 +204,9 @@ function applyAnchor(facet, anchor) {
     }
     const { readingReview: previousReview, stabilityDisputed: previousStabilityReview, ...prior } = facet;
     return {
-        ...prior, level, baseline, current, stability, scope: anchor.scope ?? 'shared',
+        ...prior, level, baseline, current, stability,
+        ...(facet.referenceOnly && level!==null && {referenceOnly:false, pendingEvidence:[]}),
+        scope: anchor.scope ?? 'shared',
         ...(anchor.readingVersion >= 3 && { readingVersion: anchor.readingVersion, precision: anchor.precision, ...(anchor.stabilityDisputed && {stabilityDisputed:true}),
             range: anchor.range ?? null, direction: anchor.level === null ? anchor.direction ?? null : Math.sign(anchor.level) }),
         baselineSource: anchor.level === null && anchor.baselineSource !== 'story' && !isDescriptiveFacet(anchor.code) ? 'unknown' : anchor.baselineSource,
@@ -228,7 +234,7 @@ function currentObservations(observations, characterId, diagnostics) {
     return [...byFact.values()].filter(Boolean);
 }
 
-function settleEvidence(facet, storyMinute, characterId, facetContinuity) {
+function eligibleEvidence(facet, storyMinute, facetContinuity) {
     let points = facet.pendingEvidence.filter(row => Number.isFinite(row.absMinutes) && row.absMinutes <= storyMinute);
     if (facetContinuity) {
         points.sort((a, b) => a.absMinutes - b.absMinutes);
@@ -247,12 +253,58 @@ function settleEvidence(facet, storyMinute, characterId, facetContinuity) {
     const votes = new Map();
     for (const point of points) votes.set(JSON.stringify([point.turnId, point.direction]), point.direction);
     const net = [...votes.values()].reduce((total, direction) => total + direction, 0);
-    if (!net || facet.level === null || facet.baseline === null) return null;
+    if (!net || facet.baseline === null) return null;
     const direction = Math.sign(net);
     const parameters = personalityParameters(facet.code, facet.stability, direction);
     if (Math.abs(net) < parameters.minNet || new Set(points.map(row => row.contextId)).size < parameters.minContexts
         || (interpersonal.has(facet.code) && !points.some(row => row.sourceTag === 'nonUser'))
         || !evidenceSpanOk(points.map(row => ({ minutes: row.absMinutes })), parameters.windowMinutes).ok) return null;
+    return {direction,parameters,points};
+}
+
+// Direction votes trigger a semantic check in the next ordinary request.
+// They never supply the initial score themselves. Only the active player's
+// verified non-player messages from this actor can be reused.
+export function pendingInitials(profile, playerId, minute) {
+    if (profile?.referenceVersion!==1 || !playerId) return [];
+    const tasks=[];
+    for (const facet of Object.values(profile.facets)) {
+        if (!facet.referenceOnly || facet.readingReview?.length || facet.code==='44') continue;
+        const points=facet.pendingEvidence.filter(p=>p.playerId===playerId && p.sourceType==='present'
+            && p.direction && isText(p.quote) && isText(p.messageRef)
+            && (!Number.isFinite(minute) || !Number.isFinite(p.absMinutes) || p.absMinutes<=minute));
+        if (!points.length) continue;
+        // A first estimate needs independent situations, not the time needed to
+        // move an established trait. A repeated line cannot create another vote.
+        const seen=new Set(), votes=new Map(), unique=[];
+        for (const p of points) {
+            const key=JSON.stringify([p.quote.trim(),p.direction]);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            unique.push(p);
+            votes.set(JSON.stringify([p.turnId,p.direction]),p.direction);
+        }
+        if (unique.at(-1).evidenceId===facet.reviewedThrough) continue;
+        const net=[...votes.values()].reduce((sum,d)=>sum+d,0);
+        const direction=Math.sign(net);
+        if (!direction || (facet.direction && direction!==facet.direction)) continue;
+        const {minNet,minContexts}=personalityParameters(facet.code,facet.stability,direction);
+        const supporting=unique.filter(p=>p.direction===direction);
+        const minTurns=Math.max(2,minNet);
+        const needsNonUser=interpersonal.has(facet.code);
+        if (Math.abs(net)<minTurns || new Set(supporting.map(p=>p.contextId)).size<minContexts
+            || (needsNonUser && !supporting.some(p=>p.sourceTag==='nonUser'))) continue;
+        tasks.push({code:facet.code,direction,minTurns,minContexts,needsNonUser,through:unique.at(-1).evidenceId,
+            rows:unique.map(({turnId,evidenceId,messageRef,contextId,quote,direction,sourceTag},i)=>
+                ({id:i+1,turnId,evidenceId,messageRef,contextId,quote,direction,sourceTag}))});
+    }
+    return tasks;
+}
+
+function settleEvidence(facet, storyMinute, characterId, facetContinuity) {
+    const eligible=eligibleEvidence(facet,storyMinute,facetContinuity);
+    if (!eligible || facet.level===null || facet.referenceOnly) return null;
+    const {direction,parameters,points}=eligible;
     const from = facet.current;
     const to = boundedStep(from, facet.baseline, parameters.step, parameters.maxOffset, direction);
     const lineage = new Map();
@@ -275,6 +327,7 @@ function settleEvidence(facet, storyMinute, characterId, facetContinuity) {
 export function reducePersonalityTurn(previous, {
     characterId, turnId, storyMinute, deltaMinutes, anchors = [], observations = [], consumedKeys = [],
     reviewedEvidence = [], facetContinuity = false, cardKey, noEvidenceCodes = [],
+    referenceVersion = previous?.referenceVersion, review, playerId, backfill = [],
 }) {
     const diagnostics = [];
     const hasSelector = anchor => anchor?.scope === 'conditional' && (isText(anchor.targetId) || isText(anchor.contextId) || isText(anchor.stageQuote));
@@ -320,11 +373,19 @@ export function reducePersonalityTurn(previous, {
     const newSegment = hasTurn && (spanTier === 'gap' || spanTier === 'epoch') && !consumed.has(clockKey);
     if (newSegment) consumed.add(clockKey);
 
-    const { facets } = restorePersonality(previous);
+    const { facets } = restorePersonality(previous,referenceVersion);
     for (const code of activeCodes) {
         const anchor = acceptedAnchors.get(code);
         if (anchor) facets[code] = applyAnchor(facets[code], anchor);
+        if (review?.[code] && referenceVersion===1) facets[code].reviewState=review[code];
         if (newSegment) facets[code].pendingEvidence = [];
+    }
+    for (const task of backfill) {
+        const facet=facets[task.code];
+        if (facet?.referenceOnly && task.through && !newSegment
+            && facet.pendingEvidence.some(row=>row.playerId===playerId && row.evidenceId===task.through)) {
+            facet.reviewedThrough=task.through;
+        }
     }
 
     const touched = new Set();
@@ -344,6 +405,7 @@ export function reducePersonalityTurn(previous, {
             const facet = facets[row.code];
             facet.pendingEvidence.push({
                 turnId: row.candidateRef ? row.turnId : turnId, direction: row.direction, contextId: row.contextId,
+                ...(facet.referenceOnly && row.ownedSource && playerId && {playerId}),
                 sourceType: row.candidateRef ? 'candidate' : row.sourceType,
                 ...(row.sourceTag === 'user' || row.sourceTag === 'nonUser' ? { sourceTag: row.sourceTag } : {}),
                 evidenceId: row.evidenceId, messageRef: row.messageRef, quote: row.quote,
@@ -373,7 +435,7 @@ export function reducePersonalityTurn(previous, {
         for (const code of noEvidenceCodes) if (Object.hasOwn(volatility, code)) reviewed.add(code);
         reviewedCard = reviewed.size ? { key:cardKey,codes:[...reviewed].sort() } : undefined;
     }
-    return { state: { facets, ...(reviewedCard && {reviewedCard}), ...(profiles.size && { relationshipProfiles: [...profiles.values()] }),
+    return { state: { facets, ...(referenceVersion===1 && {referenceVersion}), ...(reviewedCard && {reviewedCard}), ...(profiles.size && { relationshipProfiles: [...profiles.values()] }),
         ...(qualified.size && { conditionalEvidence: [...qualified.values()] }) },
         changes, diagnostics, consumedKeys: [...consumed] };
 }

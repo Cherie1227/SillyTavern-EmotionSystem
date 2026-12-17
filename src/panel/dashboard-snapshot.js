@@ -3,6 +3,7 @@ import { projectEmotionReadings } from '../domain/emotion/index.js';
 import { projectTurnCalculation, projectedUnobservedFields } from '../domain/judgement-preview.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from '../domain/relationship/values.js';
 import { baselineCitations } from '../domain/relationship/evidence.js';
+import { relationshipInitials } from './relationship-initial.js';
 import { presentPersonality } from './personality-readings.js';
 
 function relationshipSection(input, characters, currentUserId) {
@@ -244,6 +245,7 @@ export function buildDashboardSnapshot({ view, people, currentUserId, currentUse
                 currentUserId, currentUserName, turnId: paired?.frame?.current?.at(-1)?.messageRef,
                 relationshipEntries: saved?.relationshipState?.entries,
             }),
+            relationshipInitials: relationshipInitials(saved, id, currentUserId, projected?.relationship),
             relationship: projected?.relationship, relationshipState: saved?.relationshipState, authorRelationship: saved?.authorRelationship,
             relationshipPresentation: samePair ? presentation : undefined,
             vitals: vitals[id],

@@ -1,3 +1,4 @@
+import { readBackfill } from './personality-review.js';
 import { narrowFactScope } from './personality.js';
 import { usesFactIntake } from './personality-fact-guide.js';
 import { readFacts } from './personality-facts.js';
@@ -587,6 +588,7 @@ function normalizeRelationship(character, context) {
 }
 
 function normalizePersonality(character, context) {
+    const id=character.characterId;
     const audit=context.personalityAnchorValueVersion>=3 && context.personalityAuditCodes?.[character.characterId];
     const facts=usesFactIntake(context) && (!context.personalityInitIds || context.personalityInitIds.includes(character.characterId))
         ? readFacts(character,context,readPersonalityAnchors) : null;
@@ -598,6 +600,9 @@ function normalizePersonality(character, context) {
     }).filter(Boolean) : [];
     const records=findings.length?[...(Array.isArray(character.anchors)?character.anchors:[]),...findings]:character.anchors;
     const anchors = facts?.anchors ?? readPersonalityAnchors(records, character.characterId, context);
+    if (context.personalityReferenceVersion===1 && !context.personalityAuditCodes && !context.cardOnlyInitialization) {
+        anchors.push(...readBackfill(character,context,anchors));
+    }
     const proposed = new Set((Array.isArray(records) ? records : [])
         .filter(row => !anchors.some(anchor => anchor.scope === 'conditional' && anchor.code === row?.code
             && anchor.quote === row.quote && anchor.materialIndex === row.materialIndex
@@ -644,6 +649,8 @@ function normalizePersonality(character, context) {
         const result = {
             code: record.code, direction: record.direction, contextId: record.contextId, sourceType: 'present', ...evidence,
         };
+        const message=context.current.get(evidence.messageRef);
+        if (context.personalityReferenceVersion===1 && message && !message.isUser && message.speakerId===id) result.ownedSource=true;
         const sourceTag = verifiedPersonalitySource(character.characterId, record, evidence, context);
         if (sourceTag === 'user' || sourceTag === 'nonUser') result.sourceTag = sourceTag;
         else if (record.sourceTag !== undefined) context.report('unverified-personality-source');
@@ -665,7 +672,7 @@ const characterFields = {
     desire: ['inferredCandidates', 'desires', 'goalCorrections'],
     state: ['pad', 'motion', 'stressDelta', 'fatigueDelta', 'recovery'],
     relationship: ['initialization', 'baselines', 'effects', 'identities'],
-    personality: ['anchors', 'observations', 'candidateReviews', 'noEvidenceCodes', 'intakeReviews', 'findings'],
+    personality: ['anchors', 'observations', 'backfill', 'candidateReviews', 'noEvidenceCodes', 'intakeReviews', 'findings'],
 };
 const characterPayloadFields = new Set(Object.values(characterFields).flat());
 

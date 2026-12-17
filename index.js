@@ -38,6 +38,8 @@ import { createChatArchive } from './src/platform/chat-archive.js';
 import { createExtensionUpdater } from './src/platform/extension-update.js';
 import { invalidateAnalysis, makeGuard } from './src/platform/context.js';
 import { createRequestInputs } from './src/platform/request-inputs.js';
+import { activeSwipeText } from './src/platform/anchor.js';
+import { exportFloorLog } from './src/platform/floor-log.js';
 import { createTurnRuntime } from './src/platform/turn-runtime.js';
 import { createVitalProjection } from './src/platform/turn-vitals.js';
 import { publishTurnInjection } from './src/platform/injection.js';
@@ -136,7 +138,11 @@ function requestInputOwner() {
 function observeRequest() {
     const owner = requestInputOwner();
     return payload => {
-        const update = requestInputs.record(owner, payload);
+        const m = payload.runId && owner === requestInputOwner() && getContext().chat?.[payload.floor];
+        const update = requestInputs.record(owner, payload, m ? {
+            text: activeSwipeText(m), name: m.name || (m.is_user ? '用户' : '角色'), isUser: Boolean(m.is_user),
+            swipeId: Number.isSafeInteger(m.swipe_id) ? m.swipe_id : Math.max(0, (m.swipes?.length ?? 1) - 1),
+        } : undefined);
         if (owner === requestInputOwner()) notifyRequestInputs?.();
         return update;
     };
@@ -576,7 +582,7 @@ async function mount() {
         makeRuntime(options) {
             liveRuntime = createTurnRuntime({ archive, getContext, getGuard: makeGuard, getConfig: () => cfg, getCurrentUserId,
                 getRoles: () => participantRows(listJudgementParticipants()),
-                call:callObserved, personalityAnchorValueVersion:3, personalityEvidenceVersion:1, personalityConditionVersion:1, personalityAdmissionVersion:1,
+                call:callObserved, personalityAnchorValueVersion:4, personalityEvidenceVersion:1, personalityConditionVersion:1, personalityAdmissionVersion:1,
                 getWorldbookSources,
                 getPlayerProfile: (context, id) => loadPersonaMaterial(context, id, name => loadWorldbook(name, context)),
                 publish: (xml, depth) => publishTurnInjection({ context: { setExtensionPrompt, extension_prompt_types, extension_prompt_roles }, xml, depth }),
@@ -642,6 +648,15 @@ async function mount() {
         // Manual judgement includes the panel's initialization and result flow;
         // the low-level turn runtime deliberately does not expose runManual.
         importer, runtime: judgementPanel.runtime, runManual: judgementPanel.runManual, updater,
+        async readFloorLog({ recentCount, format, includeInputs }) {
+            const owner = requestInputOwner(), guard = makeGuard();
+            const isCurrent = () => guard.isValid() && owner === requestInputOwner();
+            const currentUserId = await getCurrentUserId();
+            if (!isCurrent()) throw new Error('archive-stale');
+            const view = await archive.open({ currentUserId });
+            return exportFloorLog({ view, owner, isCurrent, requestInputs, config:cfg, version:await version,
+                preview:v => liveRuntime?.previewInjection(v), recentCount, format, includeInputs });
+        },
         listRequestInputs: () => requestInputs.list(requestInputOwner()),
         readRequestInput: id => requestInputs.read(requestInputOwner(), id),
         readRequestOutput: (id, revision) => requestInputs.readOutput(requestInputOwner(), id, revision),

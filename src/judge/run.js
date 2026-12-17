@@ -59,10 +59,12 @@ function normalizeRoles(frame) {
 function includeBootstrapFocus(focus, frame) {
     const firstEvaluation = Array.isArray(frame.bootstrapHistory) || frame.cardOnlyInitialization;
     const toReview = new Set((frame.authorReviewRequests ?? []).filter(row => row.materials?.length).map(row => row.characterId));
-    if (!firstEvaluation && !frame.openingActors && !toReview.size) return focus;
+    if (!firstEvaluation && !frame.openingActors && !toReview.size && !frame.personalityBackfill?.length) return focus;
     return frame.roles.flatMap(({ characterId, modules }) => {
         const selected = new Set(focus.find(row => row.characterId === characterId)?.modules);
         for (const module of frame.openingActors?.[characterId] ?? []) selected.add(module);
+        // Supplement an existing detail request only. An empty scout must remain a no-change turn.
+        if (focus.length && frame.personalityReferenceVersion===1 && modules.includes('personality') && frame.personalityBackfill?.some(item=>item.characterId===characterId)) selected.add('personality');
         if (firstEvaluation && frame.initializePersonality && (!frame.personalityInitIds || frame.personalityInitIds.includes(characterId))) selected.add('personality');
         if (firstEvaluation && frame.allowRelationshipInitialization && (!frame.relationshipInitIds || frame.relationshipInitIds.includes(characterId))) selected.add('relationship');
         if (toReview.has(characterId)) selected.add('relationship');

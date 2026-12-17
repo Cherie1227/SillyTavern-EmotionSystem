@@ -226,6 +226,35 @@ export function createChatArchive({ getContext, rulesVersion, reduce, getGuard, 
                 }
                 return readings;
             },
+            // Explicit, local export only. The ordinary dashboard never loads
+            // the per-floor payloads or requests inactive swipes and old branches.
+            async logFloors(limit) {
+                if (![5,10,20].includes(limit)) throw new Error('invalid-log-count');
+                if (!fresh(ticket)) throw new Error('archive-stale');
+                const chat = getContext().chat;
+                const floors = [];
+                for (let index = chat.length - 1; index >= 0 && floors.length < limit; index--) {
+                    const { hidden, effectiveBody, swipeId } = ticket.messages[index];
+                    if (hidden || !effectiveBody.trim()) continue;
+                    const { name, is_user } = chat[index];
+                    const message = { index, name: name || (is_user ? '用户' : '角色'),
+                        isUser: Boolean(is_user), swipeId, text: effectiveBody };
+                    const active = aligned.activePositions.lastIndexOf(index);
+                    const row = aligned.active[active];
+                    if (!row) {
+                        floors.push({ message, settlements: [], inputInjection: null, nextInjection: null });
+                        continue;
+                    }
+                    const { summary, input, presentation } = await readArchiveRecord(row);
+                    const { opening, sections, timing, failedSections, judgementFailure, relationshipStatuses } = input ?? {};
+                    floors.push({ message, recordId:row.id, turnId:row.variant.turnId, judgedAt:row.judgedAt,
+                        settlements:[{ summary, opening, sections, timing, failedSections, judgementFailure, relationshipStatuses }],
+                        inputInjection:presentation?.consumed ?? null,
+                        nextInjection:typeof presentation?.xml === 'string' ? { xml:presentation.xml } : null });
+                }
+                if (!fresh(ticket)) throw new Error('archive-stale');
+                return floors.reverse();
+            },
             async historicalReadings() {
                 return Promise.all(aligned.checked.filter(({ row }) => row.currentUserId === currentUserId
                     && row.rulesVersion === rulesVersion).map(async ({ row, position, status }) => {

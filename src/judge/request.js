@@ -1,4 +1,5 @@
 import { usesAdmission } from './personality-admission.js';
+import { addBackfill, meaningGuide, degreeGuide, reviewGroups } from './personality-review.js';
 import { FACT_GUIDE, factAuditMessages, usesFactIntake } from './personality-fact-guide.js';
 import { buildPersonalityIntake, personalitySources, INITIAL_SCOPE_GUIDE } from './personality-intake.js';
 import { availableRelationshipFacts, relationshipInitializationTargets } from './relationship.js';
@@ -396,16 +397,24 @@ export function buildJudgeRequest(frame, { stage = 'detail', focus, promptPrefix
     };
     const availableHistory = bootstrapMessages(frame);
     const roster = rosterSection(frame, stage, focus, availableHistory);
+    if (stage==='detail' && frame.personalityReferenceVersion===1) {
+        addBackfill(roster,frame,focus);
+        if (roster.personalityBackfill) roster.backfillGuide+=personalityAnchorGuide(frame);
+    }
     const personaSources = stage === 'detail' && frame.personalityAnchorValueVersion >= 3 && roster.personalityInitIds?.length
         ? personalitySources(frame,roster,availableHistory) : [];
     if (stage === 'detail' && frame.personalityAnchorValueVersion >= 3 && roster.personalityInitIds?.length
         && frame.personalityAuditCodes) {
         if (usesFactIntake(frame)) return factAuditMessages({roster, sources:personaSources, admission:usesAdmission(frame), conditionVersion:frame.personalityConditionVersion,
-            reviewClaims:frame.personalityClaimReview, promptPrefix, scoreGuide:personalityAnchorGuide(frame), pending:frame.pendingPersonalityFacts});
+            reviewClaims:frame.personalityClaimReview, promptPrefix, scoreGuide:personalityAnchorGuide(frame)+(frame.personalityReferenceVersion===1?' '+meaningGuide+' '+degreeGuide:''), pending:frame.pendingPersonalityFacts});
         return buildPersonalityIntake({roster, sources:personaSources, reviewClaims:frame.personalityClaimReview, promptPrefix, scoreGuide:personalityAnchorGuide(frame)});
     }
     if (stage==='detail' && usesFactIntake(frame) && roster.personalityInitIds?.length) {
         roster.personalityEvidenceGuide=FACT_GUIDE;
+        if (frame.personalityReferenceVersion===1) {
+            roster.reviewGroups=reviewGroups(new Set(Object.keys(roster.facetCriteria??{})));
+            roster.personalityEvidenceGuide+=' '+meaningGuide+' '+degreeGuide;
+        }
         roster.personalityInitialization='按 personalityInitIds 建档，卡和历史通用项分别限 personalityInitCodes 和 personalityStoryInitCodes，条件另核。'+personalityAnchorGuide(frame);
         if (roster.storyInitialization) roster.storyInitialization='旧楼只作人格建档证据，在 facts 引用角色本人获准的 messageIndex、messageRef 和原句，不能作当前观察。多人同楼核对言行主体，Anima 须明确归属。';
     }

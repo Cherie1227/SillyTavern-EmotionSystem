@@ -1,3 +1,4 @@
+import { reviewStatus } from '../domain/personality/initial-review.js';
 import { isDefaultReference } from '../domain/personality/effect-profile.js';
 import { isDescriptiveFacet } from '../domain/personality/anchor-values.js';
 import { RELATIONSHIP_LABELS } from './judgement-cards.js';
@@ -35,7 +36,7 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
         const details = [];
         const source = facet.anchorEvidence;
         const fallback = initialized && isDefaultReference(facet);
-        const referenceOnly = fallback && facet.current === facet.baseline;
+        const referenceOnly = profile.referenceVersion!==1 && fallback && facet.current === facet.baseline;
         const category = !initialized ? 'unknown' : source?.quote ? 'evidence'
             : scoped.some(item => item.code === code && item.quote && !item.readingReview?.length) ? 'conditional'
             : fallback ? 'default' : 'unknown';
@@ -48,6 +49,9 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
             if (!ref?.quote) return;
             const notes = [title,...evidenceNotes(ref),ref.basis?.reason,ref.scoreReason,ref.scoreQuote && ref.scoreQuote !== ref.quote && '选分原文「'+ref.scoreQuote+'」'].filter(Boolean);
             details.push({ quote:ref.quote,label:notes.join(' · ') });
+        }
+        for (const ref of source?.basis?.observations ?? []) {
+            if (ref.evidenceId!==source.evidenceId) cite(ref,'补建时的独立观察');
         }
         for (const ref of source?.supportingEvidence ?? []) cite(ref,'其他建档依据');
         for (const ref of facet.readingReview ?? []) cite(ref,'待核分歧');
@@ -63,11 +67,12 @@ export function presentPersonality(profile, { currentUserId, currentUserName, tu
                 for (const ref of item.supportingEvidence ?? []) cite(ref,scope+' · 补充依据');
             }
         }
-        const noNumber = !initialized || isDescriptiveFacet(code) || (code > '29' && facet.level == null);
+        const noNumber = !initialized || isDescriptiveFacet(code) || (profile.referenceVersion!==1 && code > '29' && facet.level == null);
         return [code,{ ...facet, ...(noNumber && {baseline:null,current:null}),
             ...(source?.quote && { anchorEvidence:{...source,label:[summary,...evidenceNotes(source),source.basis?.reason,source.scoreReason,
                 source.scoreQuote && source.scoreQuote !== source.quote && '选分原文「'+source.scoreQuote+'」'].filter(Boolean).join(' · ')} }),
-            readingDisplay:{summary,details,category,referenceOnly} }];
+            readingDisplay:{summary,details,category,referenceOnly,
+                review:initialized ? reviewStatus(facet,category==='conditional') : 'unknown'} }];
     }));
     return { ...profile,facets };
 }

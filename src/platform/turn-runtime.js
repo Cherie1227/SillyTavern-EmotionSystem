@@ -514,6 +514,11 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             : view.storedInput.frame?.personalityAdmissionVersion;
         const conditionVersion = bootstrapOverride || !view.storedInput ? personalityConditionVersion
             : view.storedInput.frame?.personalityConditionVersion;
+        // A legacy v4 trial only changed scoring. Old frames must not opt into
+        // new defaults simply because their estimator also accepted integers.
+        const priorFrame = view.storedInput?.frame ?? view.activeHeadInput?.frame;
+        const referenceMode = turn.frame.personalityAnchorValueVersion === 4 &&
+            (!priorFrame || priorFrame.personalityReferenceVersion === 1);
         const factIntake = intakeVersion===1 && turn.frame.personalityAnchorValueVersion >= 3 && !bootstrapIssue &&
             (Boolean(bootstrapOverride) || view.storedInput?.frame?.personalityEvidenceVersion===1
             || personalityRoles.some(r=>actorNeeds[r.characterId]?.includes('personality')));
@@ -553,6 +558,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
         const animaRecall = view.storedInput?.frame.currentUserId === currentUserId && view.storedInput.frame.animaRecall
             || replyRecall(context,turn.targetMessageIndex,currentUserId);
         const frame = prepareTurnFrame(view.beforeState, { ...turn.frame, ...(animaRecall && {animaRecall}), bootstrapVersion: 1,
+            ...(referenceMode && {personalityReferenceVersion:1}),
             authorScale: true,
             loadEnabled: cfg.loadEnabled !== false, allowRelationshipBaselineRepair: !bootstrapIssue && (firstRead || Boolean(bootstrapOverride)),
             allowPersonalityAudit: !bootstrapIssue && (Boolean(bootstrapOverride) || personalityRoles.some(
@@ -568,7 +574,7 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
                 ? {...sources.coverage, personalityReviewIncomplete:true} : sources.coverage }),
             ...(confirmedBackground && { confirmedBackground }),
             ...(storyMaterials.length && { allowStoryInitialization: true, storyMaterials }),
-            ledgerEntries: authorEntriesForTurn(cfg, turn.frame.roles.map(role => role.characterId), currentUserId) }, turn.timing);
+            ledgerEntries: authorEntriesForTurn(cfg, turn.frame.roles.map(role => role.characterId), currentUserId) }, turn.timing, {replacing:view.known});
         const generation = lastGeneration?.metadata === context.chatMetadata && (lastGeneration.disabled
             || (lastGeneration.player === currentUserId && lastGeneration.turnId === view.beforeState?.turnId)) ? lastGeneration : null;
         // Manual replacement uses the decision opportunities actually offered for that historical generation.
@@ -737,6 +743,11 @@ export function createTurnRuntime({ archive, getContext, getConfig, getRoles, ge
             && active.guard.isValid() && !active.controller.signal.aborted && active.trace.stopSupplement(runId, stage));
     }
     return { run, refresh, initialize, setRoster, listAnimaBackgrounds, stopSupplement, pending: () => active?.promise, cancel: invalidated,
+        previewInjection(view) {
+            const cfg = getConfig();
+            if (!cfg.enabled || cfg.injectEnabled === false) return '';
+            return project(view.activeHeadInput, view.state, view.activeHeadBeforeState, cfg).xml;
+        },
         clearInjection({ forgetGeneration = false } = {}) {
             if (forgetGeneration) lastGeneration = undefined;
             inject('');

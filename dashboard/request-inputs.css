@@ -10,6 +10,71 @@ emov2-request-inputs .chat-archive-controls button {
     min-height: 44px;
 }
 
+emov2-request-inputs .floor-log {
+    margin-block: 12px;
+    overflow-wrap: anywhere;
+}
+emov2-request-inputs .floor-log summary,
+emov2-request-inputs .floor-log button {
+    cursor: pointer;
+    min-height: 44px;
+    align-content: center;
+}
+emov2-request-inputs .floor-log summary::after {
+    content: '＋';
+}
+emov2-request-inputs .floor-log[open] summary::after {
+    content: '−';
+}
+emov2-request-inputs .floor-log-body {
+    padding: 8px 14px 14px;
+    border-top: 1px solid var(--settings-line);
+}
+emov2-request-inputs .floor-log button {
+    border: 1px solid var(--settings-line);
+    scroll-margin-bottom: 132px;
+}
+emov2-request-inputs .floor-log-body p:empty {
+    display: none;
+}
+emov2-request-inputs .floor-log-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+    gap: 12px;
+    margin-top: 6px;
+}
+emov2-request-inputs .floor-log select {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin-block: 6px;
+    padding-inline: 8px;
+    color: inherit;
+    background: var(--settings-surface, transparent);
+    border: 1px solid var(--settings-line);
+    border-radius: 8px;
+    font: inherit;
+}
+emov2-request-inputs .floor-log-extra {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-block: 10px;
+    min-height: 44px;
+}
+emov2-request-inputs .floor-log-extra input {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    accent-color: var(--settings-focus);
+}
+emov2-request-inputs .floor-log a {
+    color: inherit;
+    text-decoration: underline;
+}
+emov2-request-inputs .floor-log [hidden] {
+    display: none;
+}
 emov2-request-inputs .request-input-list {
     display: grid;
     gap: 6px;

@@ -3,6 +3,7 @@ import { baselineForAnchor } from './anchor-values.js';
 // A missing anchor is an internal reference point for collecting observations.
 // An evidenced reading at exactly the same value is a different input.
 export function isDefaultReference(facet) {
+    if (facet?.referenceOnly === true && facet.level === null) return true;
     const code = facet?.code;
     if (!/^(?:0[1-9]|[12]\d)$/u.test(code) || facet.baselineSource !== 'unknown'
         || facet.anchorEvidence || facet.precision === 'direction' || facet.scope === 'conditional') return false;

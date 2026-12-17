@@ -5,7 +5,8 @@ import { MODEL_FIELDS, SETTING_FIELDS, pickFields, upsertProfile, removeProfile,
 const commands = new Set(['config-load', 'config-save', 'config-models', 'config-test', 'config-profile',
     'roles-load', 'role-save-overrides', 'role-save-roster', 'worldbook-list', 'worldbook-import',
     'role-init', 'role-anima', 'role-judge', 'extension-check', 'extension-update',
-    'request-input-list', 'request-input-detail', 'request-output-detail', 'request-end-supplement', 'archive-inspect', 'archive-change']);
+    'request-input-list', 'request-input-detail', 'request-output-detail', 'request-end-supplement', 'floor-log-export',
+    'archive-inspect', 'archive-change']);
 const injectionKeys = ['injectEmotion', 'injectDesire', 'injectRelationship', 'injectPersonality', 'injectBodyState', 'authorGameInject'];
 const judgeKeys = ['emotion', 'desire', 'relation', 'personality', 'state'];
 const archiveErrors = {
@@ -41,7 +42,7 @@ function judgeSwitches(value) {
 
 export function createDashboardCommands({
     getConfig, persist, getPeople, getRoleStore, importer, runtime, runManual, updater, fetchModelList, testConnection,
-    listRequestInputs, readRequestInput, readRequestOutput, inspectArchive, changeArchive,
+    listRequestInputs, readRequestInput, readRequestOutput, readFloorLog, inspectArchive, changeArchive,
 }) {
     const configResult = message => ({ config: dashboardConfig(getConfig()), message });
     async function handle(type, payload = {}) {
@@ -65,6 +66,13 @@ export function createDashboardCommands({
             if (!current?.canEnd || current.id !== id || current.runId !== payload.runId
                 || !runtime.stopSupplement(current.runId, current.stage)) throw new Error('补判阶段已变化，请查看最新进度。');
             return { message:'已停止补判，正在核对存档。' };
+        }
+        if (type === 'floor-log-export') {
+            try { return { file:await readFloorLog(payload) }; }
+            catch (error) {
+                throw new Error(archiveErrors[error.message] ?? (error.message === '当前聊天没有可导出的正文。'
+                    ? error.message : '楼层日志读取失败，请确认聊天仍在当前回复。'), { cause:error });
+            }
         }
         if (type === 'request-input-list') return { entries: listRequestInputs() };
         if (type === 'request-input-detail') {

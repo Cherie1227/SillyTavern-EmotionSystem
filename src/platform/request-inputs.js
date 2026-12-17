@@ -77,7 +77,7 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
         }
     }
 
-    function record(owner, { stage, mode, floor, trigger, runId, preparationMs, sinceStartMs, canEndSupplement, input, secret, trackOutput = false }) {
+    function record(owner, { stage, mode, floor, trigger, runId, preparationMs, sinceStartMs, canEndSupplement, input, secret, trackOutput = false }, variant) {
         const escaped = secret && JSON.stringify(secret).slice(1, -1);
         const raw = JSON.stringify(input, (key, value) => CREDENTIAL_FIELD.test(key) ? undefined : redact(value, secret, escaped));
         const entry = {
@@ -87,7 +87,7 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
             ...(typeof input.stream === 'boolean' && { stream:input.stream }),
         };
         const output = trackOutput ? { state:'waiting', revision:0, text:'' } : null;
-        const row = { owner, entry, raw, output, secret, escaped, canEndSupplement };
+        const row = { owner, entry, raw, output, secret, escaped, canEndSupplement, variant };
         rows.push(row);
         size += raw.length;
         trim();
@@ -127,6 +127,18 @@ export function createRequestInputs({ now = Date.now, limit = MAX_REQUESTS, budg
     return {
         record,
         list: owner => rows.filter(row => row.owner === owner).map(row => row.entry).reverse(),
+        forFloor(owner, { message, recordId }, includeInputs) {
+            return rows.flatMap(({ owner: chat, entry, variant, raw }) => {
+                if (chat !== owner || entry.floor !== message.index || !entry.runId) return [];
+                const output = this.readOutput(owner,entry.id);
+                // A saved receipt belongs only to the active record. A failed/pending
+                // run lacks that identity, so check the live message and swipe instead.
+                if (output?.recordId ? output.recordId !== recordId
+                    : !variant || variant.swipeId !== message.swipeId || variant.text !== message.text
+                        || variant.name !== message.name || variant.isUser !== message.isUser) return [];
+                return [{ ...entry, output, ...(includeInputs && { input: JSON.parse(raw) }) }];
+            });
+        },
         read(owner, id) {
             const row = rows.find(row => row.owner === owner && row.entry.id === id);
             if (!row) return null;

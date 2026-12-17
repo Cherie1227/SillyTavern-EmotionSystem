@@ -23,7 +23,7 @@ export function openingSources(frame, id, player) {
     const role = roles[0];
     if (!valid(id) || !valid(player) || frame?.currentUserId !== player || roles.length !== 1
         || !valid(role?.name) || !usable(role.modules).includes('personality')
-        || frame.bootstrapVersion !== 1 || frame.personalityAnchorValueVersion !== 3
+        || frame.bootstrapVersion !== 1 || ![3,4].includes(frame.personalityAnchorValueVersion)
         || frame.personalityEvidenceVersion !== 1 || frame.personalityConditionVersion !== 1
         || frame.personalityAdmissionVersion !== 1 || frame.initializePersonality !== true
         || frame.allowPersonalityAudit !== true || !usable(frame.personalityInitIds).includes(id)) return;

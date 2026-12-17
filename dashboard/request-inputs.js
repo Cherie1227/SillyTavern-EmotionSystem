@@ -46,6 +46,70 @@ function seconds(ms) {
     return Math.round(ms / 1000) + ' 秒';
 }
 
+function floorLogControls(request) {
+    const panel = node('details', '', 'settings-disclosure floor-log');
+    const options = node('div', '', 'floor-log-options');
+    function select(title, pairs, value) {
+        const label = node('label', title);
+        const control = node('select');
+        control.setAttribute('aria-label', title);
+        for (const [id,text] of pairs) control.add(new Option(text,id));
+        control.value = value;
+        label.append(control);
+        options.append(label);
+        return control;
+    }
+    const count = select('导出范围', [5,10,20].map(n => [n,'最近 '+n+' 楼']), '10');
+    const format = select('文件格式', [['txt','TXT 文本'],['json','JSON 数据']], 'txt');
+    const extra = node('label', '', 'floor-log-extra');
+    const input = node('input');
+    input.type = 'checkbox';
+    extra.append(input, '附带完整判定输入（可能包含角色卡和更早的正文）');
+    const tip = node('p','含正文、注入、结算和本页仍保留的对应回包。仅下载到本机，分享前请脱敏。','request-input-status');
+    const button = node('button','导出测试日志','button ghost');
+    button.type = 'button';
+    const status = node('p','','request-input-status');
+    status.setAttribute('role','status');
+    const link = node('a','再次下载');
+    link.hidden = true;
+    const body = node('div','','floor-log-body');
+    body.append(options, tip, extra, button, status, link);
+    panel.append(node('summary','导出楼层日志'), body);
+    let revision = 0;
+    function clear() {
+        revision++;
+        if (link.hasAttribute('href')) URL.revokeObjectURL(link.href);
+        link.removeAttribute('href');
+        link.hidden = true;
+        status.textContent = '';
+        button.disabled = false;
+    }
+    panel.addEventListener('change',clear);
+    button.addEventListener('click', async () => {
+        clear();
+        const serial = revision;
+        button.disabled = true;
+        status.textContent = '正在读取当前聊天…';
+        try {
+            const {file} = await request('floor-log-export', {
+                recentCount:Number(count.value), format:format.value, includeInputs:input.checked,
+            }, 30000);
+            if (revision !== serial) return;
+            const blob = new Blob([file.content], { type:file.mimeType });
+            link.href = URL.createObjectURL(blob);
+            link.download = file.filename;
+            link.hidden = false;
+            link.click();
+            status.textContent = '已生成 '+file.count+' 楼，附 '+file.requests+' 条请求记录。若未开始下载，可点下方链接。';
+        } catch (error) {
+            if (revision === serial) status.textContent = error.message || '导出失败，请重试。';
+        } finally {
+            if (revision === serial) button.disabled = false;
+        }
+    });
+    return { panel, invalidate() { clear(); input.checked = false; } };
+}
+
 class RequestInputs extends HTMLElement {
     #stop;
 
@@ -72,7 +136,8 @@ class RequestInputs extends HTMLElement {
         const list = node('ul', '', 'request-input-list');
         list.setAttribute('aria-label', '本聊天的请求');
         const selected = node('div', '', 'request-input-selected');
-        panel.append(heading, views, status, list, selected);
+        const logs = floorLogControls(request);
+        panel.append(heading, views, logs.panel, status, list, selected);
         const archive = createArchiveControls(request);
         this.replaceChildren(archive.panel, panel);
 
@@ -85,11 +150,12 @@ class RequestInputs extends HTMLElement {
             if (message.type === 'visibility') {
                 visible = message.visible === true;
                 clearTimeout(pollTimer);
-                if (!visible) { archive.invalidate(); return; }
+                if (!visible) { logs.invalidate(); archive.invalidate(); return; }
             }
             if (message.type === 'snapshot' && visible) void archive.reload();
             if (message.type === 'request-inputs-changed' || (message.type === 'visibility' && message.visible)) {
                 if (message.scopeChanged || message.type === 'visibility') {
+                    logs.invalidate();
                     archive.invalidate();
                     void archive.reload();
                     scope++;
@@ -111,6 +177,7 @@ class RequestInputs extends HTMLElement {
         };
         window.addEventListener('message', receive, { signal:lifetime.signal });
         lifetime.signal.addEventListener('abort', () => {
+            logs.invalidate();
             archive.invalidate();
             clearTimeout(pollTimer);
             for (const waiter of requests.values()) {

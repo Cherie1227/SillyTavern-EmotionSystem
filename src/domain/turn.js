@@ -5,7 +5,8 @@ import { CURRENT_DESIRE_CAUSAL_VERSION, reduceDesireTurn } from './desire/index.
 import { desirePresentation } from './desire/values.js';
 import { CURRENT_DESIRE_TIMING_VERSION } from './desire/deadline-timing.js';
 import { opportunityClosed } from './desire/opportunity.js';
-import { reducePersonalityTurn } from './personality/index.js';
+import { initialReview } from './personality/initial-review.js';
+import { pendingInitials, reducePersonalityTurn } from './personality/index.js';
 import { currentPlayerRelationships, hasExplicitRelationshipStage, nativeRelationshipSource, reduceRelationshipTurn, unobservedRelationshipFields,
     withMappedRelationshipFields } from './relationship/index.js';
 import { CURRENT_RELATIONSHIP_INPUT_VERSION } from './relationship/values.js';
@@ -28,7 +29,7 @@ export function timingVersionFor(frame, module, characterId) {
 }
 
 /** Resolve eligible historical facts against this precise prefix before the one judge call. */
-export function prepareTurnFrame(previous, frame, timing) {
+export function prepareTurnFrame(previous, frame, timing, {replacing=false}={}) {
     previous = currentPlayerRelationships(previous, frame.currentUserId);
     const clock = resolveStoryClock(previous?.clock?.end ?? null, timing.absoluteText, timing);
     const samePlayer = previous && frame.currentUserId === previous.currentUserId;
@@ -60,11 +61,17 @@ export function prepareTurnFrame(previous, frame, timing) {
     const relationshipBaselineFields = {};
     const personalityContexts = {};
     const personalityBaselines = {};
+    const personalityBackfill = [];
     const evidenceBased = frame.bootstrapVersion && frame.personalityAnchorValueVersion >= 3;
     const relationshipStageInitIds = [];
     for (const { characterId, modules } of roles) {
         const facets = previous?.characters?.[characterId]?.personality?.facets;
         if (facets && modules.includes('personality')) {
+            if (allowed && frame.personalityReferenceVersion===1 && !frame.cardOnlyInitialization
+                && !frame.sliceOnlyInitialization && !replacing && !frame.replacing) {
+                const tasks=pendingInitials(previous.characters[characterId].personality,frame.currentUserId,clock.end);
+                if (tasks.length) personalityBackfill.push({characterId,tasks});
+            }
             personalityBaselines[characterId] = Object.fromEntries(Object.entries(facets)
                 .filter(([, facet]) => facet.level !== null && Number.isFinite(facet.baseline)
                     && (!evidenceBased || !isDefaultReference(facet)))
@@ -93,6 +100,7 @@ export function prepareTurnFrame(previous, frame, timing) {
         relationshipInputVersion: CURRENT_RELATIONSHIP_INPUT_VERSION, relationshipTimingVersion: frame.relationshipTimingVersion ?? 1,
         relationshipBaselineFields, relationshipStageInitIds, ...(emotionSources.length && { emotionSources }),
         ...(Object.keys(personalityContexts).length && { personalityContexts }),
+        ...(personalityBackfill.length && {personalityBackfill}),
         ...(Object.keys(personalityBaselines).length && { personalityBaselines }),
         personalityCandidates: [...history, ...(allowed ? emotions?.personalityCandidates ?? [] : [])],
         relationshipCandidates: emotions?.relationshipCandidates ?? [], emotionScene: emotions?.scene,
@@ -172,8 +180,9 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
         }
         const records = evaluated('personality') ? rows(sections, 'personality', characterId) : [];
         const anchors = enabled('personality') ? records.flatMap(row => row.anchors ?? []) : [];
+        const referenceVersion=frame.personalityAnchorValueVersion===4 ? frame.personalityReferenceVersion : undefined;
         const frozenPersonality = prior?.personality ?? (anchors.length
-            ? reducePersonalityTurn(undefined, { characterId, anchors }).state : undefined);
+            ? reducePersonalityTurn(undefined, { characterId, anchors, referenceVersion }).state : undefined);
         const profiles = frozenPersonality?.relationshipProfiles ?? [];
         character.loadChanges = {};
         for (const key of ['stress', 'fatigue']) {
@@ -269,6 +278,10 @@ export function settleTurn(previous, { frame, sections = {}, timing = {}, failed
             if (frameVersion === CURRENT_RELATIONSHIP_INPUT_VERSION || prior?.personality
                 || anchors.length || observations.length || votes.length) {
                 const result = reducePersonalityTurn(prior?.personality, { characterId, turnId, storyMinute, deltaMinutes: delta,
+                    referenceVersion, playerId:currentUserId,
+                    review:initialReview(frame,characterId,records,!evaluated('personality')),
+                    backfill:referenceVersion===1 && records.length
+                        ? frame.personalityBackfill?.find(row=>row.characterId===characterId)?.tasks : undefined,
                     anchors, observations, reviewedEvidence: votes, consumedKeys: prior?.personalityKeys,
                     cardKey: enabled('personality') && frame.personalityCardKeys?.[characterId],
                     noEvidenceCodes: records.flatMap(row => row.noEvidenceCodes ?? []),
